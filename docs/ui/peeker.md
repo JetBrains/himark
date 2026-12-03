@@ -54,16 +54,23 @@ everything.
 The query's first character names the lane (`sniff`): a plain query
 is the buffer/file switcher above; `#name` searches DECLARATIONS
 (the FSP symbol index, `symbolLocations`); `%words` searches text
-(`searchLocations`). The master is ONE enum — `Master::Files` or
-`Master::Hits`, exactly one standing; a lane's state lives exactly
-as long as the query names it, and switching sigils IS the teardown
-(no hidden second lane to drift; a stale command for the other
-master is dropped, not applied to an invisible list). The hits lane
-is a FACE over a peeker-owned feed in the session's `LocationLists`
-— the same model the Search dock tab fronts — rendering the Find
-dock's results tree, extracted as `locations::results::ResultsView`
-and mounted KEYS-ONLY (the peeker's input owns typing; a seated
-speed-search lane would steal it). The files lane holds sources and
+(`searchLocations`). The master is ONE enum — `Master::Files`,
+`Master::Symbols` or `Master::Hits`, exactly one standing; a lane's
+state lives exactly as long as the query names it, and switching
+sigils IS the teardown (no hidden second lane to drift; a stale
+command for the other master is dropped, not applied to an invisible
+list). The symbol and text lanes are FACES over a peeker-owned feed
+in the session's `LocationLists` — the same model the Search dock
+tab fronts. The text lane renders the Find dock's results tree,
+extracted as `locations::results::ResultsView` and mounted KEYS-ONLY
+(the peeker's input owns typing; a seated speed-search lane would
+steal it). The symbol lane is a FLAT list in the feed's own order —
+the server's score order, which the tree's path sort would bury
+(a known name must come first, not wherever its directory sorts):
+the files lane's row, showing the declaration's name (the hit's span
+cut out of its signature) with the typed letters marked and, at the
+right, the file under its two nearest directories
+("…/peeker/src/lib.rs"). The files lane holds sources and
 INDEX rows only: names and places derive on demand, the list view's
 slice is the one realized copy — the peeker clones with the window
 entity every update, so nothing denormalized rides it.

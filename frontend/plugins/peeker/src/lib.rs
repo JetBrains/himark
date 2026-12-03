@@ -34,7 +34,7 @@ use imba::{
     View,
 };
 use locations::results::{ResultsCommand, ResultsOutcome, ResultsView};
-use locations::{FeedId, LocationLists, LocationsAsk};
+use locations::{FeedId, FoundLocation, LocationLists, LocationsAsk};
 use std::sync::Arc;
 use workbench::workbench_node::EditorPane;
 
@@ -112,7 +112,10 @@ enum Master {
     /// The flat buffer switcher (a plain query).
     Files(FilesLane),
 
-    /// The hits tree over a peeker-owned feed (`#` symbols, `%` text).
+    /// The flat declaration list over a peeker-owned feed (`#`).
+    Symbols(SymbolsLane),
+
+    /// The hits tree over a peeker-owned feed (`%` text).
     Hits(HitsLane),
 }
 
@@ -148,15 +151,36 @@ struct Sources<'a> {
     workspace: &'a [ResourceLocation],
 }
 
-/// The sigil lanes' master: the shared Find results tree over a
-/// peeker-owned feed — the feed row in `LocationLists` is the one
-/// holder of the hits (docs/ui/location-list.md); this face holds
-/// ids and a dedup.
+/// The `#` master: the declarations as a FLAT list in the feed's own
+/// order — the server's score order (docs/ahp/ahp-locations.md §3.2),
+/// which a tree would re-sort by path. A row is the declaration's
+/// name with its file at the right; the feed row in `LocationLists`
+/// is the one holder of the hits, a list row IS its feed index.
+#[derive(Clone)]
+struct SymbolsLane {
+    /// The feed the list fronts; disposed with the overlay and on
+    /// every re-query.
+    feed: Option<FeedId>,
+
+    /// The last term streamed — the keystroke dedup; a caret move
+    /// must not re-mint a feed.
+    asked: Option<String>,
+
+    /// The feed generation the list was built from — the refresh
+    /// probe's comparand.
+    shown: Option<(FeedId, u64)>,
+
+    /// Declarations listed.
+    rows: usize,
+
+    list: Rows,
+}
+
+/// The `%` master: the shared Find results tree over a peeker-owned
+/// feed — the feed row in `LocationLists` is the one holder of the
+/// hits (docs/ui/location-list.md); this face holds ids and a dedup.
 #[derive(Clone)]
 struct HitsLane {
-    /// `#` or `%` — which stream the feed rides; the caption's word.
-    kind: HitsKind,
-
     /// The Find dock's results tree (`locations::results`),
     /// keys-only: the peeker's input owns typing.
     results: ResultsView,
@@ -165,15 +189,9 @@ struct HitsLane {
     /// every re-query.
     feed: Option<FeedId>,
 
-    /// The last (kind, term) streamed — the keystroke dedup; a caret
-    /// move must not re-mint a feed.
-    asked: Option<(HitsKind, String)>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum HitsKind {
-    Symbols,
-    Text,
+    /// The last term streamed — the keystroke dedup; a caret move
+    /// must not re-mint a feed.
+    asked: Option<String>,
 }
 
 pub(crate) type PeekerEffects<'a> = imba::effect::Effects<'a, PeekerCommand>;
@@ -209,8 +227,7 @@ pub enum PeekerCommand {
 
     Rows(RowsCommand),
 
-    /// The hits master (the shared Find results tree) — symbol and
-    /// text modes.
+    /// The text master (the shared Find results tree).
     Results(ResultsCommand),
 
     /// The hits master noticed its feed moved (paint-driven, the
@@ -304,9 +321,9 @@ type Rows = hikit::list_keyboard::ListKeyboardController<
 >;
 
 /// One match: the file's name with the typed letters marked, its
-/// directory at the right in grey. The SELECTED row grows — a
-/// taller row, a larger and heavier name, a brighter directory — so
-/// the row knows whether it is the one. The tail note ("… 12 more")
+/// directory at the right in grey. The SELECTED row reads heavier —
+/// a heavier name, a brighter directory — at the SAME height, so the
+/// list never shifts under a moving selection. The tail note ("… 12 more")
 /// is a dim, unkeyed row.
 #[derive(Clone)]
 struct FileRow {
@@ -344,7 +361,7 @@ impl View for FileRow {
                 &chrome.selected_name,
                 ink.ink_bright.0,
                 ink.ink_2.0,
-                chrome.selected_row_height,
+                chrome.row_height,
             ),
             (false, false) => (
                 &chrome.name,
@@ -529,18 +546,12 @@ impl FilesLane {
             };
             slice.push(note, store, ui);
         }
-        let scroll_y = self.list.inner().scroll_y();
-        let mut list =
-            imba::list::ListView::from_slice(slice).with_selection(selection_style(store));
-        if !self.rows.is_empty() {
-            list.select_only(selected);
-        }
-        *self.list.inner_mut() = imba::scroll::ScrollView::new(list);
-        self.list.inner_mut().set_scroll_y(scroll_y);
+        let cursor = (!self.rows.is_empty()).then_some(selected);
+        relist(&mut self.list, slice, cursor, store);
     }
 
-    /// The selection moved: the row it left shrinks back and the row
-    /// it reached grows — two rows re-laid, in place.
+    /// The selection moved: the row it left and the row it reached
+    /// re-style — two rows re-laid, in place.
     fn restyle(
         &mut self,
         store: &Store,
@@ -553,25 +564,250 @@ impl FilesLane {
             let Some(row) = row.filter(|&row| row < self.rows.len()) else {
                 continue;
             };
-            let mut slice: imba::list::ListSlice<FileRow, usize> = imba::list::ListSlice::new();
-            slice.push_keyed(row, self.file_row(store, sources, row, selected), store, ui);
-            self.list
-                .inner_mut()
-                .content_mut()
-                .splice_slice(row..row + 1, slice);
+            let file_row = self.file_row(store, sources, row, selected);
+            replace_row(&mut self.list, row, file_row, store, ui);
+        }
+    }
+}
+
+/// Swap the list's rows whole, keeping its scroll; `cursor` is the
+/// selected row.
+fn relist(
+    list: &mut Rows,
+    slice: imba::list::ListSlice<FileRow, usize>,
+    cursor: Option<usize>,
+    store: &Store,
+) {
+    let scroll_y = list.inner().scroll_y();
+    let mut view = imba::list::ListView::from_slice(slice).with_selection(selection_style(store));
+    if let Some(cursor) = cursor {
+        view.select_only(cursor);
+    }
+    *list.inner_mut() = imba::scroll::ScrollView::new(view);
+    list.inner_mut().set_scroll_y(scroll_y);
+}
+
+/// Re-lay one row in place.
+fn replace_row(list: &mut Rows, row: usize, file_row: FileRow, store: &Store, ui: &UiCtx) {
+    let mut slice: imba::list::ListSlice<FileRow, usize> = imba::list::ListSlice::new();
+    slice.push_keyed(row, file_row, store, ui);
+    list.inner_mut()
+        .content_mut()
+        .splice_slice(row..row + 1, slice);
+}
+
+impl SymbolsLane {
+    fn new() -> Self {
+        Self {
+            feed: None,
+            asked: None,
+            shown: None,
+            rows: 0,
+            list: rows_list(),
+        }
+    }
+
+    fn selected(&self) -> usize {
+        use imba::list::ListOps;
+        self.list.cursor_index().unwrap_or(0)
+    }
+
+    /// The `row`th declaration, read from the feed row.
+    fn found(
+        &self,
+        store: &Store,
+        lists: imba::store::Id<LocationLists>,
+        row: usize,
+    ) -> Option<FoundLocation> {
+        LocationLists::row_ref(store, lists, self.feed?)?
+            .locations
+            .get(row)
+            .cloned()
+    }
+
+    /// The feed moved past what the list shows — the refresh probe
+    /// reads this each paint.
+    fn stale(&self, store: &Store, lists: imba::store::Id<LocationLists>) -> bool {
+        let generation = self
+            .feed
+            .and_then(|feed| LocationLists::row_ref(store, lists, feed))
+            .map(|row| row.generation)
+            .unwrap_or(0);
+        self.shown != self.feed.map(|feed| (feed, generation))
+    }
+
+    /// One declaration as a row: its name with the typed letters
+    /// marked, its file at the right.
+    fn symbol_row(
+        &self,
+        workspace: &[ResourceLocation],
+        found: &FoundLocation,
+        selected: bool,
+    ) -> FileRow {
+        let name = symbol_name(found).to_owned();
+        FileRow {
+            marks: sheet::match_runs(&name, self.asked.as_deref().unwrap_or_default()),
+            name,
+            dir: short_path(workspace, &found.location),
+            selected,
+            note: false,
+        }
+    }
+
+    /// Rebuild the list from the feed, in the feed's order; the
+    /// selected index survives, clamped.
+    fn rebuild(
+        &mut self,
+        store: &Store,
+        ui: &UiCtx,
+        lists: imba::store::Id<LocationLists>,
+        workspace: &[ResourceLocation],
+    ) {
+        let feed_row = self
+            .feed
+            .and_then(|feed| LocationLists::row_ref(store, lists, feed));
+        self.shown = self
+            .feed
+            .map(|feed| (feed, feed_row.map(|row| row.generation).unwrap_or(0)));
+        self.rows = feed_row.map(|row| row.locations.len()).unwrap_or(0);
+        let selected = self.selected().min(self.rows.saturating_sub(1));
+        let mut slice: imba::list::ListSlice<FileRow, usize> = imba::list::ListSlice::new();
+        for (row, found) in feed_row
+            .iter()
+            .flat_map(|row| row.locations.iter())
+            .enumerate()
+        {
+            slice.push_keyed(
+                row,
+                self.symbol_row(workspace, found, row == selected),
+                store,
+                ui,
+            );
+        }
+        let cursor = (self.rows > 0).then_some(selected);
+        relist(&mut self.list, slice, cursor, store);
+    }
+
+    /// A NEW result set: the old selection and scroll mean nothing
+    /// against it — the list starts at the top.
+    fn reset(
+        &mut self,
+        store: &Store,
+        ui: &UiCtx,
+        lists: imba::store::Id<LocationLists>,
+        workspace: &[ResourceLocation],
+    ) {
+        self.list = rows_list();
+        self.rebuild(store, ui, lists, workspace);
+    }
+
+    /// The selection moved: the row it left and the row it reached
+    /// re-style — two rows re-laid, in place.
+    fn restyle(
+        &mut self,
+        store: &Store,
+        ui: &UiCtx,
+        lists: imba::store::Id<LocationLists>,
+        workspace: &[ResourceLocation],
+        left: Option<usize>,
+        reached: Option<usize>,
+    ) {
+        for (row, selected) in [(left, false), (reached, true)] {
+            let Some(row) = row else { continue };
+            let Some(found) = self.found(store, lists, row) else {
+                continue;
+            };
+            let file_row = self.symbol_row(workspace, &found, selected);
+            replace_row(&mut self.list, row, file_row, store, ui);
         }
     }
 }
 
 impl HitsLane {
-    fn new(store: &Store, lists: imba::store::Id<LocationLists>, kind: HitsKind) -> Self {
+    fn new(store: &Store, lists: imba::store::Id<LocationLists>) -> Self {
         Self {
-            kind,
             results: ResultsView::keys_only(store, lists),
             feed: None,
             asked: None,
         }
     }
+}
+
+impl Master {
+    /// The standing feed leaves the lane, with its dedup — the
+    /// caller disposes it.
+    fn take_feed(&mut self) -> Option<FeedId> {
+        match self {
+            Master::Files(_) => None,
+            Master::Symbols(symbols) => {
+                symbols.asked = None;
+                symbols.feed.take()
+            }
+            Master::Hits(hits) => {
+                hits.asked = None;
+                hits.feed.take()
+            }
+        }
+    }
+
+    fn feed(&self) -> Option<FeedId> {
+        match self {
+            Master::Files(_) => None,
+            Master::Symbols(symbols) => symbols.feed,
+            Master::Hits(hits) => hits.feed,
+        }
+    }
+
+    /// The flat lanes' list (the text lane lists through its tree).
+    fn rows_mut(&mut self) -> Option<&mut Rows> {
+        match self {
+            Master::Files(files) => Some(&mut files.list),
+            Master::Symbols(symbols) => Some(&mut symbols.list),
+            Master::Hits(_) => None,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Master::Files(files) => files.rows.is_empty(),
+            Master::Symbols(symbols) => symbols.rows == 0,
+            Master::Hits(hits) => hits.results.is_empty(),
+        }
+    }
+}
+
+/// A declaration's name: the hit's own span, cut out of its
+/// signature line (docs/ahp/ahp-locations.md §3.2); the whole
+/// signature when the span does not land in it.
+fn symbol_name(found: &FoundLocation) -> &str {
+    let start = found.column.saturating_sub(found.context_column_start) as usize;
+    found
+        .context
+        .get(start..start + found.length as usize)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(found.context.trim())
+}
+
+/// How many directories a symbol row's path keeps before its file.
+const SHORT_PATH_DIRS: usize = 2;
+
+/// A file's path, shortened for a row's right side: the file under
+/// its nearest directories ("…/peeker/src/lib.rs"), relative to its
+/// workspace folder.
+fn short_path(workspace: &[ResourceLocation], location: &ResourceLocation) -> String {
+    let dir = place_of(workspace, location).1;
+    let dirs: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    let kept = &dirs[dirs.len().saturating_sub(SHORT_PATH_DIRS)..];
+    let mut path = String::new();
+    if kept.len() < dirs.len() {
+        path.push_str("…/");
+    }
+    for part in kept {
+        path.push_str(part);
+        path.push('/');
+    }
+    path.push_str(location.name());
+    path
 }
 
 /// Where a file sits: its workspace folder shown from home
@@ -663,14 +899,14 @@ impl Peeker {
         let query = query.trim().to_owned();
         match sniff(&query) {
             (QueryMode::Files, term) => self.enter_files(store, ui, term, fx),
-            (QueryMode::Symbols, term) => self.enter_hits(store, ui, HitsKind::Symbols, term),
-            (QueryMode::Text, term) => self.enter_hits(store, ui, HitsKind::Text, term),
+            (QueryMode::Symbols, term) => self.enter_symbols(store, ui, term),
+            (QueryMode::Text, term) => self.enter_hits(store, ui, term),
         }
         self.ensure_preview(store, ui, fx);
         self.aim_preview(store, ui, fx);
     }
 
-    /// The plain query's lane: a standing hits lane dies with its
+    /// The plain query's lane: a standing feed lane dies with its
     /// feed, then the filter and the find run as ever.
     fn enter_files(
         &mut self,
@@ -679,65 +915,85 @@ impl Peeker {
         term: &str,
         fx: &mut PeekerEffects<'_>,
     ) {
-        if let Master::Hits(hits) = &mut self.master {
-            if let Some(feed) = hits.feed.take() {
-                LocationLists::ask(store, self.lists, LocationsAsk::Dispose(feed));
-            }
+        if !matches!(self.master, Master::Files(_)) {
+            self.leave_feed(store);
             self.master = Master::Files(FilesLane::new());
         }
         self.filter(store, ui, term);
         self.launch_find(store, ui, term, fx);
     }
 
-    /// A sigil lane: swap the master in when the files lane stood
-    /// (its in-flight find resolves into the serial gate), then
-    /// re-query — dispose the standing feed, open a new one and NOTE
-    /// the ask; the wire lane launches it (the Search dock tab's
-    /// requery, over a peeker-owned feed).
-    fn enter_hits(&mut self, store: &mut Store, ui: &UiCtx, kind: HitsKind, term: &str) {
-        if matches!(self.master, Master::Files(_)) {
-            self.master = Master::Hits(HitsLane::new(store, self.lists, kind));
+    /// The standing feed, if any, is disposed — a lane switch's and
+    /// a re-query's first half.
+    fn leave_feed(&mut self, store: &mut Store) {
+        if let Some(feed) = self.master.take_feed() {
+            LocationLists::ask(store, self.lists, LocationsAsk::Dispose(feed));
         }
-        let lists = self.lists;
-        let Master::Hits(hits) = &mut self.master else {
-            unreachable!("just ensured");
-        };
-        hits.kind = kind;
-        if hits
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, held)| *asked == kind && held == term)
+    }
+
+    /// A feed lane's re-query: dispose the standing feed, then — for
+    /// a term worth asking — open a new one and NOTE the ask; the
+    /// wire lane launches it (the Search dock tab's requery, over a
+    /// peeker-owned feed).
+    fn requery(
+        &mut self,
+        store: &mut Store,
+        term: &str,
+        title: String,
+        ask: impl FnOnce(FeedId, String) -> LocationsAsk,
+    ) -> Option<FeedId> {
+        self.leave_feed(store);
+        if term.len() < 2 {
+            return None;
+        }
+        let feed = FeedId::mint();
+        locations::open_feed(store, self.lists, feed, title, term.to_owned());
+        LocationLists::ask(store, self.lists, ask(feed, term.to_owned()));
+        Some(feed)
+    }
+
+    /// The `#` lane: swap the master in when another stood (the
+    /// files lane's in-flight find resolves into the serial gate),
+    /// then re-query unless the term is the one already asked.
+    fn enter_symbols(&mut self, store: &mut Store, ui: &UiCtx, term: &str) {
+        if !matches!(self.master, Master::Symbols(_)) {
+            self.leave_feed(store);
+            self.master = Master::Symbols(SymbolsLane::new());
+        }
+        if matches!(&self.master, Master::Symbols(symbols) if symbols.asked.as_deref() == Some(term))
         {
             return;
         }
-        hits.asked = Some((kind, term.to_owned()));
-        if let Some(previous) = hits.feed.take() {
-            LocationLists::ask(store, lists, LocationsAsk::Dispose(previous));
+        let feed = self.requery(store, term, format!("Symbols: {term}"), |feed, query| {
+            LocationsAsk::Symbols { feed, query }
+        });
+        let (lists, workspace) = (self.lists, self.workspace.clone());
+        let Master::Symbols(symbols) = &mut self.master else {
+            unreachable!("just ensured");
+        };
+        symbols.asked = Some(term.to_owned());
+        symbols.feed = feed;
+        symbols.reset(store, ui, lists, &workspace);
+    }
+
+    /// The `%` lane, the same way over the results tree.
+    fn enter_hits(&mut self, store: &mut Store, ui: &UiCtx, term: &str) {
+        if !matches!(self.master, Master::Hits(_)) {
+            self.leave_feed(store);
+            self.master = Master::Hits(HitsLane::new(store, self.lists));
         }
-        if term.len() < 2 {
-            hits.results.reset(store, ui, None);
+        if matches!(&self.master, Master::Hits(hits) if hits.asked.as_deref() == Some(term)) {
             return;
         }
-        let feed = FeedId::mint();
-        let title = match kind {
-            HitsKind::Symbols => format!("Symbols: {term}"),
-            HitsKind::Text => format!("Search: {term}"),
-        };
-        locations::open_feed(store, lists, feed, title, term.to_owned());
-        let query = term.to_owned();
-        LocationLists::ask(
-            store,
-            lists,
-            match kind {
-                HitsKind::Symbols => LocationsAsk::Symbols { feed, query },
-                HitsKind::Text => LocationsAsk::Search { feed, query },
-            },
-        );
+        let feed = self.requery(store, term, format!("Search: {term}"), |feed, query| {
+            LocationsAsk::Search { feed, query }
+        });
         let Master::Hits(hits) = &mut self.master else {
             unreachable!("just ensured");
         };
-        hits.feed = Some(feed);
-        hits.results.reset(store, ui, Some(feed));
+        hits.asked = Some(term.to_owned());
+        hits.feed = feed;
+        hits.results.reset(store, ui, feed);
     }
 
     fn sources(&self) -> Sources<'_> {
@@ -749,13 +1005,23 @@ impl Peeker {
     }
 
     /// What the master's selection names: the flat file row, or the
-    /// hits tree's cursor (a directory names nothing).
+    /// selected hit's file.
     fn current_location(&self, store: &Store) -> Option<ResourceLocation> {
         match &self.master {
             Master::Files(files) => files.location_at(self.sources(), files.selected()).cloned(),
+            _ => Some(self.current_found(store)?.location),
+        }
+    }
+
+    /// The feed lanes' selected hit: the symbol row, or the hits
+    /// tree's cursor (a directory names nothing).
+    fn current_found(&self, store: &Store) -> Option<FoundLocation> {
+        match &self.master {
+            Master::Files(_) => None,
+            Master::Symbols(symbols) => symbols.found(store, self.lists, symbols.selected()),
             Master::Hits(hits) => {
                 let key = hits.results.cursor()?;
-                Some(hits.results.found(store, hits.feed, &key)?.location)
+                hits.results.found(store, hits.feed, &key)
             }
         }
     }
@@ -764,10 +1030,8 @@ impl Peeker {
     fn caption(&self) -> String {
         let what = match &self.master {
             Master::Files(_) => "JUMP TO FILE",
-            Master::Hits(hits) => match hits.kind {
-                HitsKind::Symbols => "JUMP TO SYMBOL",
-                HitsKind::Text => "JUMP TO TEXT",
-            },
+            Master::Symbols(_) => "JUMP TO SYMBOL",
+            Master::Hits(_) => "JUMP TO TEXT",
         };
         match self.workspace.first() {
             Some(folder) => format!("{what} · {}", folder.name().to_uppercase()),
@@ -775,12 +1039,16 @@ impl Peeker {
         }
     }
 
-    /// The shown rows' names, derived off their sources (the files
-    /// lane's; a hits master lists through its tree instead).
+    /// The shown rows' names, derived off their sources (the flat
+    /// lanes'; the text master lists through its tree instead).
     pub fn labels(&self, store: &Store) -> Vec<String> {
         match &self.master {
             Master::Files(files) => (0..files.rows.len())
                 .map(|row| files.row_label(store, self.sources(), row))
+                .collect(),
+            Master::Symbols(symbols) => (0..symbols.rows)
+                .filter_map(|row| symbols.found(store, self.lists, row))
+                .map(|found| symbol_name(&found).to_owned())
                 .collect(),
             Master::Hits(_) => Vec::new(),
         }
@@ -790,7 +1058,7 @@ impl Peeker {
     pub(crate) fn hidden_count(&self) -> usize {
         match &self.master {
             Master::Files(files) => files.hidden,
-            Master::Hits(_) => 0,
+            _ => 0,
         }
     }
 
@@ -798,7 +1066,15 @@ impl Peeker {
     pub(crate) fn hits_lane(&self) -> Option<&HitsLane> {
         match &self.master {
             Master::Hits(hits) => Some(hits),
-            Master::Files(_) => None,
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn symbols_lane(&self) -> Option<&SymbolsLane> {
+        match &self.master {
+            Master::Symbols(symbols) => Some(symbols),
+            _ => None,
         }
     }
 
@@ -874,14 +1150,10 @@ impl Peeker {
     /// move to another hit of the same file re-aims in place; another
     /// file's hit lands here after `ensure_preview` swapped the pane.
     fn aim_preview(&mut self, store: &mut Store, ui: &UiCtx, fx: &mut PeekerEffects<'_>) {
-        let found = match &self.master {
-            Master::Files(_) => return self.unaim(store, ui, fx),
-            Master::Hits(hits) => hits
-                .results
-                .cursor()
-                .and_then(|key| hits.results.found(store, hits.feed, &key)),
-        };
-        let Some(found) = found else {
+        if matches!(self.master, Master::Files(_)) {
+            return self.unaim(store, ui, fx);
+        }
+        let Some(found) = self.current_found(store) else {
             return;
         };
         let Some(PreviewSlot::Editor(preview)) = &self.preview else {
@@ -994,15 +1266,9 @@ impl Peeker {
         &mut self,
         store: &mut Store,
         ui: &UiCtx,
-        key: locations::LocationKey,
+        found: FoundLocation,
         fx: &mut PeekerEffects<'_>,
     ) {
-        let Master::Hits(hits) = &self.master else {
-            return;
-        };
-        let Some(found) = hits.results.found(store, hits.feed, &key) else {
-            return;
-        };
         let target = found.target();
         self.cleanup_temps(store, ui, None, fx);
         self.request.file(ModalRequest::OpenAt {
@@ -1020,13 +1286,7 @@ impl Peeker {
         fx: &mut PeekerEffects<'_>,
     ) {
         self.unaim(store, ui, fx);
-        let lists = self.lists;
-        if let Master::Hits(hits) = &mut self.master {
-            hits.asked = None;
-            if let Some(feed) = hits.feed.take() {
-                LocationLists::ask(store, lists, LocationsAsk::Dispose(feed));
-            }
-        }
+        self.leave_feed(store);
         let documents = self.documents;
         if let Some(PreviewSlot::Editor(preview)) = &self.preview {
             let entity = *preview.pane.content();
@@ -1190,10 +1450,7 @@ impl View for Peeker {
         use imba::event::EventResult;
         // Movement and Enter are the controller's table; the peeker
         // keeps its own close (and Enter-with-nothing closes too).
-        let empty = match &self.master {
-            Master::Files(files) => files.rows.is_empty(),
-            Master::Hits(hits) => hits.results.is_empty(),
-        };
+        let empty = self.master.is_empty();
         let own = imba::focus::FocusData {
             commands: vec![imba::PresentableCommand::new(
                 "peeker.close",
@@ -1209,6 +1466,10 @@ impl View for Peeker {
         };
         let master = match &self.master {
             Master::Files(files) => files.list.focus_data(_store, _ui).map(PeekerCommand::Rows),
+            Master::Symbols(symbols) => symbols
+                .list
+                .focus_data(_store, _ui)
+                .map(PeekerCommand::Rows),
             Master::Hits(hits) => hits
                 .results
                 .focus_data(_store, _ui)
@@ -1276,55 +1537,70 @@ impl View for Peeker {
                     }
                     // Enter and click both open: the overlay is modal —
                     // there is no browse-behind-it, unlike the dock.
-                    ResultsOutcome::Picked { key, .. } => self.open_hit(store, ui, key, fx),
+                    ResultsOutcome::Picked { key, .. } => {
+                        let found = match &self.master {
+                            Master::Hits(hits) => hits.results.found(store, hits.feed, &key),
+                            _ => None,
+                        };
+                        if let Some(found) = found {
+                            self.open_hit(store, ui, found, fx);
+                        }
+                    }
                     ResultsOutcome::Quiet => {}
                 }
             }
             PeekerCommand::RefreshResults => {
-                {
-                    let Master::Hits(hits) = &mut self.master else {
-                        return;
-                    };
-                    let feed = hits.feed;
-                    hits.results.rebuild(store, ui, feed);
+                let lists = self.lists;
+                match &mut self.master {
+                    Master::Files(_) => return,
+                    Master::Symbols(symbols) => symbols.rebuild(store, ui, lists, &self.workspace),
+                    Master::Hits(hits) => {
+                        let feed = hits.feed;
+                        hits.results.rebuild(store, ui, feed);
+                    }
                 }
                 self.ensure_preview(store, ui, fx);
                 self.aim_preview(store, ui, fx);
             }
             PeekerCommand::Rows(command) => {
                 use imba::list::ListOps;
-                let selected = {
+                let Some(list) = self.master.rows_mut() else {
+                    return; // a stale list command after the lane left
+                };
+                if let Some((row, _trigger)) = Rows::activated(&command) {
+                    // Enter and click both pick; the note row is
+                    // unkeyed and never answers.
+                    if list.inner().content().key_at(row).is_some() {
+                        return self.perform(store, ui, PeekerCommand::Pick(row), fx);
+                    }
+                }
+                let selected = Rows::selected_index(&command).is_some();
+                let left = ListOps::cursor_index(list);
+                fx.scope(PeekerCommand::Rows, |fx| {
+                    imba::View::perform(list, store, ui, command, fx)
+                });
+                let reached = ListOps::cursor_index(list);
+                if reached != left {
+                    // The row it left and the row it reached
+                    // re-style — two rows re-laid, in place.
                     let sources = Sources {
                         recents: &self.recents,
                         widgets: &self.widgets,
                         workspace: &self.workspace,
                     };
-                    let Master::Files(files) = &mut self.master else {
-                        return; // a stale list command after the lane left
-                    };
-                    if let Some((row, _trigger)) = Rows::activated(&command) {
-                        // Enter and click both pick; the note row is
-                        // unkeyed and never answers.
-                        if files.list.inner().content().key_at(row).is_some() {
-                            return self.perform(store, ui, PeekerCommand::Pick(row), fx);
+                    match &mut self.master {
+                        Master::Files(files) => files.restyle(store, ui, sources, left, reached),
+                        Master::Symbols(symbols) => {
+                            symbols.restyle(store, ui, self.lists, sources.workspace, left, reached)
                         }
+                        Master::Hits(_) => {}
                     }
-                    let selected = Rows::selected_index(&command).is_some();
-                    let left = ListOps::cursor_index(&files.list);
-                    fx.scope(PeekerCommand::Rows, |fx| {
-                        imba::View::perform(&mut files.list, store, ui, command, fx)
-                    });
-                    let reached = ListOps::cursor_index(&files.list);
-                    if reached != left {
-                        // The row it left shrinks back, the row it
-                        // reached grows — two rows re-laid, in place.
-                        files.restyle(store, ui, sources, left, reached);
-                    }
-                    selected
-                };
-                // Moving the selection returns the preview.
+                }
+                // Moving the selection returns the preview, aimed at
+                // a symbol's declaration.
                 if selected {
                     self.ensure_preview(store, ui, fx);
+                    self.aim_preview(store, ui, fx);
                 }
             }
             PeekerCommand::Pick(row) => {
@@ -1333,6 +1609,13 @@ impl View for Peeker {
                         files.widget_at(row),
                         files.location_at(self.sources(), row).cloned(),
                     ),
+                    // A symbol opens at its declaration, like a hit.
+                    Master::Symbols(symbols) => {
+                        if let Some(found) = symbols.found(store, self.lists, row) {
+                            self.open_hit(store, ui, found, fx);
+                        }
+                        return;
+                    }
                     // Hits picks ride the Results outcome, never this.
                     Master::Hits(_) => return,
                 };
@@ -1477,11 +1760,11 @@ impl View for Peeker {
                 Master::Files(files) => {
                     format!("{} matched", files.rows.len() + files.hidden)
                 }
-                // The hits lane reads its feed: landing batches move
-                // the number, the stream's end settles the words.
-                Master::Hits(hits) => {
-                    let row = hits
-                        .feed
+                // The feed lanes read their feed: landing batches
+                // move the number, the stream's end settles the words.
+                master => {
+                    let row = master
+                        .feed()
                         .and_then(|feed| LocationLists::row_ref(store, self.lists, feed));
                     let (hits, done, truncated) = row
                         .map(|row| (row.locations.len(), row.done, row.truncated))
@@ -1534,18 +1817,22 @@ impl View for Peeker {
                 - 2.0
                 - 2.0 * chrome.list_pad_y)
                 .max(chrome.row_height);
-            // The master band: the flat file rows, or the shared Find
-            // results tree (symbol and text lanes).
-            let rows: imba::ThunkBox<'a, PeekerCommand> = match &self.master {
-                Master::Files(files) => imba::ThunkBox::new(
+            // The master band: the flat rows (files, symbols), or the
+            // shared Find results tree (the text lane).
+            let flat = |list: &'a Rows| {
+                imba::ThunkBox::new(
                     arena,
                     imba::layout::Layout::layout(
-                        files.list.display(arena, store, ui),
+                        list.display(arena, store, ui),
                         arena,
                         Constraints::tight(Size::new(list_w, rows_h)),
                     )
                     .map(PeekerCommand::Rows),
-                ),
+                )
+            };
+            let rows: imba::ThunkBox<'a, PeekerCommand> = match &self.master {
+                Master::Files(files) => flat(&files.list),
+                Master::Symbols(symbols) => flat(&symbols.list),
                 Master::Hits(hits) => imba::ThunkBox::new(
                     arena,
                     imba::layout::Layout::layout(
@@ -1646,10 +1933,7 @@ impl View for Peeker {
             }
 
             // Movement and Enter live in the controller's overlay.
-            let empty = match &self.master {
-                Master::Files(files) => files.rows.is_empty(),
-                Master::Hits(hits) => hits.results.is_empty(),
-            };
+            let empty = self.master.is_empty();
             let keymap = leaf::<PeekerCommand>(size.width, size.height).event(
                 move |_arena, event, _size| match event {
                     Event::KeyDown {
@@ -1668,6 +1952,7 @@ impl View for Peeker {
             // dock's recipe; the overlay keeps painting.
             let stale = match &self.master {
                 Master::Files(_) => false,
+                Master::Symbols(symbols) => symbols.stale(store, self.lists),
                 Master::Hits(hits) => hits.results.stale(store, hits.feed),
             };
             if stale {

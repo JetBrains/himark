@@ -804,9 +804,9 @@ pub struct JumpSheetChrome {
     pub count_gap: f32,
     /// The rows block's air above and below.
     pub list_pad_y: f32,
-    /// A row's height, and the SELECTED row's taller one.
+    /// A row's height — the selected row's too: a taller one made
+    /// the list jump as the selection moved.
     pub row_height: f32,
-    pub selected_row_height: f32,
     /// The least gap between a file's name and its directory.
     pub dir_gap: f32,
     /// A row's name, and the selected row's larger, heavier name.
@@ -862,7 +862,6 @@ impl Default for JumpSheetChrome {
             count_gap: 8.0,
             list_pad_y: 16.0,
             row_height: 68.0,
-            selected_row_height: 88.0,
             dir_gap: 32.0,
             name: TypeRole {
                 size: 30.0,
