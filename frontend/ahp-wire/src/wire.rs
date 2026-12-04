@@ -12,8 +12,8 @@ use ahp_types::actions::{RootConfigChangedAction, StateAction};
 use ahp_types::commands::{
     ContentEncoding, CreateChatParams, CreateResourceWatchParams, CreateResourceWatchResult,
     DisposeSessionParams, FetchTurnsParams, ListSessionsParams, ListSessionsResult,
-    ResourceDeleteParams, ResourceListParams, ResourceListResult, ResourceMoveParams,
-    ResourceReadParams, ResourceWriteParams, SubscribeResult,
+    ResourceDeleteParams, ResourceListParams, ResourceListResult, ResourceMkdirParams,
+    ResourceMoveParams, ResourceReadParams, ResourceWriteParams, SubscribeResult,
 };
 use ahp_types::common::Uri;
 use ahp_types::state::{
@@ -2181,6 +2181,35 @@ impl ResourceClient for WireHost {
                 )
                 .await
                 .map_err(|error| format!("resourceWrite {uri}: {error}"))?;
+            Ok(true)
+        });
+        Box::pin(async move {
+            asked.await.unwrap_or_else(|error| {
+                eprintln!("[hiahp] {error}");
+                false
+            })
+        })
+    }
+
+    fn resource_mkdir(
+        &self,
+        session: crate::client::SessionUri,
+        uri: crate::client::ResourceUri,
+    ) -> ClientFuture<bool> {
+        let session = session.into_string();
+        let asked = self.run_ask(move |active| async move {
+            let _: serde_json::Value = active
+                .client
+                .request(
+                    "resourceMkdir",
+                    ResourceMkdirParams {
+                        meta: None,
+                        channel: session,
+                        uri: uri.as_str().to_owned(),
+                    },
+                )
+                .await
+                .map_err(|error| format!("resourceMkdir {uri}: {error}"))?;
             Ok(true)
         });
         Box::pin(async move {

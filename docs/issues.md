@@ -59,8 +59,9 @@ thread caused non-unwinding panic. aborting.
 
 - [x] file-tree usability: DONE — right-click (or ctrl-click) on a tree
     row opens a context menu (`MenuView`/`PopupMenuView` in menu.rs, combo
-    dropdown chrome, window overlay + backdrop): New File / Rename / Delete
-    on rows, New File / Remove from Session on roots. Rename/create ride an
+    dropdown chrome, window overlay + backdrop): New File / New Folder /
+    Rename / Delete on rows, New File / New Folder / Remove from Session on
+    roots (New Folder: CreateDirectoryEffect → wire resourceMkdir). Rename/create ride an
     inline row editor (Enter commits after file-name validation, Escape or
     focus loss cancels; create uses a transient placeholder row). File ops
     are a new vertical slice (Create/Delete/MoveResourceEffect → seat →

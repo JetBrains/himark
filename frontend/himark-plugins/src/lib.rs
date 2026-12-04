@@ -303,6 +303,10 @@ pub fn wire_doors(
         directory: Arc::clone(&clients),
         uris: Arc::clone(&resource_uris),
     });
+    app.register_handler::<documents::CreateDirectoryEffect>(fsroute::RouteMkdir {
+        directory: Arc::clone(&clients),
+        uris: Arc::clone(&resource_uris),
+    });
     app.register_handler::<documents::DeleteResourceEffect>(fsroute::RouteDelete {
         directory: Arc::clone(&clients),
         uris: Arc::clone(&resource_uris),

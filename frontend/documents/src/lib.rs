@@ -1409,6 +1409,22 @@ impl imba::effect::Effect for CreateDocumentEffect {
     type Result = bool;
 }
 
+/// Creates a directory, missing parents included; false when a
+/// file stands at the location.
+pub struct CreateDirectoryEffect {
+    pub location: editor::location::ResourceLocation,
+}
+
+impl std::fmt::Display for CreateDirectoryEffect {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "create directory /{}", self.location.path().join("/"))
+    }
+}
+
+impl imba::effect::Effect for CreateDirectoryEffect {
+    type Result = bool;
+}
+
 pub struct DeleteResourceEffect {
     pub location: editor::location::ResourceLocation,
     pub recursive: bool,

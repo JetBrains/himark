@@ -460,6 +460,58 @@ fn new_file_rides_a_placeholder_row_and_creates() {
 }
 
 #[test]
+fn new_folder_rides_a_placeholder_row_and_makes_the_directory() {
+    let mut store = Store::new();
+    let ui = UiCtx::dont_use_too_slow();
+    let workspace = workspace_with(&mut store, &[directory(&["project"])]);
+    let mut view = open_view(
+        &mut store,
+        workspace.clone(),
+        None,
+        &mut imba::effect::Batch::new().effects(),
+    );
+
+    view.perform(
+        &mut store,
+        &ui,
+        context_press(0),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    // A directory's items: New File, then New Folder.
+    view.perform(
+        &mut store,
+        &ui,
+        menu_activate(0, 1),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert!(view.edit.is_some(), "the pick started the create");
+    assert_eq!(view.row_count(), 2, "the placeholder row joined");
+
+    view.edit.as_mut().expect("editing").input =
+        seeded_input(&store, ::editor::test_document::test_ui(), "sub");
+    let mut batch = imba::effect::Batch::new();
+    view.perform(
+        &mut store,
+        &ui,
+        TreeCommand::CommitEdit,
+        &mut batch.effects(),
+    );
+    assert_eq!(view.row_count(), 1, "the placeholder left with the commit");
+    let launches = batch.surviving_launches();
+    assert!(
+        launches
+            .iter()
+            .all(|effect| effect.get::<documents::CreateDocumentEffect>().is_none()),
+        "no file is written for a folder"
+    );
+    let made = launches
+        .iter()
+        .find_map(|effect| effect.get::<documents::CreateDirectoryEffect>())
+        .expect("the commit launched the mkdir");
+    assert_eq!(made.location, directory(&["project", "sub"]));
+}
+
+#[test]
 fn an_empty_or_slashed_name_keeps_the_editor() {
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
@@ -472,6 +524,7 @@ fn an_empty_or_slashed_name_keeps_the_editor() {
     );
     view.start_create(
         directory(&["project"]),
+        editor::location::ResourceType::document(),
         &store,
         ::editor::test_document::test_ui(),
     );
@@ -503,6 +556,7 @@ fn an_unfocused_paint_cancels_the_edit() {
     );
     view.start_create(
         directory(&["project"]),
+        editor::location::ResourceType::document(),
         &store,
         ::editor::test_document::test_ui(),
     );

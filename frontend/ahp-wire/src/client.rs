@@ -213,6 +213,13 @@ pub trait ResourceClient: Send + Sync + 'static {
         Box::pin(std::future::ready(false))
     }
 
+    /// Creates a directory, parents included; false when a file
+    /// stands at the resource.
+    fn resource_mkdir(&self, session: SessionUri, uri: ResourceUri) -> ClientFuture<bool> {
+        let _ = (session, uri);
+        Box::pin(std::future::ready(false))
+    }
+
     fn resource_delete(
         &self,
         session: SessionUri,

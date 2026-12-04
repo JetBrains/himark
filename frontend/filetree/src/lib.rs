@@ -500,7 +500,8 @@ enum EditTarget {
     Rename(ResourceLocation),
 
     /// Creating under `parent`: a transient placeholder row hosts
-    /// the editor until commit or cancel removes it.
+    /// the editor until commit or cancel removes it. The
+    /// placeholder's KIND is what gets made — a file or a folder.
     Create {
         parent: ResourceLocation,
         placeholder: ResourceLocation,
@@ -805,7 +806,18 @@ impl SessionTreeView {
         fx: &mut imba::effect::Effects<'_, TreeCommand>,
     ) {
         match id {
-            NEW_FILE => self.start_create(target, store, ui),
+            NEW_FILE => self.start_create(
+                target,
+                editor::location::ResourceType::document(),
+                store,
+                ui,
+            ),
+            NEW_FOLDER => self.start_create(
+                target,
+                editor::location::ResourceType::directory(),
+                store,
+                ui,
+            ),
             RENAME => self.start_rename(&target, store, ui),
             DELETE => {
                 let Some(parent) = parent_of(&target) else {
@@ -850,12 +862,18 @@ impl SessionTreeView {
         self.pending_reveal = None;
     }
 
-    fn start_create(&mut self, parent: ResourceLocation, store: &Store, ui: &UiCtx) {
+    fn start_create(
+        &mut self,
+        parent: ResourceLocation,
+        kind: editor::location::ResourceType,
+        store: &Store,
+        ui: &UiCtx,
+    ) {
         let Some(range) = self.tree.list.inner().row_range(&parent) else {
             return;
         };
         let depth = self.tree.list.inner().depth_at(range.start) as u16;
-        let placeholder = parent.child(editor::location::ResourceType::document(), "");
+        let placeholder = parent.child(kind, "");
         if self.tree.is_visible(&placeholder) {
             return;
         }
@@ -922,17 +940,21 @@ impl SessionTreeView {
                 placeholder,
             } => {
                 self.remove_row(&placeholder);
-                let location = parent.child(editor::location::ResourceType::document(), name);
+                let location = parent.child(placeholder.kind().clone(), name);
                 let reveal = location.clone();
-                let _ = fx.push(
-                    imba::effect::AnyEffect::new(documents::CreateDocumentEffect { location }).map(
-                        move |ok| TreeCommand::Mutated {
-                            parent,
-                            select: ok.then_some(reveal),
-                            ok,
-                        },
-                    ),
-                );
+                let create = match location.kind().is_directory() {
+                    true => {
+                        imba::effect::AnyEffect::new(documents::CreateDirectoryEffect { location })
+                    }
+                    false => {
+                        imba::effect::AnyEffect::new(documents::CreateDocumentEffect { location })
+                    }
+                };
+                let _ = fx.push(create.map(move |ok| TreeCommand::Mutated {
+                    parent,
+                    select: ok.then_some(reveal),
+                    ok,
+                }));
             }
         }
     }
@@ -1007,6 +1029,7 @@ impl SessionTreeView {
 }
 
 const NEW_FILE: &str = "new-file";
+const NEW_FOLDER: &str = "new-folder";
 const RENAME: &str = "rename";
 const DELETE: &str = "delete";
 const REMOVE_ROOT: &str = "remove-root";
@@ -1024,6 +1047,7 @@ fn menu_items(target: &ResourceLocation, root: bool) -> Vec<hikit::combo::ComboO
     let mut items = Vec::new();
     if target.kind().is_directory() {
         items.push(ComboOption::plain(NEW_FILE, "New File"));
+        items.push(ComboOption::plain(NEW_FOLDER, "New Folder"));
     }
     match root {
         true => items.push(ComboOption::plain(REMOVE_ROOT, "Remove from Session")),

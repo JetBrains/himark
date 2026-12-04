@@ -7,8 +7,8 @@ use ahp_wire::fs::{client_of, client_of_authority, served, ClientDirectory};
 
 use documents::watch::{SubscribeEffect, Subscription, UnsubscribeEffect};
 use documents::{
-    CreateDocumentEffect, DeleteResourceEffect, FetchDocumentEffect, ListDirectoryEffect,
-    MoveResourceEffect, StoreDocumentEffect,
+    CreateDirectoryEffect, CreateDocumentEffect, DeleteResourceEffect, FetchDocumentEffect,
+    ListDirectoryEffect, MoveResourceEffect, StoreDocumentEffect,
 };
 use editor::location::ResourceLocation;
 use imba::effect::EffectHandler;
@@ -157,6 +157,23 @@ impl EffectHandler<CreateDocumentEffect> for RouteCreate {
         client
             .resources
             .resource_create(session, self.uris.uri_of(&effect.location))
+            .await
+    }
+}
+
+pub struct RouteMkdir {
+    pub directory: Arc<ClientDirectory>,
+    pub uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
+}
+
+impl EffectHandler<CreateDirectoryEffect> for RouteMkdir {
+    async fn handle(&self, effect: CreateDirectoryEffect) -> bool {
+        let Some((client, session)) = client_of(&self.directory, &effect.location) else {
+            return false;
+        };
+        client
+            .resources
+            .resource_mkdir(session, self.uris.uri_of(&effect.location))
             .await
     }
 }

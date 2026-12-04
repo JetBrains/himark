@@ -1533,6 +1533,37 @@ async fn resource_delete_removes_files_and_recursive_trees() {
 }
 
 #[tokio::test]
+async fn resource_mkdir_creates_parents_and_refuses_a_standing_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host).await;
+    let (session, _chat) = open_session(&mut client, dir.path()).await;
+
+    let made = dir.path().join("a").join("b");
+    for _ in 0..2 {
+        // The second ask finds the directory standing: a no-op success.
+        client
+            .request(
+                "resourceMkdir",
+                json!({"channel": session, "uri": format!("file://{}", made.display())}),
+            )
+            .await;
+        assert!(made.is_dir(), "parents and all");
+    }
+
+    let file = dir.path().join("taken");
+    std::fs::write(&file, "body").expect("a file");
+    let refused = client
+        .request_any(
+            "resourceMkdir",
+            json!({"channel": session, "uri": format!("file://{}", file.display())}),
+        )
+        .await;
+    assert!(refused.get("error").is_some(), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).expect("kept"), "body");
+}
+
+#[tokio::test]
 async fn resource_move_renames_and_refuses_an_occupied_destination() {
     let dir = tempfile::tempdir().expect("tempdir");
     let host = host_at(dir.path());

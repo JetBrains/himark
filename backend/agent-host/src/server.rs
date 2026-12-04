@@ -1478,6 +1478,7 @@ impl Host {
             "resourceWrite" => self.resource_write(id, params),
             "resourceDelete" => self.resource_delete(id, params),
             "resourceMove" => self.resource_move(id, params),
+            "resourceMkdir" => self.resource_mkdir(id, params),
             "resourceList" => {
                 if std::env::var("HIHOST_TRACE").is_ok() {
                     eprintln!("[hihost] resourceList {}", params["uri"]);
@@ -5191,6 +5192,24 @@ impl Host {
                 rpc::success(id, Value::Null)
             }
             Err(error) => rpc::failure(id, INTERNAL, format!("{}: {error}", source.display())),
+        }
+    }
+
+    /// `resourceMkdir`: `mkdir -p` — missing parents are created, a
+    /// standing directory is a no-op success, a standing FILE refuses.
+    fn resource_mkdir(self: &Arc<Self>, id: u64, params: Value) -> JsonRpcMessage {
+        let Some(path) = file_path(&params["uri"]) else {
+            return rpc::failure(id, INVALID_PARAMS, "not a file uri");
+        };
+        if path.exists() && !path.is_dir() {
+            return rpc::failure(id, INTERNAL, format!("exists: {}", path.display()));
+        }
+        match std::fs::create_dir_all(&path) {
+            Ok(()) => {
+                self.changes_touched(&path);
+                rpc::success(id, Value::Null)
+            }
+            Err(error) => rpc::failure(id, INTERNAL, format!("{}: {error}", path.display())),
         }
     }
 
