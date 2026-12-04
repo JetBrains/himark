@@ -60,8 +60,8 @@ The pieces, and where each is documented:
   from it ([highlight.md](highlight.md),
   [lazy-languages.md](lazy-languages.md)). `parsed_revision` says
   which text the tree matches; `edited_since_parse()` is how
-  consumers (the structural diff's tree snapshots,
-  [structural-diff.md](structural-diff.md)) know the tree is exact.
+  consumers (the diff's tree snapshots, [diff.md](diff.md)) know the
+  tree is exact.
 - **`markups`** — every markup entry anyone shows on this text, each
   a two-lane interval structure ([markup.md](markup.md)): a BULK lane
   of styled spans and a STRUCTURE lane of inlays/hides/alignment.

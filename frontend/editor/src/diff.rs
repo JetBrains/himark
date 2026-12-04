@@ -156,9 +156,9 @@ pub struct DiffSyntax<'a> {
 
 /// How an `Operation` is derived from two texts. The editor and the
 /// documents registry depend only on this trait; the concrete engine
-/// (Myers via the myersdiff crate, difftastic via structdiff) is
+/// (Myers, via the myersdiff crate) is
 /// chosen at the edge and installed in the store as [`crate::env::Differ`]
-/// (docs/editor/structural-diff.md). The contract: the returned operation
+/// (docs/editor/diff.md §9). The contract: the returned operation
 /// must be EXACT — applying it to `base` yields `target`, always;
 /// policies may differ only in alignment quality and cost.
 pub trait DiffPolicy: Send + Sync {

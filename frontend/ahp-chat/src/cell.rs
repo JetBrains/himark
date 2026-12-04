@@ -839,7 +839,7 @@ impl View for Cell {
                 }
 
                 // A patch, not a picture: the minimal exact edit
-                // (docs/editor/structural-diff.md, decision 3).
+                // (docs/editor/diff.md §9, decision 1).
                 let operation = myersdiff::diff(editor.document.text(), &text);
                 let theme = env::Themes::of(store);
                 fx.scope(CellCommand::Editor, |fx| {

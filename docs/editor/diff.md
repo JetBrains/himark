@@ -61,7 +61,7 @@ precisely the log-time offset mapping between the two documents:
   retains).
 
 `editor::diff` supplies the computation CONTRACT — a policy the edge
-installs (docs/editor/structural-diff.md):
+installs (§9, decision 1):
 
 ```rust
 /// The exact edit turning `base` into `target`; policies differ only
@@ -89,10 +89,8 @@ change's edges back. Letters never match across words: `color`
 against `colour` is one changed word, not two changed letters. A
 block past the budget lands as the plain line block. The cases of
 IntelliJ's `WordComparisonUtilTest` run against it
-(frontend/myersdiff/src/tests.rs). `frontend-host`
-overrides with `structdiff::Structural` — difftastic's syntax-tree
-alignment where trees exist, Myers everywhere else; the web edge
-stays on Myers. Core crates depend on neither engine.
+(frontend/myersdiff/src/tests.rs). Every edge installs Myers; core
+crates do not depend on the engine.
 Whitespace policies are deliberately out of scope — the diff is
 exact. (An ignore-whitespace diff is not a literal text
 transformation, so compose/rebase must keep running against the exact
@@ -489,11 +487,22 @@ work is always bounded by the repair region that carried it.
 1. **The algorithm is a policy, injected at the edge** —
    `editor::diff::DiffPolicy`, installed as `env::Differ`. The Myers
    baseline (`myersdiff`, wrapping the `similar` crate — pure Rust,
-   wasm-clean, patience/unique-anchoring built in) serves texts
-   without trees; `structdiff::Structural` upgrades tree-backed files
-   to difftastic's structural alignment (docs/editor/structural-diff.md).
-   Every policy's operation is EXACT; they differ only in alignment
-   quality and cost.
+   wasm-clean, patience/unique-anchoring built in) is the one policy
+   installed: `himark::Application` puts `Myers` in the
+   `editor::env::Differ` store slot at construction, and an edge may
+   override it via `register_diff_policy`. Handlers stay unit structs
+   — effects capture the policy `Arc` from the store at launch. Every
+   policy's operation is EXACT; they differ only in alignment quality
+   and cost. Call sites that use a diff as a *patch* — agent cell
+   rewrite (ahp-chat cell.rs), script writes (hiscript), snapshot
+   adoption (ahp-docsync) — call `myersdiff::diff` directly (they are
+   edge crates and want the minimal exact edit); the three-way watch
+   merge, being core, goes through the policy but passes no syntax.
+   A structural policy over difftastic's engine (the `structdiff`
+   crate, `vendor/difftastic-core`) was built on this seam and
+   removed: its per-region search is unbounded — it stalled the
+   shared worker for seconds on large regions — with no measured
+   gain in hunk quality over Myers.
 2. **No read-only editor kind** — both sides are ordinary mutable
    editors; a never-editable baseline is a revision-pinned snapshot
    document, not a new editor mode.

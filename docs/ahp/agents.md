@@ -62,7 +62,7 @@ The load-bearing decisions, up front:
    anonymous document** (the comment-card recipe). Streamed deltas
    APPEND through the ordinary edit door; stateful parts REWRITE via
    a Myers diff (`myersdiff::diff` — a patch wants the minimal exact
-   edit, docs/editor/structural-diff.md decision 3). Styling, layout,
+   edit, docs/editor/diff.md §9 decision 1). Styling, layout,
    heights and repairs ride
    exactly the lanes typing rides.
 

@@ -209,9 +209,8 @@ forwarding.
 beside the standalone pane's open handler: fetch both sides (a
 missing side becomes the empty side — the build fails only when BOTH
 sides are absent), build both documents language-aware (markdown as
-the fallback), run the installed diff policy (`env::Differ` —
-structural where trees exist, Myers otherwise;
-docs/editor/structural-diff.md), and `prepare_marks` — washes and
+the fallback), run the installed diff policy (`env::Differ`,
+docs/editor/diff.md §9), and `prepare_marks` — washes and
 fold strips derived on the worker, the atomic-open discipline
 (docs/editor/diff.md). The armed width rides through for the landing's
 target; the effect does NOT prebuild a layout at that width — editors

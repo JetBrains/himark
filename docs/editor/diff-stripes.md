@@ -28,7 +28,7 @@ The load-bearing decisions, up front:
 3. **`OpenDocuments` owns the pairing and the maintenance.** A
    registry table says which diffs exist, between which documents, and
    holds the normalization lane (the installed diff policy —
-   docs/editor/structural-diff.md) per diff. Views hold a
+   docs/editor/diff.md §9) per diff. Views hold a
    `DiffId`, never a diff.
 4. **There is ONE DIFF MARKUP — `Diff.markup` — and every face reads
    it**: whole-document hunk intervals derived FROM the operation,
@@ -210,9 +210,8 @@ cursor makes it staleness the next batch heals, never corruption.
 **Normalization** (`DiffNormalizeEffect`) captures both texts +
 revisions, an O(1) clone of the standing markup, the language + tree
 snapshots when they exactly match the texts, AND the edge-installed
-diff policy (`env::Differ`); the worker runs the policy — structural
-alignment where trees came along, Myers otherwise
-(docs/editor/structural-diff.md) — derives the fresh markup
+diff policy (`env::Differ`); the worker runs the policy
+(docs/editor/diff.md §9) — derives the fresh markup
 (`editor::diff::hunk_markup`), and set-diffs it against the captured
 one (`editor::set_diff` — the producer brings the change set,
 docs/editor/markup.md). **Landing rebases instead of discarding**: the

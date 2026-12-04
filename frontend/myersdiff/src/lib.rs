@@ -10,9 +10,7 @@
 //! `ByWordRt`, `ChunkOptimizer`; Apache 2.0) over `similar`'s Myers
 //! engine. Core crates carry no diff-engine dependency — they call
 //! whatever `editor::diff::DiffPolicy` the edge installed
-//! (docs/editor/structural-diff.md); this crate is that baseline
-//! policy, and `structdiff` layers the difftastic engine on top and
-//! falls back here.
+//! (docs/editor/diff.md §9); this crate is that policy.
 
 mod lines;
 mod ranges;
@@ -88,10 +86,8 @@ pub(crate) fn diff_str(left: &str, right: &str) -> Vec<Op> {
 }
 
 /// Word-level refinement of one replaced region: appends the ops that
-/// turn `old` into `new`, budget-capped. Public because the structural
-/// diff (structdiff crate) refines its gap regions through the same
-/// pass so word tints behave identically on both paths.
-pub fn refine(ops: &mut Vec<Op>, old: &str, new: &str) {
+/// turn `old` into `new`, budget-capped.
+pub(crate) fn refine(ops: &mut Vec<Op>, old: &str, new: &str) {
     if old.len() > REFINE_BUDGET || new.len() > REFINE_BUDGET {
         push_delete(ops, old);
         push_insert(ops, new);

@@ -324,7 +324,7 @@ impl Himark {
         );
 
         // The baseline diff policy; outer edges override via
-        // `register_diff_policy` (docs/editor/structural-diff.md).
+        // `register_diff_policy` (docs/editor/diff.md §9).
         store.put(::editor::env::Differ(std::sync::Arc::new(myersdiff::Myers)));
 
         let background_layout = Arc::new(::editor::env::BackgroundLayout::new(
