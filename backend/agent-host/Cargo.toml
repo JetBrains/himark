@@ -33,12 +33,19 @@ axum = { version = "0.8", default-features = false, features = ["http1", "query"
 tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
+hyper = { version = "1", features = ["client", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+sha2 = "0.10"
 
 [dev-dependencies]
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tempfile = "3"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+hyper = { version = "1", features = ["server", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 tailnet = { path = "../../protocol/tailnet" }

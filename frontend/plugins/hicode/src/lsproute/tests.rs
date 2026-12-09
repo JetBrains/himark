@@ -19,6 +19,7 @@ fn lsp_backend() -> (tempfile::TempDir, Arc<ClientDirectory>, std::path::PathBuf
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: vec![agent_host::server::LanguageServer {
             extensions: vec!["rs".to_owned()],
             command: agent_host::testing::fake_ls_command(dir.path()),

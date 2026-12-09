@@ -149,6 +149,7 @@ fn host_at(dir: &Path) -> Arc<agent_host::server::Host> {
         language_servers: Vec::new(),
         fsp_binary: None,
         fsp_data_dir: dir.join("fsp"),
+        ceh: None,
     })
 }
 
@@ -3464,6 +3465,7 @@ async fn lsp_fixture(dir: &Path) -> (Arc<agent_host::server::Host>, Client, Stri
         }],
         fsp_binary: None,
         fsp_data_dir: dir.join("fsp"),
+        ceh: None,
     });
     let mut client = Client::connect(host.clone()).await;
     client
@@ -4465,6 +4467,7 @@ fn fsp_host_at(dir: &Path) -> Arc<agent_host::server::Host> {
         language_servers: Vec::new(),
         fsp_binary: Some(agent_host::testing::fake_fsp_command(dir)),
         fsp_data_dir: dir.join("fsp"),
+        ceh: None,
     })
 }
 
@@ -4968,6 +4971,7 @@ async fn fsp_real_server_parity() {
         language_servers: Vec::new(),
         fsp_binary: Some(binary),
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
     });
     let mut client = Client::connect(host).await;
     let (session, _chat) = open_session(&mut client, &root).await;

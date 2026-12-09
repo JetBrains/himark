@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod catalog;
+pub mod ceh;
 mod changes;
 pub mod claude;
 pub mod codex;
@@ -11,6 +12,7 @@ mod history;
 pub(crate) mod http;
 pub mod lock;
 mod lsp;
+mod lsp_positions;
 mod pty;
 mod rpc;
 pub mod server;
@@ -115,7 +117,12 @@ pub fn run_with_tailnet(
         protocol = PROTOCOL_VERSION,
         "serving"
     );
-    let host = Host::new(HostConfig::default());
+    // The host keeps the runtime's handle: the client of the Code
+    // Engine Host runs on it.
+    let host = {
+        let _entered = runtime.enter();
+        Host::new(HostConfig::default())
+    };
     if let Ok(mut held) = host.web_root.lock() {
         *held = crate::http::resolve_web_root(web_root);
     }

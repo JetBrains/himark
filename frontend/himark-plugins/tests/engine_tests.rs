@@ -341,6 +341,7 @@ fn hosted_engine_probed(
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers,
     };
     std::thread::spawn(move || {
@@ -5624,6 +5625,7 @@ fn two_wire_clients_converge_on_one_document() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -5865,6 +5867,7 @@ fn two_wire_clients_share_annotations() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -6020,6 +6023,7 @@ fn two_engines_sync_a_live_document() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -6196,6 +6200,7 @@ fn a_late_joiner_adopts_a_document_edited_before_it_opened() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
     };
     std::thread::spawn(move || {
@@ -6395,6 +6400,7 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
         ..agent_host::server::HostConfig::default()
     };
@@ -6562,6 +6568,7 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.path().join("fsp"),
+        ceh: None,
         language_servers: Vec::new(),
         ..agent_host::server::HostConfig::default()
     };

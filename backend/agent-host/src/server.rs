@@ -92,6 +92,10 @@ pub struct HostConfig {
 
     /// The FSP server's persistent data root (`FSP_DATA_DIR`).
     pub fsp_data_dir: PathBuf,
+
+    /// The Code Engine Host; `None` = the built-in `language_servers`
+    /// table serves every path (docs/code-engine.md §3).
+    pub ceh: Option<crate::ceh::CehConfig>,
 }
 
 /// TEST SUPPORT: no production caller outside this crate.
@@ -134,6 +138,7 @@ impl Default for HostConfig {
             fsp_data_dir: host_discovery::default_dir()
                 .unwrap_or_else(|| PathBuf::from(".himark-agent-host"))
                 .join("fsp"),
+            ceh: crate::ceh::CehConfig::discover(),
         }
     }
 }
@@ -681,6 +686,34 @@ enum DocumentFeed {
         dirs: Vec<String>,
         uri: String,
     },
+    /// Every mirrored document, captured under the state lock: a
+    /// language server that started after a document opened gets it
+    /// here. An open of a synced document is a no-op, so the item is
+    /// safe to repeat.
+    Replay {
+        documents: Vec<(
+            Vec<String>,
+            String,
+            String,
+            himark_ahp_ext_types::documents::Uid,
+        )>,
+    },
+}
+
+/// Where the language services of a resource come from.
+enum LspRoute {
+    Server {
+        key: crate::lsp::ServerKey,
+        /// The launch entry of the Code Engine Host; `None` = the
+        /// command of the built-in table.
+        entry: Option<Arc<crate::ceh::LaunchEntry>>,
+        command: String,
+        language: String,
+    },
+    /// No server serves the resource; the text says why.
+    None(String),
+    /// The Code Engine Host has not answered for the path yet.
+    Pending(PathBuf),
 }
 
 pub struct Host {
@@ -689,6 +722,12 @@ pub struct Host {
     config: HostConfig,
 
     lsp: crate::lsp::Pool,
+
+    /// The launch sets of the Code Engine Host; `None` without one,
+    /// or without a tokio runtime to talk to it.
+    ceh: Option<Arc<crate::ceh::Sets>>,
+
+    runtime: Option<tokio::runtime::Handle>,
 
     /// The indexed search engine — present iff an FSP server binary
     /// was discovered at boot (docs/file-search.md §2). `fsp_engine`
@@ -909,14 +948,14 @@ impl Host {
                 .spawn(move || {
                     while let Ok(item) = doc_feed_rx.recv() {
                         let Some(host) = feeder.upgrade() else { break };
-                        host.apply_document_feed(item);
+                        Host::apply_document_feed(&host, item);
                     }
                 })
                 .expect("the doc feeder spawns");
             let events_host = weak.clone();
             let lsp = crate::lsp::Pool::new(Arc::new(move |server, event| {
                 if let Some(host) = events_host.upgrade() {
-                    host.ls_event(server, event);
+                    Host::ls_event(&host, server, event);
                 }
             }));
             match &config.fsp_binary {
@@ -940,9 +979,28 @@ impl Host {
                     }),
                 )
             });
+            let runtime = tokio::runtime::Handle::try_current().ok();
+            let ceh = config
+                .ceh
+                .clone()
+                .filter(|_| runtime.is_some())
+                .map(|ceh| {
+                    tracing::info!(target: "ahp_host", endpoint = %ceh.endpoint.display(), binary = ?ceh.binary, "code engine host");
+                    eprintln!(
+                        "[ceh] code engine host: {} (binary {:?})",
+                        ceh.endpoint.display(),
+                        ceh.binary
+                    );
+                    Arc::new(crate::ceh::Sets::new(ceh))
+                });
+            if ceh.is_none() {
+                eprintln!("[ceh] no code engine host — the built-in table serves lsp");
+            }
             Self {
                 doc_feed,
                 lsp,
+                ceh,
+                runtime,
                 fsp,
                 lsp_inflight: Mutex::new(HashMap::new()),
                 lsp_cancelled: Mutex::new(std::collections::HashSet::new()),
@@ -4178,29 +4236,23 @@ impl Host {
         let Some(target) = target else {
             return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, "no routable target");
         };
-        let Some((root, command)) = self.lsp_route(&dirs, &target) else {
-            return rpc::failure(
-                id,
-                LSP_NO_LANGUAGE_SERVER,
-                format!("no language server serves {target}"),
-            );
-        };
-        let Some(server) = self.lsp.ensure(&root, &command) else {
-            return rpc::failure(
-                id,
-                LSP_NO_LANGUAGE_SERVER,
-                format!("the language server for {} is dead", root.display()),
-            );
+        let server = match self.lsp_resolve(&dirs, &target).await {
+            Ok(server) => server,
+            Err(reason) => return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, reason),
         };
 
         if !server.ready().await {
             return rpc::failure(
                 id,
                 LSP_NO_LANGUAGE_SERVER,
-                format!("the language server for {} died", root.display()),
+                format!("the language server for {} died", server.key.root.display()),
             );
         }
-        let (ls_id, answer) = server.request(bare, forwarded);
+        let document = forwarded
+            .pointer("/textDocument/uri")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let (ls_id, answer) = server.request(bare, server.outgoing(forwarded));
         self.lsp_inflight
             .lock()
             .expect("lsp inflight")
@@ -4232,7 +4284,10 @@ impl Host {
             );
         }
         match response.get("result") {
-            Some(result) => rpc::success(id, result.clone()),
+            Some(result) => rpc::success(
+                id,
+                server.incoming(bare, document.as_deref(), result.clone()),
+            ),
             None => rpc::failure(id, LSP_NO_LANGUAGE_SERVER, "the language server died"),
         }
     }
@@ -4273,19 +4328,23 @@ impl Host {
         let Some(target) = target else {
             return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, "no routable target");
         };
-        let Some((root, command)) = self.lsp_route(&dirs, &target) else {
-            return rpc::failure(
-                id,
-                LSP_NO_LANGUAGE_SERVER,
-                format!("no language server serves {target}"),
-            );
-        };
-        let Some(server) = self.lsp.ensure(&root, &command) else {
-            return rpc::failure(
-                id,
-                LSP_NO_LANGUAGE_SERVER,
-                format!("the language server for {} is dead", root.display()),
-            );
+        // A definite refusal answers here; a server that the Code
+        // Engine Host still prepares resolves inside the task.
+        let server = match self.lsp_route(&dirs, &target) {
+            LspRoute::None(reason) => {
+                return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, reason);
+            }
+            LspRoute::Pending(_) => None,
+            route @ LspRoute::Server { .. } => match self.lsp_server(&route) {
+                Some(server) => Some(server),
+                None => {
+                    return rpc::failure(
+                        id,
+                        LSP_NO_LANGUAGE_SERVER,
+                        format!("the language server for {target} is dead"),
+                    );
+                }
+            },
         };
         let channel = self.mint_locations(connection);
         let host = Arc::clone(self);
@@ -4297,11 +4356,23 @@ impl Host {
                 done: true,
                 truncated,
             };
+            let server = match server {
+                Some(server) => Some(server),
+                None => host.lsp_resolve(&dirs, &target).await.ok(),
+            };
+            let Some(server) = server else {
+                host.emit_locations(&fan_out, resolved(true));
+                return;
+            };
             if !server.ready().await {
                 host.emit_locations(&fan_out, resolved(true));
                 return;
             }
-            let (ls_id, answer) = server.request(&method, forwarded);
+            let document = forwarded
+                .pointer("/textDocument/uri")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let (ls_id, answer) = server.request(&method, server.outgoing(forwarded));
             // The leash derives from the channel entry's presence —
             // disposal maps to $/cancelRequest, no cell anywhere.
             let leash = tokio::spawn({
@@ -4326,7 +4397,11 @@ impl Host {
             }
             // A null result is an empty result: the loop below emits
             // nothing and the story resolves complete.
-            let result = response.get("result").cloned().unwrap_or(Value::Null);
+            let result = server.incoming(
+                &method,
+                document.as_deref(),
+                response.get("result").cloned().unwrap_or(Value::Null),
+            );
             for (uri, targets) in lsp_location_groups(&result) {
                 let text = host.mirrored_text(&uri).or_else(|| stored_text(&uri));
                 let locations = contextualize(&uri, targets, text.as_deref());
@@ -4360,15 +4435,18 @@ impl Host {
         None
     }
 
-    fn lsp_capabilities(&self, id: u64, params: Value) -> JsonRpcMessage {
+    fn lsp_capabilities(self: &Arc<Self>, id: u64, params: Value) -> JsonRpcMessage {
         let channel = params["channel"].as_str().unwrap_or_default().to_owned();
         let uri = params["uri"].as_str().unwrap_or_default().to_owned();
         let Some(dirs) = self.session_dirs(&channel) else {
             return rpc::failure(id, INVALID_PARAMS, format!("no session {channel}"));
         };
+        let route = self.lsp_route(&dirs, &uri);
+        if let LspRoute::Pending(path) = &route {
+            self.ceh_load(path.clone());
+        }
         let answer = self
-            .lsp_route(&dirs, &uri)
-            .and_then(|(root, command)| self.lsp.ensure(&root, &command))
+            .lsp_server(&route)
             .and_then(|server| server.capabilities());
         match answer {
             Some(capabilities) => {
@@ -4577,20 +4655,238 @@ impl Host {
         Some(entry.state.working_directories.clone().unwrap_or_default())
     }
 
-    fn lsp_route(&self, dirs: &[String], uri: &str) -> Option<(PathBuf, String)> {
-        let path = crate::uris::file_path(uri)?;
-        let extension = path.extension()?.to_str()?.to_lowercase();
-        let row = self
-            .config
-            .language_servers
-            .iter()
-            .find(|row| row.extensions.contains(&extension));
-        let root = dirs
-            .iter()
-            .filter_map(|dir| crate::uris::file_path(dir))
-            .filter(|dir| path.starts_with(dir))
-            .max_by_key(|dir| dir.as_os_str().len())?;
-        row.map(|row| (root, row.command.clone()))
+    /// Where the language services of `uri` come from. Never blocks
+    /// and never asks the Code Engine Host: the document feed calls
+    /// it. The Code Engine Host decides for a path that a `.idecli`
+    /// governs; the built-in table decides for every other path
+    /// (docs/code-engine.md §3, §6).
+    fn lsp_route(&self, dirs: &[String], uri: &str) -> LspRoute {
+        let path = crate::uris::file_path(uri);
+        let root = path.as_ref().and_then(|path| {
+            dirs.iter()
+                .filter_map(|dir| crate::uris::file_path(dir))
+                .filter(|dir| path.starts_with(dir))
+                .max_by_key(|dir| dir.as_os_str().len())
+        });
+        match (path, root) {
+            (Some(path), Some(root)) => {
+                let held = self
+                    .ceh
+                    .as_ref()
+                    .map_or(crate::ceh::Lookup::NotConfigured, |sets| sets.lookup(&path));
+                match held {
+                    crate::ceh::Lookup::Server(routed) if routed.entry.launch.kind != "stdio" => {
+                        LspRoute::None(format!(
+                            "{} speaks {}; the host launches stdio servers only",
+                            routed.entry.server_id, routed.entry.launch.kind
+                        ))
+                    }
+                    crate::ceh::Lookup::Server(routed) => LspRoute::Server {
+                        key: crate::lsp::ServerKey {
+                            root: routed.root,
+                            server_id: routed.entry.server_id.clone(),
+                        },
+                        entry: Some(routed.entry),
+                        command: String::new(),
+                        language: routed.language,
+                    },
+                    crate::ceh::Lookup::Unavailable(reason)
+                    | crate::ceh::Lookup::Refused(reason) => LspRoute::None(reason),
+                    crate::ceh::Lookup::NotCovered => LspRoute::None(format!(
+                        "no language server of the project configuration serves {uri}"
+                    )),
+                    crate::ceh::Lookup::Unknown => LspRoute::Pending(path),
+                    crate::ceh::Lookup::NotConfigured => path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(str::to_lowercase)
+                        .and_then(|extension| {
+                            self.config
+                                .language_servers
+                                .iter()
+                                .find(|row| row.extensions.contains(&extension))
+                        })
+                        .map_or_else(
+                            || LspRoute::None(format!("no language server serves {uri}")),
+                            |row| LspRoute::Server {
+                                key: crate::lsp::ServerKey {
+                                    root,
+                                    server_id: "builtin".to_owned(),
+                                },
+                                entry: None,
+                                command: row.command.clone(),
+                                language: String::new(),
+                            },
+                        ),
+                }
+            }
+            _ => LspRoute::None(format!("no language server serves {uri}")),
+        }
+    }
+
+    /// The running server of a route, started when none runs. A fresh
+    /// server gets every mirrored document through the feed lane.
+    fn lsp_server(&self, route: &LspRoute) -> Option<Arc<crate::lsp::Server>> {
+        let LspRoute::Server {
+            key,
+            entry,
+            command,
+            ..
+        } = route
+        else {
+            return None;
+        };
+        let launch = || match entry {
+            None => crate::lsp::Launch::builtin(command, &key.root),
+            Some(entry) => crate::lsp::Launch {
+                executable: entry.launch.executable.clone(),
+                args: entry.launch.args.clone(),
+                env: Some(entry.launch.env.clone()),
+                cwd: PathBuf::from(&entry.launch.cwd),
+                initialize: Some(entry.initialize.clone()),
+                revision: entry.revision.clone(),
+                report: entry.report_target(),
+                license_codes: entry.license_codes(),
+                log: Some(
+                    self.config
+                        .data_dir
+                        .join("logs/lsp")
+                        .join(&entry.server_id),
+                ),
+            },
+        };
+        let (server, fresh) = self.lsp.ensure(key, launch)?;
+        if fresh {
+            self.lsp_replay();
+        }
+        Some(server)
+    }
+
+    /// The server of a forwarded call. A path that the Code Engine
+    /// Host has not answered for waits for the open, briefly: an
+    /// install takes minutes, and the caller asks again.
+    async fn lsp_resolve(
+        self: &Arc<Self>,
+        dirs: &[String],
+        target: &str,
+    ) -> Result<Arc<crate::lsp::Server>, String> {
+        const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+        let started = std::time::Instant::now();
+        let mut route = self.lsp_route(dirs, target);
+        while let LspRoute::Pending(path) = &route {
+            if started.elapsed() > PATIENCE {
+                return Err(format!(
+                    "the Code Engine Host prepares the language servers of {}",
+                    path.display()
+                ));
+            }
+            self.ceh_load(path.clone());
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            route = self.lsp_route(dirs, target);
+        }
+        self.ceh_revalidate(target);
+        match route {
+            LspRoute::None(reason) => Err(reason),
+            route => self.lsp_server(&route).ok_or_else(|| {
+                format!("the language server for {target} does not start; see the host log")
+            }),
+        }
+    }
+
+    /// Ask the Code Engine Host about a path in the background, once
+    /// per directory at a time. The servers that the answer drops
+    /// stop, and the open documents replay onto the ones it names.
+    fn ceh_load(self: &Arc<Self>, path: PathBuf) {
+        if let (Some(sets), Some(runtime)) = (&self.ceh, &self.runtime) {
+            if !sets.loading(&path) {
+                let host = Arc::clone(self);
+                let sets = Arc::clone(sets);
+                runtime.spawn(async move {
+                    let loaded = sets.load(&path).await;
+                    host.ceh_loaded(loaded);
+                });
+            }
+        }
+    }
+
+    /// Check the configuration of the set that governs `uri`, at most
+    /// once per interval, in the background.
+    fn ceh_revalidate(self: &Arc<Self>, uri: &str) {
+        if let (Some(sets), Some(runtime)) = (&self.ceh, &self.runtime) {
+            let due = crate::uris::file_path(uri).and_then(|path| sets.due(&path));
+            if let Some(governing) = due {
+                let host = Arc::clone(self);
+                let sets = Arc::clone(sets);
+                runtime.spawn(async move {
+                    let loaded = sets.revalidate(&governing).await;
+                    host.ceh_loaded(loaded);
+                });
+            }
+        }
+    }
+
+    /// Open the set that holds `root` again, in the background.
+    fn ceh_reload(self: &Arc<Self>, root: &std::path::Path) {
+        if let (Some(sets), Some(runtime)) = (&self.ceh, &self.runtime) {
+            if let Some(governing) = sets.governing_of(root) {
+                let host = Arc::clone(self);
+                let sets = Arc::clone(sets);
+                runtime.spawn(async move {
+                    let loaded = sets.reload(&governing).await;
+                    host.ceh_loaded(loaded);
+                });
+            }
+        }
+    }
+
+    fn ceh_loaded(&self, loaded: Option<crate::ceh::Loaded>) {
+        if let Some(loaded) = loaded {
+            if let Some(view) = loaded.set {
+                // A server of the scope whose entry left, or has
+                // another revision now, stops. Its documents replay
+                // onto the server of the new entry.
+                self.lsp.retire(|server| {
+                    server.revision.is_empty()
+                        || !view.roots.contains(&server.key.root)
+                        || view.entries.iter().any(|(root, server_id, revision)| {
+                            *root == server.key.root
+                                && *server_id == server.key.server_id
+                                && *revision == server.revision
+                        })
+                });
+            }
+            self.lsp_replay();
+        }
+    }
+
+    /// Put every mirrored document on the feed lane again. The
+    /// snapshot is taken under the state lock, so it sits in the lane
+    /// in mirror order (see `DocumentFeed`).
+    fn lsp_replay(&self) {
+        self.update(|state| {
+            let documents = state
+                .sessions
+                .iter()
+                .flat_map(|(_, session)| {
+                    let dirs = session
+                        .state
+                        .working_directories
+                        .clone()
+                        .unwrap_or_default();
+                    session.mirrors.iter().filter_map(move |(uri, channel)| {
+                        session.documents.get(channel).map(|document| {
+                            (
+                                dirs.clone(),
+                                uri.clone(),
+                                himark_ahp_ext_types::text::materialize(document.text()),
+                                document.version(),
+                            )
+                        })
+                    })
+                })
+                .collect();
+            let _ = self.doc_feed.send(DocumentFeed::Replay { documents });
+        });
     }
 
     fn fsp_feed_open(&self, uri: &str, text: &str) {
@@ -4610,7 +4906,7 @@ impl Host {
     }
 
     /// The feeder thread's half of the ORDER LAW (`DocumentFeed`).
-    fn apply_document_feed(&self, item: DocumentFeed) {
+    fn apply_document_feed(self: &Arc<Self>, item: DocumentFeed) {
         match item {
             DocumentFeed::Open {
                 dirs,
@@ -4632,20 +4928,43 @@ impl Host {
             }
             DocumentFeed::Save { dirs, uri } => self.lsp_feed_save(&dirs, &uri),
             DocumentFeed::Close { dirs, uri } => self.lsp_feed_close(&dirs, &uri),
+            DocumentFeed::Replay { documents } => {
+                for (dirs, uri, text, uid) in documents {
+                    self.lsp_feed_open(&dirs, &uri, &text, uid);
+                }
+            }
         }
     }
 
+    /// An open starts the server of the document. A path that the
+    /// Code Engine Host has not answered for sends nothing: the load
+    /// ends with a replay, which opens the document then.
     fn lsp_feed_open(
-        &self,
+        self: &Arc<Self>,
         dirs: &[String],
         uri: &str,
         text: &str,
         uid: himark_ahp_ext_types::documents::Uid,
     ) {
-        if let Some((root, command)) = self.lsp_route(dirs, uri) {
-            if let Some(server) = self.lsp.ensure(&root, &command) {
-                server.document_opened(uri, text, uid);
+        let route = self.lsp_route(dirs, uri);
+        match &route {
+            LspRoute::Pending(path) => self.ceh_load(path.clone()),
+            LspRoute::None(_) => {}
+            LspRoute::Server { language, .. } => {
+                self.ceh_revalidate(uri);
+                if let Some(server) = self.lsp_server(&route) {
+                    server.document_opened(uri, language, text, uid);
+                }
             }
+        }
+    }
+
+    /// The running server of a document, never a new one: a change, a
+    /// save and a close of a document that no server holds are no-ops.
+    fn lsp_feed_server(&self, dirs: &[String], uri: &str) -> Option<Arc<crate::lsp::Server>> {
+        match self.lsp_route(dirs, uri) {
+            LspRoute::Server { key, .. } => self.lsp.live(&key),
+            _ => None,
         }
     }
 
@@ -4656,30 +4975,97 @@ impl Host {
         operation: &himark_ahp_ext_types::documents::TextOperation,
         uid: himark_ahp_ext_types::documents::Uid,
     ) {
-        if let Some((root, command)) = self.lsp_route(dirs, uri) {
-            if let Some(server) = self.lsp.ensure(&root, &command) {
-                server.document_changed(uri, operation, uid);
-            }
+        if let Some(server) = self.lsp_feed_server(dirs, uri) {
+            server.document_changed(uri, operation, uid);
         }
     }
 
     fn lsp_feed_save(&self, dirs: &[String], uri: &str) {
-        if let Some((root, command)) = self.lsp_route(dirs, uri) {
-            if let Some(server) = self.lsp.ensure(&root, &command) {
-                server.document_saved(uri);
-            }
+        if let Some(server) = self.lsp_feed_server(dirs, uri) {
+            server.document_saved(uri);
         }
     }
 
     fn lsp_feed_close(&self, dirs: &[String], uri: &str) {
-        if let Some((root, _)) = self.lsp_route(dirs, uri) {
-            if let Some(server) = self.lsp.live(&root) {
-                server.document_closed(uri);
-            }
+        if let Some(server) = self.lsp_feed_server(dirs, uri) {
+            server.document_closed(uri);
         }
     }
 
-    fn ls_event(&self, server: &Arc<crate::lsp::Server>, event: crate::lsp::LsEvent) {
+    /// The readiness gate and the end of a server: the log, the slot
+    /// of the pool and the health report to the Code Engine Host
+    /// (docs/code-engine.md §8).
+    fn ls_lifecycle(
+        self: &Arc<Self>,
+        server: &Arc<crate::lsp::Server>,
+        exit: Option<crate::lsp::Exit>,
+    ) {
+        let (revision, outcome, reason) = match &exit {
+            None => (1, "served", "ready".to_owned()),
+            Some(exit) => {
+                let license = exit
+                    .code
+                    .is_some_and(|code| server.license_codes.contains(&code));
+                let how = match (exit.code, exit.signal) {
+                    (Some(code), _) => format!("exit code {code}"),
+                    (None, Some(signal)) => format!("signal {signal}"),
+                    (None, None) => "ended without an exit".to_owned(),
+                };
+                let (outcome, reason) = match (&exit.judgment, exit.chosen, exit.ready) {
+                    (Some(judgment), _, _) => ("failed", judgment.clone()),
+                    (None, true, true) => ("served", "client closed".to_owned()),
+                    (None, true, false) => ("unknown", "stopped before readiness".to_owned()),
+                    (None, false, _) if license => ("declined", how),
+                    (None, false, _) => ("failed", how),
+                };
+                let failures = match (exit.chosen, license) {
+                    (true, _) => 0,
+                    (false, true) => 3,
+                    (false, false) => 1,
+                };
+                self.lsp.exited(server, failures);
+                let log = server
+                    .log
+                    .as_ref()
+                    .map(|log| log.display().to_string())
+                    .unwrap_or_default();
+                tracing::info!(
+                    target: "ahp_host",
+                    server = %server.key.server_id, root = %server.key.root.display(),
+                    outcome, %reason, %log, "language server ended"
+                );
+                if !exit.chosen {
+                    let hint = if license {
+                        " — the license or the EULA is not accepted; run `ide login`"
+                    } else {
+                        ""
+                    };
+                    eprintln!(
+                        "[lsp] {} of {} ended: {reason}{hint} (log: {log})",
+                        server.key.server_id,
+                        server.key.root.display()
+                    );
+                    // The Code Engine Host can answer another version
+                    // for a build that failed: open the set again.
+                    self.ceh_reload(&server.key.root);
+                }
+                (2, outcome, reason)
+            }
+        };
+        if let (Some(target), Some(sets), Some(runtime)) =
+            (server.report.clone(), &self.ceh, &self.runtime)
+        {
+            let client = Arc::clone(&sets.client);
+            let execution = server.execution;
+            runtime.spawn(async move {
+                client
+                    .report(&target, execution, revision, outcome, &reason)
+                    .await;
+            });
+        }
+    }
+
+    fn ls_event(self: &Arc<Self>, server: &Arc<crate::lsp::Server>, event: crate::lsp::LsEvent) {
         match event {
             crate::lsp::LsEvent::Diagnostics {
                 uri,
@@ -4773,6 +5159,8 @@ impl Host {
             }
 
             crate::lsp::LsEvent::Progress => {}
+            crate::lsp::LsEvent::Ready => self.ls_lifecycle(server, None),
+            crate::lsp::LsEvent::Exited(exit) => self.ls_lifecycle(server, Some(exit)),
         }
     }
 

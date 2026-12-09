@@ -34,6 +34,7 @@ pub fn bind_backend_at(
         shell: "/bin/sh".to_owned(),
         fsp_binary: None,
         fsp_data_dir: dir.join("fsp"),
+        ceh: None,
         language_servers,
     };
     std::thread::spawn(move || {
