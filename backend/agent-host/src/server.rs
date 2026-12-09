@@ -2697,6 +2697,32 @@ impl Host {
         });
     }
 
+    /// The CLI of `chat` moved its session to `model` by itself. The
+    /// manifest and the session config follow. The live agent already
+    /// runs that model, so it stays.
+    fn agent_model_changed(&self, chat: &Uri, model: String) {
+        let session = self.update(|state| {
+            let session = state.chats.get(chat)?.session.clone();
+            let mut entry = state.sessions.get(&session)?.clone();
+            entry.manifest.model = Some(model.clone());
+            let _ = self.store.write_manifest(&entry.manifest);
+            state.sessions.insert_mut(session.clone(), entry);
+            Some(session)
+        });
+        let Some(session) = session else {
+            return;
+        };
+        let mut config = serde_json::Map::new();
+        config.insert("model".to_owned(), serde_json::json!(model));
+        self.apply(
+            &session,
+            StateAction::SessionConfigChanged(ahp_types::actions::SessionConfigChangedAction {
+                config,
+                replace: None,
+            }),
+        );
+    }
+
     fn honor_message_model(&self, chat: &Uri, message: &ahp_types::state::Message) {
         let Some(selection) = &message.model else {
             return;
@@ -5680,6 +5706,10 @@ struct ChatSink {
 impl crate::claude::AgentSink for ChatSink {
     fn action(&self, action: StateAction) {
         self.host.agent_action(&self.channel, action);
+    }
+
+    fn model_changed(&self, model: String) {
+        self.host.agent_model_changed(&self.channel, model);
     }
 
     fn stash(&self, text: String) -> String {

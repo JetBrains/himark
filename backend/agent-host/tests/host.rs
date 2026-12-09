@@ -4319,6 +4319,101 @@ exec "{real}" "$@"
 }
 
 #[tokio::test]
+async fn a_model_fallback_shows_in_the_chat_and_becomes_the_session_model() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    let (session, chat) = open_session(&mut client, dir.path()).await;
+    // A second client that hears the session channel only.
+    let mut watcher = Client::connect(host).await;
+    watcher
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "watcher"}),
+        )
+        .await;
+    watcher
+        .request("subscribe", json!({"channel": session}))
+        .await;
+    let turn = |id: &str, text: &str, model: &str| {
+        json!({
+            "type": "chat/turnStarted",
+            "turnId": id,
+            "startedAt": "2026-12-07T12:00:00.000Z",
+            "message": {"text": text, "origin": {"kind": "user"}, "model": {"id": model}},
+        })
+    };
+    let spawns = || -> Vec<Value> {
+        std::fs::read_to_string(dir.path().join("spawn-log.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("spawn log json"))
+            .collect()
+    };
+
+    client
+        .dispatch(&chat, turn("t-1", "hello", "stub-one"))
+        .await;
+    client.actions_until(&chat, "chat/turnComplete").await;
+    assert_eq!(spawns().len(), 1);
+
+    // The CLI falls back to the other model during the turn.
+    client
+        .dispatch(&chat, turn("t-2", "model-fallback", "stub-one"))
+        .await;
+    let actions = client.actions_until(&chat, "chat/turnComplete").await;
+    assert!(
+        actions.iter().any(|action| {
+            action["type"] == "chat/responsePart"
+                && action["part"]["kind"] == "systemNotification"
+                && action["part"]["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("The session continues on stub-two"))
+        }),
+        "the chat shows no notice: {actions:?}"
+    );
+    loop {
+        let action = watcher.next_action(&session).await;
+        if action["type"] == "session/configChanged" {
+            assert_eq!(action["config"]["model"], "stub-two", "{action}");
+            break;
+        }
+    }
+    let snapshot = client
+        .request("subscribe", json!({"channel": session}))
+        .await;
+    assert_eq!(
+        snapshot["snapshot"]["state"]["config"]["values"]["model"],
+        "stub-two"
+    );
+
+    // The live CLI already runs the fallback model.
+    client
+        .dispatch(&chat, turn("t-3", "hello", "stub-two"))
+        .await;
+    client.actions_until(&chat, "chat/turnComplete").await;
+    assert_eq!(spawns().len(), 1, "no new CLI for the fallback model");
+
+    // A pick of the original model starts the CLI on it again.
+    client
+        .dispatch(&chat, turn("t-4", "hello", "stub-one"))
+        .await;
+    client.actions_until(&chat, "chat/turnComplete").await;
+    let log = spawns();
+    assert_eq!(log.len(), 2);
+    let argv: Vec<&str> = log[1]["argv"]
+        .as_array()
+        .expect("argv")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        argv.windows(2).any(|pair| pair == ["--model", "stub-one"]),
+        "{argv:?}"
+    );
+}
+
+#[tokio::test]
 async fn an_unlisted_session_surfaces_on_its_first_turn_or_dies_at_boot() {
     let dir = tempfile::tempdir().expect("tempdir");
     let host = host_at(dir.path());

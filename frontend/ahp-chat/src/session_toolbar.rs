@@ -56,6 +56,10 @@ pub struct SessionToolbar {
     /// pane's subtitle, whether or not the combo is showing.
     folder: Option<String>,
 
+    /// The model of the session config at the last sync. A change of it
+    /// comes from the host, and the model combo follows.
+    config_model: Option<String>,
+
     pub synced: u64,
 
     pub cell_spans: Arc<Vec<AtomicU64>>,
@@ -107,6 +111,7 @@ impl SessionToolbar {
             edits: compact(Combo::new(store, ui, "EDITS")),
             dir: compact(Combo::new(store, ui, "DIR")),
             folder: None,
+            config_model: None,
             synced: 0,
             cell_spans: Arc::new((0..5).map(|_| AtomicU64::new(0)).collect()),
             strip_origin: Arc::new(AtomicU64::new(0)),
@@ -171,6 +176,17 @@ impl SessionToolbar {
                 self.model.pick_id(&id);
             }
         }
+        let config_model = values
+            .get("model")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        if let Some(id) = config_model
+            .as_ref()
+            .filter(|id| !fresh && self.config_model.as_ref() != Some(*id))
+        {
+            self.model.pick_id(id);
+        }
+        self.config_model = config_model;
         let seed = values
             .get("thinkingLevel")
             .and_then(|value| value.as_str())
@@ -664,6 +680,53 @@ mod tests {
             customizations: None,
             capabilities: None,
         }
+    }
+
+    fn channel_on(model: &str) -> SessionChannel {
+        let mut values = serde_json::Map::new();
+        values.insert("model".to_owned(), serde_json::json!(model));
+        SessionChannel {
+            provider: "claude".to_owned(),
+            config: Some(Arc::new(ahp_types::state::SessionConfigState {
+                schema: ahp_types::state::SessionConfigSchema {
+                    r#type: "object".to_owned(),
+                    properties: Default::default(),
+                    required: None,
+                },
+                values,
+            })),
+            ..SessionChannel::default()
+        }
+    }
+
+    /// The host changes the session model when the CLI falls back. The
+    /// combo shows that model, and the next message carries it.
+    #[test]
+    fn the_model_combo_follows_a_model_change_from_the_host() {
+        let store = imba::store::Store::new();
+        let ui = imba::ui::UiCtx::dont_use_too_slow();
+        let mut toolbar = SessionToolbar::new(&store, &ui);
+        let agents = [agent(
+            "claude",
+            "Claude",
+            &["claude-fable-5", "claude-opus-5", "claude-sonnet-5"],
+        )];
+        let picks = FolderPicks {
+            fresh: false,
+            recent: Vec::new(),
+        };
+        let picked = |toolbar: &SessionToolbar| toolbar.model_selection().expect("a model").id;
+
+        toolbar.sync(&store, &ui, &agents, &channel_on("claude-fable-5"), &picks);
+        assert_eq!(picked(&toolbar), "claude-fable-5");
+
+        // A pick of the user stays while the config keeps its model.
+        toolbar.model.pick_id("claude-sonnet-5");
+        toolbar.sync(&store, &ui, &agents, &channel_on("claude-fable-5"), &picks);
+        assert_eq!(picked(&toolbar), "claude-sonnet-5");
+
+        toolbar.sync(&store, &ui, &agents, &channel_on("claude-opus-5"), &picks);
+        assert_eq!(picked(&toolbar), "claude-opus-5");
     }
 
     #[test]

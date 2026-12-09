@@ -105,6 +105,12 @@ while True:
                  "content": "User declined to answer questions", "is_error": True}]}})
             stream_text("refused")
         result()
+    elif "model-fallback" in text:
+        out({"type": "system", "subtype": "model_refusal_fallback", "session_id": session,
+             "trigger": "refusal", "direction": "retry", "scope": "session",
+             "original_model": "stub-one", "fallback_model": "stub-two", "request_id": None})
+        stream_text("the fallback model answers")
+        result()
     elif "edit" in text:
         out({"type": "assistant", "session_id": session, "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "e1", "name": "Write",

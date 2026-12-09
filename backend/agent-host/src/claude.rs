@@ -10,16 +10,20 @@ use ahp_types::actions::{
     ChatToolCallReadyAction, ChatToolCallStartAction, ChatTurnCancelledAction,
     ChatTurnCompleteAction, ChatTurnStartedAction, ChatUsageAction, StateAction,
 };
+use ahp_types::common::StringOrMarkdown;
 use ahp_types::state::{
     ConfirmationOption, ConfirmationOptionKind, MarkdownResponsePart, Message, MessageKind,
-    MessageOrigin, ReasoningResponsePart, ResponsePart, ToolCallResult, ToolInput,
-    ToolResultContent, ToolResultTextContent, UsageInfo,
+    MessageOrigin, ReasoningResponsePart, ResponsePart, SystemNotificationResponsePart,
+    ToolCallResult, ToolInput, ToolResultContent, ToolResultTextContent, UsageInfo,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub trait AgentSink: Send + Sync {
     fn action(&self, action: StateAction);
+
+    /// The CLI changed the model of the session by itself.
+    fn model_changed(&self, model: String);
 
     fn stash(&self, text: String) -> String;
 }
@@ -452,6 +456,7 @@ impl ClaudeAgent {
                 self.stream_event(&event["event"])
             }
             Some("assistant") => self.assistant_snapshot(&event["message"]),
+            Some("system") => self.model_fallback(&event),
             Some("user") => self.tool_results(&event["message"]),
             Some("control_request") => self.control_request(&event).await,
             Some("result") => {
@@ -470,6 +475,39 @@ impl ClaudeAgent {
 
             _ => {}
         }
+    }
+
+    /// The model refused a request and the CLI moved the session to a
+    /// fallback model. The session model follows, and the chat tells it.
+    /// A fallback with the scope `local` leaves the session model alone.
+    fn model_fallback(&self, event: &Value) {
+        let session_fell_back = event["subtype"].as_str() == Some("model_refusal_fallback")
+            && event["direction"].as_str() == Some("retry")
+            && event["scope"].as_str() != Some("local");
+        let (Some(original), Some(fallback)) = (
+            event["original_model"].as_str(),
+            event["fallback_model"].as_str(),
+        ) else {
+            return;
+        };
+        if !session_fell_back {
+            return;
+        }
+        self.sink.model_changed(fallback.to_owned());
+        let Some(turn_id) = self.turn_id() else {
+            return;
+        };
+        self.emit(StateAction::ChatResponsePart(ChatResponsePartAction {
+            turn_id,
+            part: ResponsePart::SystemNotification(SystemNotificationResponsePart {
+                content: StringOrMarkdown::Plain(format!(
+                    "The safeguards of {original} stopped the response. \
+                     The session continues on {fallback}."
+                )),
+                meta: None,
+            }),
+            meta: None,
+        }));
     }
 
     /// The CLI starts turns of its own — a fired ScheduleWakeup, a background
@@ -1119,6 +1157,8 @@ mod wake_tests {
         fn action(&self, action: StateAction) {
             self.0.lock().expect("recorded actions").push(action);
         }
+
+        fn model_changed(&self, _model: String) {}
 
         fn stash(&self, _text: String) -> String {
             "ahp-content:/test".to_owned()
