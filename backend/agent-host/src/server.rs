@@ -591,7 +591,17 @@ struct ChangesetEntry {
 struct HistoryEntry {
     state: himark_ahp_ext_types::history::HistoryState,
     folder: PathBuf,
+    run: HistoryRun,
     _watch: Option<Arc<crate::watch::Watch>>,
+}
+
+/// The computation of a history channel.
+#[derive(Clone, Copy, PartialEq)]
+enum HistoryRun {
+    Idle,
+    Running,
+    /// A request arrived after the running computation started.
+    RunningAgain,
 }
 
 /// One `ahp-locations:/…` channel: a per-request result stream
@@ -5305,6 +5315,7 @@ impl Host {
                     HistoryEntry {
                         state: himark_ahp_ext_types::history::HistoryState::default(),
                         folder,
+                        run: HistoryRun::Idle,
                         _watch: watch.map(Arc::new),
                     },
                 );
@@ -5328,23 +5339,54 @@ impl Host {
         }
     }
 
+    /// Compute the history of `channel` again and publish it.
+    ///
+    /// One channel has one computation at a time. A request that
+    /// arrives during a computation starts one more computation after
+    /// it. Thus the last published state is never older than the last
+    /// request.
     fn recompute_history(self: &Arc<Self>, channel: &Uri) {
-        let (folder, depth) = {
-            let state = self.snapshot();
-            match state.histories.get(channel) {
-                Some(entry) => (
-                    entry.folder.clone(),
-                    entry.state.commits.len().max(crate::history::WINDOW),
-                ),
-                None => return,
-            }
+        let start = self.update(|state| {
+            let mut entry = state.histories.get(channel)?.clone();
+            let idle = entry.run == HistoryRun::Idle;
+            entry.run = match idle {
+                true => HistoryRun::Running,
+                false => HistoryRun::RunningAgain,
+            };
+            let start = idle.then(|| entry.folder.clone());
+            state.histories.insert_mut(channel.clone(), entry);
+            start
+        });
+        let Some(folder) = start else {
+            return;
         };
-        let host = Arc::downgrade(self);
+        let weak = Arc::downgrade(self);
         let channel = channel.clone();
-        std::thread::spawn(move || {
+        std::thread::spawn(move || loop {
+            let depth = {
+                let Some(host) = weak.upgrade() else { return };
+                let state = host.snapshot();
+                match state.histories.get(&channel) {
+                    Some(entry) => entry.state.commits.len().max(crate::history::WINDOW),
+                    None => return,
+                }
+            };
             let computed = crate::history::compute(&folder, depth);
-            let Some(host) = host.upgrade() else { return };
+            let Some(host) = weak.upgrade() else { return };
             host.publish_history(&channel, computed);
+            let again = host.update(|state| {
+                let mut entry = state.histories.get(&channel)?.clone();
+                let again = entry.run == HistoryRun::RunningAgain;
+                entry.run = match again {
+                    true => HistoryRun::Running,
+                    false => HistoryRun::Idle,
+                };
+                state.histories.insert_mut(channel.clone(), entry);
+                Some(again)
+            });
+            if again != Some(true) {
+                return;
+            }
         });
     }
 

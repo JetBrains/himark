@@ -4143,6 +4143,182 @@ async fn a_history_channel_serves_the_commit_log() {
 }
 
 #[tokio::test]
+async fn a_history_channel_follows_commits_made_outside_the_host() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("repo");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let root = root.canonicalize().expect("canonical");
+    let sh = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "core.fsmonitor=false", "-C"])
+            .arg(&root)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    sh(&["init", "-q"]);
+    sh(&["config", "user.email", "test@example.com"]);
+    sh(&["config", "user.name", "Test"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "first"]);
+
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let channel = format!("hihost-history:/{}", root.display());
+    let _ = client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+    loop {
+        let action = client.next_action(&channel).await;
+        if action["type"] == "history/reset" {
+            break;
+        }
+    }
+
+    // The newest commit is the top of the last state that the channel
+    // publishes, for one commit and for a burst of commits.
+    for round in 0..4 {
+        let burst = [1, 2, 5, 1][round];
+        let mut newest = String::new();
+        for commit in 0..burst {
+            newest = format!("outside {round}.{commit}");
+            sh(&["commit", "-q", "--allow-empty", "-m", &newest]);
+        }
+        assert_eq!(last_top(&mut client, &channel).await, newest);
+    }
+}
+
+/// The top commit of the last state that `channel` publishes before it
+/// goes quiet.
+async fn last_top(client: &mut Client, channel: &str) -> String {
+    let mut top = String::new();
+    let quiet = std::time::Duration::from_millis(1500);
+    while let Ok(action) = tokio::time::timeout(quiet, client.next_action(channel)).await {
+        if action["type"] == "history/reset" {
+            top = action["state"]["commits"][0]["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+        }
+    }
+    top
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_slow_history_computation_does_not_overwrite_a_newer_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dir_path = dir.path().canonicalize().expect("canonical");
+    let root = dir_path.join("repo");
+    std::fs::create_dir_all(&root).expect("mkdir");
+
+    // A `git` in front of the real one. While `hold` exists, the first
+    // `git log` of this repository reads the log, then keeps its
+    // output until `release` exists.
+    let real = String::from_utf8(
+        std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .expect("sh runs")
+            .stdout,
+    )
+    .expect("utf-8")
+    .trim()
+    .to_owned();
+    let bin = dir_path.join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let (hold, held, release, kept) = (
+        dir_path.join("hold"),
+        dir_path.join("held"),
+        dir_path.join("release"),
+        dir_path.join("kept"),
+    );
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in
+  *"-C {root} log "*)
+    if rm "{hold}" 2>/dev/null; then
+      "{real}" "$@" > "{kept}"
+      status=$?
+      touch "{held}"
+      while [ ! -f "{release}" ]; do sleep 0.05; done
+      cat "{kept}"
+      exit $status
+    fi
+    ;;
+esac
+exec "{real}" "$@"
+"#,
+        root = root.display(),
+        hold = hold.display(),
+        held = held.display(),
+        release = release.display(),
+        kept = kept.display(),
+    );
+    let wrapper = bin.join("git");
+    std::fs::write(&wrapper, script).expect("the wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", bin.display()));
+
+    let sh = |args: &[&str]| {
+        let output = std::process::Command::new(&real)
+            .args(["-c", "core.fsmonitor=false", "-C"])
+            .arg(&root)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    sh(&["init", "-q"]);
+    sh(&["config", "user.email", "test@example.com"]);
+    sh(&["config", "user.name", "Test"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "first"]);
+
+    let host = host_at(&dir_path);
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let channel = format!("hihost-history:/{}", root.display());
+    let _ = client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+    assert_eq!(last_top(&mut client, &channel).await, "first");
+
+    // The computation for "second" reads the log and is held.
+    std::fs::write(&hold, "").expect("hold");
+    sh(&["commit", "-q", "--allow-empty", "-m", "second"]);
+    while !held.exists() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // "third" lands while that computation still runs.
+    sh(&["commit", "-q", "--allow-empty", "-m", "third"]);
+    let _ = last_top(&mut client, &channel).await;
+    std::fs::write(&release, "").expect("release");
+    let _ = last_top(&mut client, &channel).await;
+
+    let snapshot = client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+    assert_eq!(
+        snapshot["snapshot"]["state"]["commits"][0]["summary"], "third",
+        "the history stays on an old commit"
+    );
+}
+
+#[tokio::test]
 async fn an_unlisted_session_surfaces_on_its_first_turn_or_dies_at_boot() {
     let dir = tempfile::tempdir().expect("tempdir");
     let host = host_at(dir.path());
