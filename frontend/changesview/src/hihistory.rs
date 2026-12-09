@@ -23,6 +23,8 @@ pub struct CommitInfo {
 pub struct CommitAuthor {
     pub name: String,
     pub email: Option<String>,
+    /// The author date, in seconds since the Unix epoch.
+    pub timestamp: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

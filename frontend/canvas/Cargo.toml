@@ -6,6 +6,7 @@ license = "Apache-2.0"
 
 [dependencies]
 changesview = { path = "../changesview" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 documents = { path = "../documents" }
 editor = { path = "../editor" }
 text = { path = "../text" }

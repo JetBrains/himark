@@ -30,13 +30,15 @@ pub struct CommitFace {
 }
 
 /// What the block says: the message (the probes read it whole), its
-/// first line as the headline, the author.
+/// first line as the headline, the author, and the words of the meta
+/// row.
 #[derive(Clone)]
 struct CommitBlock {
     message: String,
     headline: String,
     author: String,
     author_name: String,
+    meta: Vec<String>,
 }
 
 /// The message body's box: none for a one-line message; the text
@@ -107,6 +109,15 @@ impl CommitFace {
             .map(|block| (block.message.clone(), block.author.clone()))
     }
 
+    /// The words of the meta row of the block.
+    #[doc(hidden)]
+    pub fn probe_meta(&self) -> Vec<String> {
+        self.block
+            .as_ref()
+            .map(|block| block.meta.clone())
+            .unwrap_or_default()
+    }
+
     /// TEST SUPPORT: a block the history never sent, its body built
     /// at once.
     #[doc(hidden)]
@@ -121,6 +132,7 @@ impl CommitFace {
             message.to_owned(),
             author_name.to_owned(),
             author_name.to_owned(),
+            Vec::new(),
         );
         let mut throwaway = imba::effect::Batch::new();
         self.build_body(store, ui, &mut throwaway.effects());
@@ -162,10 +174,11 @@ impl CommitFace {
             Some(email) => format!("{} <{}>", commit.author.name, email),
             None => commit.author.name.clone(),
         };
-        self.adopt(message, author, commit.author.name.clone());
+        let meta = meta_words(&commit.info);
+        self.adopt(message, author, commit.author.name.clone(), meta);
     }
 
-    fn adopt(&mut self, message: String, author: String, author_name: String) {
+    fn adopt(&mut self, message: String, author: String, author_name: String, meta: Vec<String>) {
         let (headline, body) = split_message(&message);
         // A one-line message still gets the box, empty: the banner
         // is a REAL editor (the graph test's contract), and an added
@@ -176,6 +189,7 @@ impl CommitFace {
             headline,
             author,
             author_name,
+            meta,
         });
     }
 
@@ -342,6 +356,17 @@ impl View for CommitFace {
                     None,
                     self.canvas.totals(store),
                 ));
+                if !block.meta.is_empty() {
+                    let brief = hikit::ui::brief(store, ui);
+                    let mut meta = imba::layout::Row::new(arena).gap(diff.byline_gap);
+                    for (index, word) in block.meta.iter().enumerate() {
+                        if index > 0 {
+                            meta = meta.child_by_baseline(hikit::ui::text(&brief, "·"));
+                        }
+                        meta = meta.child_by_baseline(hikit::ui::text(&brief, word.clone()));
+                    }
+                    column = column.child(meta);
+                }
                 let headline_style = hikit::ui::headline(store, ui);
                 let ramp = theme.part(::editor::theme::TypeChrome::KEY);
                 let line = (ramp.headline.size * ramp.headline.line_height).ceil();
@@ -517,6 +542,26 @@ impl hikit::panel::PanelView for CommitFace {
     }
 }
 
+/// The words of the meta row of a commit: the short id, the author
+/// date in the local time zone, the email of the author, and the refs.
+fn meta_words(commit: &changesview::hihistory::CommitInfo) -> Vec<String> {
+    let id: String = commit.id.chars().take(8).collect();
+    let date = chrono::DateTime::from_timestamp(commit.author.timestamp, 0)
+        .filter(|_| commit.author.timestamp != 0)
+        .map(|date| {
+            date.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        });
+    let refs = commit.refs.iter().map(|at| at.name.clone());
+    std::iter::once(id)
+        .chain(date)
+        .chain(commit.author.email.clone())
+        .chain(refs)
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 /// A commit message's headline (its first line) and its body (the
 /// rest, past the blank line git puts between them), if any.
 fn split_message(message: &str) -> (String, Option<String>) {
@@ -554,4 +599,46 @@ fn wrap_words(style: &hikit::ui::TextStyle, content: &str, width: f32) -> Vec<St
         lines.push(line);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use changesview::hihistory::{CommitAuthor, CommitInfo, CommitRef};
+
+    #[test]
+    fn the_meta_row_tells_the_id_the_date_the_email_and_the_refs() {
+        let words = meta_words(&CommitInfo {
+            id: "0123456789abcdef".to_owned(),
+            summary: "a change".to_owned(),
+            message: None,
+            author: CommitAuthor {
+                name: "Test".to_owned(),
+                email: Some("test@example.com".to_owned()),
+                timestamp: 1_796_675_256,
+            },
+            refs: vec![CommitRef {
+                name: "main".to_owned(),
+            }],
+        });
+        assert_eq!(words.len(), 4, "{words:?}");
+        assert_eq!(words[0], "01234567");
+        // The date is in the local time zone, so only its form is sure.
+        assert!(words[1].starts_with("2026-12-"), "{words:?}");
+        assert_eq!(words[1].len(), "2026-12-07 21:27".len());
+        assert_eq!(words[2], "test@example.com");
+        assert_eq!(words[3], "main");
+    }
+
+    #[test]
+    fn a_commit_without_a_date_tells_no_date() {
+        let words = meta_words(&CommitInfo {
+            id: "0123456789abcdef".to_owned(),
+            summary: "a change".to_owned(),
+            message: None,
+            author: CommitAuthor::default(),
+            refs: Vec::new(),
+        });
+        assert_eq!(words, ["01234567"]);
+    }
 }

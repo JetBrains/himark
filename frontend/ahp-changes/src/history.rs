@@ -266,6 +266,7 @@ pub fn digest_commit(commit: history_wire::Commit) -> CommitInfo {
         author: CommitAuthor {
             name: commit.author.name,
             email: commit.author.email,
+            timestamp: commit.author.timestamp,
         },
         refs: commit
             .refs

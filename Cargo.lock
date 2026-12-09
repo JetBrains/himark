@@ -1117,6 +1117,7 @@ name = "canvas"
 version = "0.1.0"
 dependencies = [
  "changesview",
+ "chrono",
  "documents",
  "editor",
  "gfx",

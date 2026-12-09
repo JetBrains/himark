@@ -158,6 +158,7 @@ impl himark::commands::HimarkCommand for ShowHistory {
                 author: CommitAuthor {
                     name: "Andrey Zaytsev".to_owned(),
                     email: None,
+                    timestamp: 0,
                 },
                 refs: Vec::new(),
             })
