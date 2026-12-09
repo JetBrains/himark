@@ -93,6 +93,13 @@ impl BridgeView {
         }
     }
 
+    /// The pointer left the window. Hover state lets go: a tooltip
+    /// closes and a later modifier change hits nothing.
+    fn pointer_left(&self, cx: &mut Context<Self>) {
+        self.pointer.set(gfx::Point::new(-1.0e6, -1.0e6));
+        self.dispatch_pointed(Event::window_left(), cx);
+    }
+
     /// The primary shortcut chord — command on mac, control
     /// elsewhere, the same split every shell makes.
     fn primary_down(&self) -> bool {
@@ -337,6 +344,16 @@ impl Render for BridgeView {
                     move |bounds, _state, window, cx| {
                         window.set_window_cursor_style(cursor.get());
                         origin.set(bounds.origin);
+                        // gpui reports the exit to the window, not to
+                        // an element under the pointer.
+                        window.on_mouse_event({
+                            let entity = entity.clone();
+                            move |_: &gpui::MouseExitEvent, phase, _window, cx| {
+                                if phase == gpui::DispatchPhase::Bubble {
+                                    entity.update(cx, |this, cx| this.pointer_left(cx));
+                                }
+                            }
+                        });
                         // The input method's door — NSTextInputClient
                         // in the Swift shell, this handler here.
                         window.handle_input(
