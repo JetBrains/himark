@@ -398,13 +398,26 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
                             }
                             DiffLineKind::DeletedAbove => {
                                 stripe.set_color(chrome.stripe_deleted.0);
-                                let size = chrome.stripe_width * 2.0;
-                                let mut path = gfx::PathBuilder::new();
-                                path.move_to((chrome.stripe_inset, line.top - size * 0.5));
-                                path.line_to((chrome.stripe_inset, line.top + size * 0.5));
-                                path.line_to((chrome.stripe_inset + size, line.top));
-                                path.close();
-                                canvas.draw_path(&path.detach(), &stripe);
+                                match line.before_extent() {
+                                    Some(card) => canvas.draw_rect(
+                                        gfx::Rect::from_xywh(
+                                            chrome.stripe_inset,
+                                            card.start,
+                                            chrome.stripe_width,
+                                            card.end - card.start,
+                                        ),
+                                        &stripe,
+                                    ),
+                                    None => {
+                                        let size = chrome.stripe_width * 2.0;
+                                        let mut path = gfx::PathBuilder::new();
+                                        path.move_to((chrome.stripe_inset, line.top - size * 0.5));
+                                        path.line_to((chrome.stripe_inset, line.top + size * 0.5));
+                                        path.line_to((chrome.stripe_inset + size, line.top));
+                                        path.close();
+                                        canvas.draw_path(&path.detach(), &stripe);
+                                    }
+                                }
                             }
                         }
                     }

@@ -55,6 +55,14 @@ pub(crate) struct ViewportLine {
     pub(crate) box_continues_below: bool,
 }
 
+impl ViewportLine {
+    /// The vertical extent of the before-cards that stand above the row.
+    pub(crate) fn before_extent(&self) -> Option<Range<f32>> {
+        (self.inlays.before_height > 0.0)
+            .then(|| self.text_top - self.inlays.before_height..self.text_top)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum DiffLineKind {
     Added,

@@ -863,6 +863,9 @@ impl InlayKey {
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(crate) struct InlayMetrics {
     pub(crate) above_height: f32,
+
+    /// The part of `above_height` that the before-cards take.
+    pub(crate) before_height: f32,
     pub(crate) under_height: f32,
     pub(crate) inline_height: f32,
     pub(crate) instead_height: f32,
@@ -1329,7 +1332,7 @@ fn classify_line_marks<'a, 'm>(
                             metrics.inline_height = metrics.inline_height.max(size.height.max(0.0));
                         }
                         InlayMode::Under => metrics.under_height += size.height.max(0.0),
-                        InlayMode::Above => metrics.above_height += size.height.max(0.0),
+                        InlayMode::Above => metrics.add_above(inlay, size.height.max(0.0)),
                         InlayMode::Instead(InsteadKind::FullLine) => {
                             metrics.instead_height =
                                 metrics.instead_height.max(size.height.max(0.0));
@@ -1433,7 +1436,7 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
                     metrics.inline_height = metrics.inline_height.max(size.height.max(0.0));
                 }
                 InlayMode::Under => metrics.under_height += size.height.max(0.0),
-                InlayMode::Above => metrics.above_height += size.height.max(0.0),
+                InlayMode::Above => metrics.add_above(interval.inlay, size.height.max(0.0)),
                 InlayMode::Instead(InsteadKind::FullLine) => {
                     metrics.instead_height = metrics.instead_height.max(size.height.max(0.0));
                 }
@@ -2075,6 +2078,13 @@ impl Markup {
 }
 
 impl InlayMetrics {
+    fn add_above(&mut self, inlay: &Inlay, height: f32) {
+        self.above_height += height;
+        self.before_height += inlay
+            .view_as::<crate::before_inlay::BeforeInlay>()
+            .map_or(0.0, |_| height);
+    }
+
     pub(crate) fn has_instead(self) -> bool {
         self.instead_height > 0.0 || self.instead_covered
     }

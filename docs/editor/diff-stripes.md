@@ -345,7 +345,8 @@ numbers), painted by `EditorGutterView` from the shared viewport:
 per-row bars in the `ui.editor_gutter.stripe_*` chrome (width, inset,
 the three colors — themed beside `ui.diff`, 2x-tuned in both theme
 files, never hardcoded), `DeletedAbove` as a right-pointing triangle
-centered on the row's top edge (docs/editor/gutter.md §3 has the exact
+centered on the row's top edge, or as a bar over the height of an
+expanded before-card (docs/editor/gutter.md §3 has the exact
 geometry and click bands).
 
 **Cost.** The walk is View × log(Doc): one interval walk beside the

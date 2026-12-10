@@ -4294,6 +4294,42 @@ mod before_inlay_presentation {
     }
 
     #[test]
+    fn the_deletion_mark_covers_the_expanded_card() {
+        let mut view = joined();
+        let at = SOURCE.find("six").unwrap() as u32;
+        let extent = |view: &crate::editor_view::EditorView| {
+            let store = &imba::store::Store::new();
+            let ui = crate::test_document::test_ui();
+            let viewport = crate::viewport::EditorViewport::build(
+                &view.document,
+                view.editor,
+                0.0..10_000.0,
+                false,
+                true,
+                view.base.as_ref().map(|(_, id)| *id),
+                store,
+                ui,
+                &test_theme(),
+            );
+            let line = viewport
+                .lines
+                .iter()
+                .find(|line| line.byte_start <= at && at < line.byte_end)
+                .expect("the row is visible");
+            assert_eq!(line.diff, Some(crate::viewport::DiffLineKind::DeletedAbove));
+            (line.before_extent(), line.top..line.text_top)
+        };
+        assert_eq!(extent(&view).0, None, "no card, the mark stays a triangle");
+
+        let key = toggled(&mut view, at);
+        (0..64).for_each(|step| tick(&mut view, key, f64::from(step) * 40.0));
+        assert!(!card(&view).is_appearing(), "the growth settles");
+        let (mark, card_rows) = extent(&view);
+        assert!(card_rows.end - card_rows.start > 10.0, "the card takes rows");
+        assert_eq!(mark, Some(card_rows), "the mark covers the card");
+    }
+
+    #[test]
     fn the_card_responds_to_the_rewrap_door() {
         let mut view = joined();
         let key = toggled(&mut view, SOURCE.find("TWO!").unwrap() as u32);

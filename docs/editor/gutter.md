@@ -131,7 +131,10 @@ Drawn by `EditorGutterView` from the shared viewport:
   `DeletedAbove`. `Added`/`Modified` paint rects at
   `x = stripe_inset`, `stripe_width` wide, the full line height;
   `DeletedAbove` paints a right-pointing triangle of size
-  `stripe_width * 2` centered on the line's top edge. A click within
+  `stripe_width * 2` centered on the line's top edge. When a
+  before-card stands above the row, `DeletedAbove` paints a bar
+  instead. The bar covers the height of the card
+  (`ViewportLine::before_extent`). A click within
   `stripe_inset + stripe_width * 2` (stripes attached) answers
   `ToggleBeforeInlay { at }` with the row's first byte — the
   before-card door (docs/editor/diff-stripes.md §6).
