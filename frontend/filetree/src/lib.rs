@@ -784,7 +784,8 @@ impl SessionTreeView {
         self.pending_reveal = None;
         // The row takes the focus with the menu: a standing menu
         // owns the keys (see `focus_data`).
-        let menu = MenuView::new(store, ui, menu_items(&target, root));
+        let reveal = documents::reveal::FileManager::offers(store, &target);
+        let menu = MenuView::new(store, ui, menu_items(&target, root, reveal));
         let show = ListKeyCommand::Inner(ListCommand::Focus(
             index,
             Some(Box::new(ListCommand::Child(
@@ -840,6 +841,9 @@ impl SessionTreeView {
                 if let Some(effect) = (self.remove_from_session)(store, target) {
                     let _ = fx.push(effect);
                 }
+            }
+            REVEAL => {
+                documents::reveal::FileManager::reveal(store, &target);
             }
             _ => {}
         }
@@ -1033,6 +1037,7 @@ const NEW_FOLDER: &str = "new-folder";
 const RENAME: &str = "rename";
 const DELETE: &str = "delete";
 const REMOVE_ROOT: &str = "remove-root";
+const REVEAL: &str = "reveal";
 
 /// A command addressed to one row of the tree list.
 fn row_command(
@@ -1042,21 +1047,30 @@ fn row_command(
     ListKeyCommand::Inner(ListCommand::Child(index, command))
 }
 
-fn menu_items(target: &ResourceLocation, root: bool) -> Vec<hikit::combo::ComboOption> {
+/// The items of a row menu. `reveal` adds the file manager item.
+fn menu_items(
+    target: &ResourceLocation,
+    root: bool,
+    reveal: bool,
+) -> Vec<hikit::combo::ComboOption> {
     use hikit::combo::ComboOption;
-    let mut items = Vec::new();
-    if target.kind().is_directory() {
-        items.push(ComboOption::plain(NEW_FILE, "New File"));
-        items.push(ComboOption::plain(NEW_FOLDER, "New Folder"));
-    }
-    match root {
-        true => items.push(ComboOption::plain(REMOVE_ROOT, "Remove from Session")),
-        false => {
-            items.push(ComboOption::plain(RENAME, "Rename"));
-            items.push(ComboOption::plain(DELETE, "Delete"));
-        }
-    }
-    items
+    let create = [
+        ComboOption::plain(NEW_FILE, "New File"),
+        ComboOption::plain(NEW_FOLDER, "New Folder"),
+    ];
+    let own = match root {
+        true => vec![ComboOption::plain(REMOVE_ROOT, "Remove from Session")],
+        false => vec![
+            ComboOption::plain(RENAME, "Rename"),
+            ComboOption::plain(DELETE, "Delete"),
+        ],
+    };
+    create
+        .into_iter()
+        .filter(|_| target.kind().is_directory())
+        .chain(own)
+        .chain(reveal.then(|| ComboOption::plain(REVEAL, documents::reveal::LABEL)))
+        .collect()
 }
 
 fn parent_of(location: &ResourceLocation) -> Option<ResourceLocation> {

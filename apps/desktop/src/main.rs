@@ -83,8 +83,16 @@ fn compose() -> (Himark, himark_plugins::Wires, host::HostAsks) {
     app.with_store(|store| store.put(workbench_shell::capi::ComposeNewWindows(true)));
     // The host's callbacks: gpui's pickers, clipboard and browser;
     // the agent host serves the filesystem (its routes seat here).
-    let (callbacks, asks) = host::callbacks();
+    let (callbacks, asks, door) = host::callbacks();
     himark_ffi::install_host_callbacks(&mut app, callbacks);
+    // The file manager door: gpui shows a path of this machine.
+    app.with_store(|store| {
+        store.put(documents::reveal::FileManager::new(
+            Arc::new(ahp_wire::client::local_path),
+            Arc::new(move |path| door.reveal(path)),
+        ))
+    });
+    app.register_document_command(Arc::new(documents::reveal::RevealDocument));
 
     let _ = host_discovery::autostart();
     host_discovery::logging::init("app");

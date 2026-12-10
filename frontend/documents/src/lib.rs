@@ -10,6 +10,7 @@ pub mod dynamic;
 pub mod entity_view;
 pub mod lanes;
 pub mod lifecycle;
+pub mod reveal;
 pub mod save;
 pub mod scroll_stripes;
 pub mod sync;

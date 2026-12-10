@@ -664,6 +664,25 @@ pub fn route(store: &Store, authority: &str) -> Option<(HostId, SessionUri)> {
     None
 }
 
+/// The path of a location on this machine. A location of another
+/// host has none.
+pub fn local_path(
+    store: &Store,
+    location: &editor::location::ResourceLocation,
+) -> Option<std::path::PathBuf> {
+    let local = store.get::<LocalHost>()?.0?;
+    route(store, location.authority().as_str())
+        .filter(|(host, _)| *host == local)
+        .map(|_| {
+            location
+                .path()
+                .iter()
+                .fold(std::path::PathBuf::from("/"), |path, segment| {
+                    path.join(segment)
+                })
+        })
+}
+
 pub fn route_client(store: &Store, authority: &str) -> Option<(HostId, Client, SessionUri)> {
     let (host, session) = route(store, authority)?;
     let client = Servers::client(store, host)?;
@@ -1021,6 +1040,32 @@ pub fn inert() -> Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_path_exists_only_for_the_local_host() {
+        use editor::location::{Authority, ResourceLocation, ResourceType};
+        let mut store = Store::new();
+        store.put(LocalHost(Some(HostId::from_raw(7))));
+        let at = |authority: &str| {
+            ResourceLocation::new(
+                ResourceType::document(),
+                Authority::new(authority),
+                vec!["work".to_owned(), "a.md".to_owned()],
+            )
+        };
+        let path = Some(std::path::PathBuf::from("/work/a.md"));
+        assert_eq!(local_path(&store, &at("local")), path);
+        let session = SessionUri::new("session-1");
+        assert_eq!(
+            local_path(&store, &at(&authority(HostId::from_raw(7), &session))),
+            path
+        );
+        assert_eq!(
+            local_path(&store, &at(&authority(HostId::from_raw(8), &session))),
+            None,
+            "a file of another host is not on this machine"
+        );
+    }
 
     #[test]
     fn authorities_round_trip_and_gate() {

@@ -28,6 +28,19 @@ pub enum HostAsk {
     PickSave(HimarkRequest, String),
     Clipboard(String),
     OpenUrl(String),
+    Reveal(PathBuf),
+}
+
+/// The sender half of the ask queue, for a door that is seated in
+/// Rust and not through the C callbacks.
+#[derive(Clone)]
+pub struct HostDoor(UnboundedSender<HostAsk>);
+
+impl HostDoor {
+    /// Shows `path` in the file manager of the system.
+    pub fn reveal(&self, path: PathBuf) {
+        let _ = self.0.unbounded_send(HostAsk::Reveal(path));
+    }
 }
 
 pub struct HostAsks(UnboundedReceiver<HostAsk>);
@@ -36,8 +49,9 @@ pub struct HostAsks(UnboundedReceiver<HostAsk>);
 /// fill. The agent host serves the filesystem (as in the C path's
 /// `agent_host_filesystem`); the pickers, clipboard and browser are
 /// this shell's.
-pub fn callbacks() -> (HimarkHostCallbacks, HostAsks) {
+pub fn callbacks() -> (HimarkHostCallbacks, HostAsks, HostDoor) {
     let (tx, rx) = unbounded();
+    let door = HostDoor(tx.clone());
     // Lives as long as the engine, which lives as long as the process.
     let ctx = Box::into_raw(Box::new(tx)).cast();
     let callbacks = HimarkHostCallbacks {
@@ -48,7 +62,7 @@ pub fn callbacks() -> (HimarkHostCallbacks, HostAsks) {
         open_url: Some(open_url),
         ..HimarkHostCallbacks::agent_host_filesystem()
     };
-    (callbacks, HostAsks(rx))
+    (callbacks, HostAsks(rx), door)
 }
 
 unsafe fn send(ctx: *mut std::ffi::c_void, ask: HostAsk) {
@@ -174,6 +188,9 @@ pub async fn serve(asks: HostAsks, engine: Engine, cx: &mut AsyncApp) {
             }
             HostAsk::OpenUrl(url) => {
                 let _ = cx.update(|cx| cx.open_url(&url));
+            }
+            HostAsk::Reveal(path) => {
+                let _ = cx.update(|cx| cx.reveal_path(&path));
             }
         }
     }

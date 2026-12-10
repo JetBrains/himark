@@ -413,6 +413,63 @@ fn a_context_press_menus_and_rename_commits_a_move() {
 }
 
 #[test]
+fn the_reveal_item_shows_the_file_in_the_file_manager() {
+    let mut store = Store::new();
+    let ui = UiCtx::dont_use_too_slow();
+    let workspace = workspace_with(&mut store, &[directory(&["project"])]);
+    let mut view = open_view(
+        &mut store,
+        workspace.clone(),
+        None,
+        &mut imba::effect::Batch::new().effects(),
+    );
+    view.tree.splice_listing(
+        directory(&["project"]),
+        Some(vec![document(&["project", "README.md"])]),
+        &store,
+        ::editor::test_document::test_ui(),
+    );
+    let readme = document(&["project", "README.md"]);
+    assert_eq!(
+        menu_items(&readme, false, false).len(),
+        2,
+        "without the door, a file has Rename and Delete only"
+    );
+
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    store.put(documents::reveal::FileManager::new(
+        Arc::new(|_store, location| {
+            Some(std::path::PathBuf::from(format!(
+                "/{}",
+                location.path().join("/")
+            )))
+        }),
+        Arc::new({
+            let shown = shown.clone();
+            move |path| shown.lock().unwrap().push(path)
+        }),
+    ));
+    view.perform(
+        &mut store,
+        &ui,
+        context_press(1),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    // A file's items with the door: Rename, Delete, then the reveal.
+    view.perform(
+        &mut store,
+        &ui,
+        menu_activate(1, 2),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert!(!menu_open(&view, 1), "the pick closed the menu");
+    assert_eq!(
+        *shown.lock().unwrap(),
+        vec![std::path::PathBuf::from("/project/README.md")]
+    );
+}
+
+#[test]
 fn new_file_rides_a_placeholder_row_and_creates() {
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();

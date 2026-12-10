@@ -18,6 +18,7 @@ editor = { path = "../../frontend/editor" }
 hikit = { path = "../../frontend/hikit" }
 myersdiff = { path = "../../frontend/myersdiff" }
 ahp-wire = { path = "../../frontend/ahp-wire" }
+documents = { path = "../../frontend/documents" }
 ahp-session = { path = "../../frontend/ahp-session" }
 ahp-chat = { path = "../../frontend/ahp-chat" }
 ahp-lsp = { path = "../../frontend/ahp-lsp" }
