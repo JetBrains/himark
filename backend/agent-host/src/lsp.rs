@@ -270,6 +270,28 @@ impl Pool {
             server.stop();
         }
     }
+
+    /// Stop every server whose key `chosen` accepts and forget the
+    /// failures of every such key, also of one with no server now.
+    /// Answers the keys of the servers that stopped.
+    pub(crate) fn restart(&self, chosen: impl Fn(&ServerKey) -> bool) -> Vec<ServerKey> {
+        let stopped: Vec<Arc<Server>> = {
+            let mut servers = self.servers.lock().expect("lsp pool");
+            let keys: Vec<ServerKey> = servers.keys().filter(|key| chosen(key)).cloned().collect();
+            keys.iter().filter_map(|key| servers.remove(key)).collect()
+        };
+        self.failures
+            .lock()
+            .expect("lsp failures")
+            .retain(|key, _| !chosen(key));
+        stopped
+            .into_iter()
+            .map(|server| {
+                server.stop();
+                server.key.clone()
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct Server {

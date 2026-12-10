@@ -373,6 +373,23 @@ fn update(
     store.put_entity(wire, row);
 }
 
+/// Mark every open document dirty: the next lane run asks for the
+/// tokens and the hints of each again. For a moment when the
+/// language servers behind the documents changed.
+pub fn ask_all_again(store: &mut Store, wire: imba::store::Id<EnrichWire>) {
+    let open: Vec<DocumentId> = of(store, wire)
+        .map(|row| OpenDocuments::list(store, row.documents))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(document, _)| document)
+        .collect();
+    update(store, wire, |row| {
+        for document in open {
+            row.dirty.insert_mut(document);
+        }
+    });
+}
+
 /// The document-open half: a served document asks on its first lane
 /// run; a closing one drops its asks (landings guard on the open
 /// document, so an in-flight answer lands nowhere).

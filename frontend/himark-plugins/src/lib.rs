@@ -96,6 +96,7 @@ pub fn engine_plugins() -> Vec<Box<dyn himark::plugin::Plugin>> {
         Box::new(hiahp::hichanges::ChangesPlugin),
         Box::new(hiahp::save::SavePlugin),
         Box::new(hiahp::watch::WatchPlugin),
+        Box::new(hiahp::lspreload::LspReloadPlugin),
         Box::new(hiahp::hipeek::PeekPlugin),
         Box::new(hiterminal::TerminalPlugin),
         Box::new(hicode::CodePlugin),

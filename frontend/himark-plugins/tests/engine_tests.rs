@@ -8533,6 +8533,98 @@ fn cmd_hover_marks_the_link_under_the_pointer() {
     );
 }
 
+/// The palette command reaches the host: the server of the open
+/// document stops, and a new one starts for it.
+#[test]
+fn the_restart_command_starts_a_new_language_server() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ls_dir = tempfile::tempdir().expect("ls dir");
+    let starts = ls_dir.path().join("starts");
+    let launcher = ls_dir.path().join("ls.sh");
+    std::fs::write(
+        &launcher,
+        format!(
+            "#!/bin/sh\necho start >> {}\nexec {}\n",
+            starts.display(),
+            agent_host::testing::fake_ls_command(ls_dir.path())
+        ),
+    )
+    .expect("launcher");
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let started = move || {
+        std::fs::read_to_string(&starts)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    };
+    let (_host, mut engine, window, fs) =
+        hosted_engine_with_language_servers(vec![agent_host::server::LanguageServer {
+            extensions: vec!["rs".to_owned()],
+            command: launcher.display().to_string(),
+        }]);
+    fs.write(&["project", "lib.rs"], "fn answer() -> u32 { 42 }\n");
+
+    assert!(engine.perform_command_at(Some(window), "file.open"));
+    settle(&mut engine);
+    let request = pick_request(&mut engine, &_host.seat);
+    assert!(engine.host_picked(request, vec![fs.dir(&["project"])]));
+    settle_until(&mut engine, "the folder session opened", |engine| {
+        let workspace = workbench_shell::workspace::entity_session(
+            workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
+                .expect("the window entity"),
+        );
+        !ahp_session::session::folders::session_folders(engine.store(), &workspace).is_empty()
+    });
+    let session = workbench_shell::workspace::entity_session(
+        workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
+            .expect("the window entity"),
+    );
+    let folders = ahp_session::session::folders::session_folders(engine.store(), &session);
+    let file = editor::location::ResourceLocation::new(
+        editor::location::ResourceType::document(),
+        folders[0].authority().clone(),
+        {
+            let mut segments = folders[0].path().to_vec();
+            segments.push("lib.rs".to_owned());
+            segments
+        },
+    );
+
+    struct Open(editor::location::ResourceLocation);
+    impl himark::commands::HimarkCommand for Open {
+        fn id(&self) -> &'static str {
+            "test.open-restarted"
+        }
+        fn name(&self) -> String {
+            "Open".to_owned()
+        }
+        fn perform(
+            &self,
+            store: &mut imba::store::Store,
+            ui: &imba::ui::UiCtx,
+            bound: &imba::focus::Bindings,
+            fx: &mut himark::app::AppFx<'_>,
+        ) {
+            if let Some(window) = workbench_shell::app::bound_window(self.id(), bound) {
+                workbench_shell::workspace::open_locations(
+                    store,
+                    ui,
+                    window,
+                    &[self.0.clone()],
+                    fx,
+                );
+            }
+        }
+    }
+    assert!(engine.perform_batch(vec![workbench_shell::shell::windowed(
+        wid(window),
+        Arc::new(Open(file.clone()))
+    )]));
+    settle_until(&mut engine, "the first server started", |_| started() == 1);
+
+    assert!(engine.perform_command_at(Some(window), "lsp.reload"));
+    settle_until(&mut engine, "the second server started", |_| started() == 2);
+}
+
 #[test]
 fn published_diagnostics_squiggle_the_open_document() {
     let ls_dir = tempfile::tempdir().expect("ls dir");

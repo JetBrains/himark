@@ -933,6 +933,31 @@ impl Sets {
         loaded
     }
 
+    /// Forget every answer about the directories: the held sets whose
+    /// scope touches one, and the answers "not configured" and
+    /// "refused" below one. The next lookup of such a path is
+    /// `Unknown`, so the next load asks CEH again.
+    pub(crate) fn forget(&self, directories: &[PathBuf]) {
+        let touches = |path: &Path| {
+            directories
+                .iter()
+                .any(|directory| path.starts_with(directory) || directory.starts_with(path))
+        };
+        let mut held = self.held.lock().expect("ceh sets");
+        let governing: Vec<PathBuf> = held
+            .sets
+            .iter()
+            .filter(|(_, set)| set.set.roots.iter().any(|root| touches(Path::new(root))))
+            .map(|(governing, _)| governing.clone())
+            .collect();
+        for governing in governing {
+            held.sets.remove(&governing);
+            held.checked.remove(&governing);
+        }
+        held.negative.retain(|directory, _| !touches(directory));
+        held.refused.retain(|directory, _| !touches(directory));
+    }
+
     /// The governing root of the held set whose scope holds `root`.
     pub(crate) fn governing_of(&self, root: &Path) -> Option<PathBuf> {
         self.held

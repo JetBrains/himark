@@ -1990,6 +1990,26 @@ impl LspClient for WireHost {
         }))
     }
 
+    fn lsp_reload(
+        &self,
+        session: crate::client::SessionUri,
+    ) -> ClientFuture<Result<Vec<String>, String>> {
+        let session = session.into_string();
+        Box::pin(self.run_ask(move |active| async move {
+            let result: serde_json::Value = active
+                .client
+                .request("lsp/reload", serde_json::json!({ "channel": session }))
+                .await
+                .map_err(|error| format!("lsp/reload: {error}"))?;
+            Ok(result["stopped"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|server| server["serverId"].as_str().map(str::to_owned))
+                .collect())
+        }))
+    }
+
     fn lsp_diagnostics(
         &self,
         session: crate::client::SessionUri,

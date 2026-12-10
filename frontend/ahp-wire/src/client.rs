@@ -456,6 +456,14 @@ pub trait LspClient: Send + Sync + 'static {
         )))
     }
 
+    /// `lsp/reload` (ahp-lsp.md §5.1): the host stops the language
+    /// servers of the session and reads its configuration again.
+    /// Answers the ids of the servers that stopped.
+    fn lsp_reload(&self, session: SessionUri) -> ClientFuture<Result<Vec<String>, String>> {
+        let _ = session;
+        Box::pin(std::future::ready(Err("lsp/reload not served".to_owned())))
+    }
+
     /// `lsp/diagnostics`: mint-or-find the session's diagnostics
     /// channel (idempotent).
     fn lsp_diagnostics(&self, session: SessionUri) -> ClientFuture<Result<ChannelUri, String>> {

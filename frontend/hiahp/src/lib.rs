@@ -17,6 +17,7 @@ pub mod hicomments;
 pub mod hifiles;
 pub mod higent;
 pub mod hipeek;
+pub mod lspreload;
 pub mod places;
 pub mod save;
 pub mod sessions;
@@ -377,6 +378,7 @@ pub fn register_all(app: &mut himark::app::Himark) {
         ahp_lsp::enrich::HandleSemanticTokens::default(),
     );
     app.register_handler::<ahp_lsp::enrich::LspInlayHintsEffect>(ahp_lsp::enrich::HandleInlayHints);
+    app.register_handler::<ahp_lsp::reload::LspReloadEffect>(ahp_lsp::reload::HandleLspReload);
 }
 
 /// The SESSION LANES as one registered batch lane — exactly the

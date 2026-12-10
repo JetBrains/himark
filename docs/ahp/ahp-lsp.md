@@ -49,8 +49,8 @@ lsp/{LSP method name}
 
 e.g. `lsp/textDocument/definition`, `lsp/textDocument/completion`,
 `lsp/textDocument/hover`, `lsp/textDocument/references`. The names
-`lsp/capabilities` and `lsp/diagnostics` are reserved by this
-extension (§5, §6) and are not LSP methods; `lsp/locations` is
+`lsp/capabilities`, `lsp/reload` and `lsp/diagnostics` are reserved
+by this extension (§5, §5.1, §6) and are not LSP methods; `lsp/locations` is
 reserved by the Location Lists extension
 (docs/ahp/ahp-locations.md §3.3).
 
@@ -169,6 +169,34 @@ language server serves the resource (or its handshake has not
 completed). The answer MAY change over a session's lifetime; clients
 SHOULD treat it as a hint, and treat `NoLanguageServer` on a later
 call as the authoritative signal.
+
+### 5.1 `lsp/reload`
+
+Stops the language servers of a session and makes the host decide
+again which servers serve it. A user asks for it after a change of
+the project configuration, or when a server misbehaves.
+
+``` typescript
+interface LspReloadParams {
+  /** The session's channel URI. */
+  channel: string;
+}
+
+interface LspReloadResult {
+  /** The servers that the host stopped. */
+  stopped: { root: string; serverId: string }[];
+}
+```
+
+The host stops every server whose root is a working directory of the
+session, or lies above or below one. It drops what it holds about
+the configuration of these directories and clears the relaunch limit
+of these servers. It answers at once. The new servers start in the
+background, and the host sends them the open documents again. A
+forwarded request that arrives meanwhile waits for its server, as a
+first request does. An unknown session channel answers `-32602`.
+
+A server that several sessions share stops for all of them.
 
 ## 6. Diagnostics
 

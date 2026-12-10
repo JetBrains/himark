@@ -101,9 +101,11 @@ impl Client {
 
 /// A stub of the Code Engine Host: cleartext HTTP/2 on a unix
 /// socket, one launch set for every path under `root`, 404
-/// `not-configured` for every other path. It keeps the reports.
+/// `not-configured` for every other path. It keeps the reports, and
+/// a test can change the set that the next open answers.
 struct StubCeh {
     endpoint: std::path::PathBuf,
+    set: Arc<std::sync::Mutex<Value>>,
     reports: Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
@@ -115,7 +117,10 @@ impl StubCeh {
         let listener = tokio::net::UnixListener::bind(&endpoint).expect("bind");
         let reports = Arc::new(std::sync::Mutex::new(Vec::new()));
         let kept = Arc::clone(&reports);
+        let set = Arc::new(std::sync::Mutex::new(set));
+        let answered = Arc::clone(&set);
         tokio::spawn(async move {
+            let set = answered;
             while let Ok((stream, _)) = listener.accept().await {
                 let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
                 let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
@@ -133,7 +138,7 @@ impl StubCeh {
                             ("POST", "/v2/workspaces/open")
                                 if body["path"].as_str().is_some_and(|path| path.starts_with(&root)) =>
                             {
-                                (200, set)
+                                (200, set.lock().expect("set").clone())
                             }
                             ("POST", "/v2/workspaces/open") => (404, json!({
                                 "code": "not-found", "message": "no .idecli project configuration governs it",
@@ -163,7 +168,7 @@ impl StubCeh {
                 });
             }
         });
-        StubCeh { endpoint, reports }
+        StubCeh { endpoint, set, reports }
     }
 
     fn config(&self, dir: &std::path::Path) -> agent_host::ceh::CehConfig {
@@ -268,6 +273,30 @@ async fn open_session(client: &mut Client, root: &std::path::Path) -> &'static s
     session
 }
 
+/// A launch set with one Kotlin server for `root`: the script, with
+/// `mark` in its environment.
+fn kotlin_set(root: &str, script: &std::path::Path, mark: &str) -> Value {
+    json!({
+        "formatVersion": 1,
+        "project": {"root": root, "configuration": format!("{root}/.idecli"), "revision": "p"},
+        "roots": [root],
+        "servers": [{
+            "id": "kotlin-server", "serverId": "kotlin", "serviceId": "svc",
+            "root": root, "order": 0, "languages": ["kotlin"],
+            "languageGlobs": [{"language": "kotlin", "globs": ["*.kt"]}],
+            "revision": "r1",
+            "launch": {"type": "stdio", "executable": python3(), "args": [script],
+                       "env": {"MARK": mark}, "cwd": root},
+            "initialize": {"rootUri": format!("file://{root}"), "rootPath": root,
+                           "workspaceFolders": [{"uri": format!("file://{root}"), "name": "ws"}],
+                           "initializationOptions": {"option": "from-the-plan"}},
+            "exitCodes": [],
+            "provenance": {"source": "host", "serviceId": "svc", "version": "1.0.0", "launchId": "l-1"},
+        }],
+        "unavailable": [],
+    })
+}
+
 /// The launch entry decides everything about the server: the command,
 /// the environment, the `initialize` options and the language id. The
 /// positions cross in utf-8 on the wire and in utf-16 at the server.
@@ -285,25 +314,7 @@ async fn a_launch_entry_starts_the_server_with_converted_positions() {
     let stub = StubCeh::start(
         &dir,
         root_text.clone(),
-        json!({
-            "formatVersion": 1,
-            "project": {"root": root_text, "configuration": format!("{root_text}/.idecli"), "revision": "p"},
-            "roots": [root_text],
-            "servers": [{
-                "id": "kotlin-server", "serverId": "kotlin", "serviceId": "svc",
-                "root": root_text, "order": 0, "languages": ["kotlin"],
-                "languageGlobs": [{"language": "kotlin", "globs": ["*.kt"]}],
-                "revision": "r1",
-                "launch": {"type": "stdio", "executable": python3(), "args": [script],
-                           "env": {"MARK": "from-the-entry"}, "cwd": root_text},
-                "initialize": {"rootUri": format!("file://{root_text}"), "rootPath": root_text,
-                               "workspaceFolders": [{"uri": format!("file://{root_text}"), "name": "ws"}],
-                               "initializationOptions": {"option": "from-the-plan"}},
-                "exitCodes": [],
-                "provenance": {"source": "host", "serviceId": "svc", "version": "1.0.0", "launchId": "l-1"},
-            }],
-            "unavailable": [],
-        }),
+        kotlin_set(&root_text, &script, "from-the-entry"),
     );
     let host = agent_host::server::Host::new(host_config(&dir, stub.config(&dir)));
     let mut client = Client::connect(host.clone()).await;
@@ -353,6 +364,68 @@ async fn a_launch_entry_starts_the_server_with_converted_positions() {
                      "outcome": "served", "reason": "ready"})),
         "{reports:?}"
     );
+}
+
+/// `lsp/reload` stops the server and asks for the launch set again,
+/// also when the revision of the entry did not change. The open
+/// document reaches the new server.
+#[tokio::test]
+async fn a_reload_restarts_the_server_from_a_new_answer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = dir.path().canonicalize().expect("canonical");
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(root.join("a.kt"), "val a = 1\n").expect("file");
+    let script = dir.join("utf16-ls.py");
+    std::fs::write(&script, UTF16_LS).expect("script");
+    let root_text = root.to_string_lossy().into_owned();
+    let stub = StubCeh::start(&dir, root_text.clone(), kotlin_set(&root_text, &script, "first"));
+    let host = agent_host::server::Host::new(host_config(&dir, stub.config(&dir)));
+    let mut client = Client::connect(host.clone()).await;
+    let session = open_session(&mut client, &root).await;
+    let uri = format!("file://{}", root.join("a.kt").display());
+    let diagnostics = client
+        .ask("lsp/diagnostics", json!({"channel": session}))
+        .await["channel"]
+        .as_str()
+        .expect("a channel")
+        .to_owned();
+    client.request("subscribe", json!({"channel": diagnostics})).await;
+    client
+        .request("openDocument", json!({"channel": session, "uri": uri}))
+        .await;
+    let hover = json!({"channel": session, "params": {
+        "textDocument": {"uri": uri}, "position": {"line": 0, "character": 4}}});
+    let first = client.ask("lsp/textDocument/hover", hover.clone()).await;
+    assert_eq!(first["contents"], "0:4:first:from-the-plan", "{first}");
+    let published = client.next_action(&diagnostics).await;
+    assert_eq!(published["diagnostics"][0]["message"], "kotlin", "{published}");
+
+    // The same revision: no check of the configuration restarts it.
+    *stub.set.lock().expect("set") = kotlin_set(&root_text, &script, "second");
+    let reloaded = client.request("lsp/reload", json!({"channel": session})).await;
+    assert_eq!(
+        reloaded["result"]["stopped"],
+        json!([{"root": root_text, "serverId": "kotlin"}]),
+        "{reloaded}"
+    );
+
+    let second = client.ask("lsp/textDocument/hover", hover).await;
+    assert_eq!(second["contents"], "0:4:second:from-the-plan", "{second}");
+    let replayed = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let action = client.next_action(&diagnostics).await;
+            if action["diagnostics"][0]["message"] == "kotlin" {
+                break action;
+            }
+        }
+    })
+    .await
+    .expect("the open document reached the new server");
+    assert_eq!(replayed["uri"], uri.as_str(), "{replayed}");
+
+    let unknown = client.request("lsp/reload", json!({"channel": "ahp-session:/none"})).await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
 }
 
 /// A path that no `.idecli` governs keeps the built-in table.

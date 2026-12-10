@@ -224,7 +224,9 @@ The host opens a held set again in four cases:
 2. An entry is within one hour of `expiresAt`. An entry lives 24 hours.
 3. A server of the set exited or failed its start (§8). CEH can then
    answer another version.
-4. The user asks (`lsp/servers/reload`, §9).
+4. The user asks: `lsp/reload` (docs/ahp/ahp-lsp.md §5.1), the command
+   "Restart Language Servers" of the palette. This case also stops the
+   servers whose `revision` did not change.
 
 The `revision` of an entry decides what happens to a running server.
 It covers the configuration, the resolved version and the command.
@@ -533,6 +535,7 @@ Built and tested on 2026-12-09:
 | The replay of open documents onto a server that starts late (§7.2) | `tests/ceh.rs` |
 | The position conversion (§7.5) | unit tests in `src/lsp_positions.rs`; `tests/ceh.rs` |
 | The fallback to the built-in table (§3) | `tests/ceh.rs` |
+| `lsp/reload` and the palette command "Restart Language Servers" (§5.3) | `tests/ceh.rs`; `the_restart_command_starts_a_new_language_server` in `himark-plugins` |
 | The report of the readiness gate (§8) | `tests/ceh.rs`; the real host recorded `served` for `himark` |
 
 `the_intellij_server_of_a_configured_root_answers` in `tests/ceh.rs`

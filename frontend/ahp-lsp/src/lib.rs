@@ -9,6 +9,7 @@ pub use editor::hover::{HoverEffect, HoverInfo};
 
 pub mod diagnostics;
 pub mod enrich;
+pub mod reload;
 
 use std::sync::Arc;
 

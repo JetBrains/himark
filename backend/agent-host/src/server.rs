@@ -4246,6 +4246,9 @@ impl Host {
         if bare == "diagnostics" {
             return self.lsp_diagnostics_channel(id, params);
         }
+        if bare == "reload" {
+            return self.lsp_reload(id, params);
+        }
         if bare == "locations" {
             return self.lsp_locations_channel(connection, id, params);
         }
@@ -4489,6 +4492,51 @@ impl Host {
                 rpc::success(id, serde_json::json!({ "capabilities": capabilities }))
             }
             None => rpc::success(id, Value::Null),
+        }
+    }
+
+    /// `lsp/reload` (docs/ahp/ahp-lsp.md §5.1): stop the language
+    /// servers of the session and ask for its configuration again.
+    /// The answer does not wait for the new servers: the load runs in
+    /// the background and ends with a replay of the open documents.
+    fn lsp_reload(self: &Arc<Self>, id: u64, params: Value) -> JsonRpcMessage {
+        let channel = params["channel"].as_str().unwrap_or_default().to_owned();
+        match self.session_dirs(&channel) {
+            None => rpc::failure(id, INVALID_PARAMS, format!("no session {channel}")),
+            Some(dirs) => {
+                let directories: Vec<PathBuf> = dirs
+                    .iter()
+                    .filter_map(|dir| crate::uris::file_path(dir))
+                    .collect();
+                if let Some(sets) = &self.ceh {
+                    sets.forget(&directories);
+                }
+                let stopped = self.lsp.restart(|key| {
+                    directories.iter().any(|directory| {
+                        key.root.starts_with(directory) || directory.starts_with(&key.root)
+                    })
+                });
+                eprintln!(
+                    "[lsp] reload of {channel}: {} language servers stopped",
+                    stopped.len()
+                );
+                // A session with no open document has nothing to
+                // replay: ask for its directories here.
+                for directory in &directories {
+                    self.ceh_load(directory.join("_"));
+                }
+                self.lsp_replay();
+                let stopped: Vec<Value> = stopped
+                    .iter()
+                    .map(|key| {
+                        serde_json::json!({
+                            "root": key.root.display().to_string(),
+                            "serverId": key.server_id,
+                        })
+                    })
+                    .collect();
+                rpc::success(id, serde_json::json!({ "stopped": stopped }))
+            }
         }
     }
 
