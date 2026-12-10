@@ -584,6 +584,9 @@ struct ChangesetEntry {
     state: ChangesetState,
     folder: PathBuf,
 
+    /// The number of computations that run for the channel.
+    computations: u32,
+
     _watch: Option<Arc<crate::watch::Watch>>,
 }
 
@@ -3790,6 +3793,7 @@ impl Host {
                                 operations: None,
                             },
                             folder,
+                            computations: 0,
                             _watch: None,
                         },
                     );
@@ -3827,6 +3831,7 @@ impl Host {
                             operations: None,
                         },
                         folder,
+                        computations: 0,
                         _watch: watch.map(Arc::new),
                     },
                 );
@@ -5291,19 +5296,20 @@ impl Host {
         );
     }
 
+    /// Publish the result of one computation of `channel`.
+    ///
+    /// The channel stays `Computing` while one more computation runs.
     fn publish_changes(&self, channel: &Uri, computed: crate::changes::Computed) {
-        let (live, ready) = {
-            let state = self.snapshot();
-            match state.changesets.get(channel) {
-                Some(entry) => (true, entry.state.status == ChangesetStatus::Ready),
-                None => (false, false),
-            }
-        };
-        if !live {
-            return;
-        }
-        match computed {
-            crate::changes::Computed::NotRepository => self.apply(
+        let settled = self.update(|state| {
+            let mut entry = state.changesets.get(channel)?.clone();
+            entry.computations = entry.computations.saturating_sub(1);
+            let settled = entry.computations == 0 && entry.state.status != ChangesetStatus::Ready;
+            state.changesets.insert_mut(channel.clone(), entry);
+            Some(settled)
+        });
+        match (settled, computed) {
+            (None, _) => {}
+            (Some(_), crate::changes::Computed::NotRepository) => self.apply(
                 channel,
                 StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
                     status: ChangesetStatus::Error,
@@ -5315,7 +5321,7 @@ impl Host {
                     }),
                 }),
             ),
-            crate::changes::Computed::Files(files) => {
+            (Some(settled), crate::changes::Computed::Files(files)) => {
                 self.apply(
                     channel,
                     StateAction::ChangesetContentChanged(Box::new(ChangesetContentChangedAction {
@@ -5323,7 +5329,7 @@ impl Host {
                         operations: None,
                     })),
                 );
-                if !ready {
+                if settled {
                     self.apply(
                         channel,
                         StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
@@ -5336,25 +5342,45 @@ impl Host {
         }
     }
 
+    /// Compute the changes of `channel` again and publish them.
+    ///
+    /// A `Ready` channel of a working copy becomes `Computing` first,
+    /// and keeps its files. Thus a client can show that a refresh runs.
     fn recompute_changes(self: &Arc<Self>, channel: &Uri) {
-        let folder = {
-            let state = self.snapshot();
-            match state.changesets.get(channel) {
-                Some(entry) => entry.folder.clone(),
-                None => return,
-            }
-        };
-        let host = Arc::downgrade(self);
-        let commit = crate::changes::channel_commit(channel).map(|(_, commit)| commit);
-        let channel = channel.clone();
-        std::thread::spawn(move || {
-            let computed = match &commit {
-                Some(commit) => crate::changes::compute_commit(&folder, commit),
-                None => crate::changes::compute(&folder),
-            };
-            let Some(host) = host.upgrade() else { return };
-            host.publish_changes(&channel, computed);
+        let started = self.update(|state| {
+            let mut entry = state.changesets.get(channel)?.clone();
+            entry.computations += 1;
+            let started = (
+                entry.folder.clone(),
+                entry.state.status == ChangesetStatus::Ready
+                    && crate::changes::channel_commit(channel).is_none(),
+            );
+            state.changesets.insert_mut(channel.clone(), entry);
+            Some(started)
         });
+        if let Some((folder, announce)) = started {
+            if announce {
+                self.apply(
+                    channel,
+                    StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
+                        status: ChangesetStatus::Computing,
+                        error: None,
+                    }),
+                );
+            }
+            let host = Arc::downgrade(self);
+            let commit = crate::changes::channel_commit(channel).map(|(_, commit)| commit);
+            let channel = channel.clone();
+            std::thread::spawn(move || {
+                let computed = match &commit {
+                    Some(commit) => crate::changes::compute_commit(&folder, commit),
+                    None => crate::changes::compute(&folder),
+                };
+                if let Some(host) = host.upgrade() {
+                    host.publish_changes(&channel, computed);
+                }
+            });
+        }
     }
 
     fn subscribe_history(
@@ -5439,6 +5465,7 @@ impl Host {
         std::thread::spawn(move || loop {
             let depth = {
                 let Some(host) = weak.upgrade() else { return };
+                host.announce_history(&channel);
                 let state = host.snapshot();
                 match state.histories.get(&channel) {
                     Some(entry) => entry.state.commits.len().max(crate::history::WINDOW),
@@ -5462,6 +5489,33 @@ impl Host {
                 return;
             }
         });
+    }
+
+    /// Publish that a computation of `channel` runs.
+    ///
+    /// A `Ready` channel becomes `Computing`, and keeps its commits.
+    fn announce_history(&self, channel: &Uri) {
+        use himark_ahp_ext_types::history as wire;
+        let announce = self.update(|state| {
+            let mut entry = state.histories.get(channel)?.clone();
+            let ready = entry.state.status == wire::HistoryStatus::Ready;
+            if ready {
+                entry.state.status = wire::HistoryStatus::Computing;
+                state.histories.insert_mut(channel.clone(), entry);
+            }
+            Some(ready)
+        });
+        if announce == Some(true) {
+            self.apply(
+                channel,
+                StateAction::Unknown(wire::action_value(
+                    wire::HISTORY_STATUS,
+                    &wire::HistoryStatusChanged {
+                        status: wire::HistoryStatus::Computing,
+                    },
+                )),
+            );
+        }
     }
 
     fn publish_history(&self, channel: &Uri, computed: crate::history::Computed) {

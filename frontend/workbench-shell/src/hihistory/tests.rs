@@ -227,6 +227,60 @@ fn the_history_folds_reset_appended_and_prepended() {
 }
 
 #[test]
+fn a_refresh_over_standing_commits_marks_the_graph_row() {
+    let (mut store, folder) = history_mirror();
+    land(
+        &mut store,
+        &folder,
+        history_window(vec![wire_commit("a", "first", &[], false)], None),
+    );
+    let trail = |store: &imba::store::Store| {
+        let mut items = rpds::HashTrieMapSync::new_sync();
+        graph_node(
+            store,
+            history_id(),
+            &folder,
+            History::folder(store, history_id(), &folder).as_ref(),
+            &mut items,
+            (gfx::Color::GREEN, gfx::Color::RED),
+            gfx::Color::WHITE,
+        )
+        .trail
+    };
+    assert_eq!(trail(&store), Vec::new());
+
+    fold(
+        &mut store,
+        &folder,
+        &[StateAction::Unknown(history_wire::action_value(
+            history_wire::HISTORY_STATUS,
+            &history_wire::HistoryStatusChanged {
+                status: history_wire::HistoryStatus::Computing,
+            },
+        ))],
+    );
+    let entry = folder_entry(&store, &folder);
+    assert_eq!(entry.status, ChangesStatus::Computing);
+    assert_eq!(entry.commits.len(), 1, "the commits stay during a refresh");
+    assert_eq!(
+        trail(&store),
+        vec![("refreshing…".to_owned(), gfx::Color::WHITE)]
+    );
+
+    fold(
+        &mut store,
+        &folder,
+        &[StateAction::Unknown(history_wire::action_value(
+            history_wire::HISTORY_RESET,
+            &history_wire::HistoryReset {
+                state: history_window(vec![wire_commit("a", "first", &[], false)], None),
+            },
+        ))],
+    );
+    assert_eq!(trail(&store), Vec::new());
+}
+
+#[test]
 fn the_graph_lists_commits_refs_outgoing_and_paging() {
     let (mut store, folder) = history_mirror();
     land(
@@ -248,6 +302,7 @@ fn the_graph_lists_commits_refs_outgoing_and_paging() {
         History::folder(&store, history_id(), &folder).as_ref(),
         &mut items,
         (gfx::Color::GREEN, gfx::Color::RED),
+        gfx::Color::WHITE,
     );
 
     assert_eq!(node.label, "repo — main");
@@ -320,6 +375,7 @@ fn fetched_commit_files_expand_with_pinned_sides() {
         History::folder(&store, history_id(), &folder).as_ref(),
         &mut items,
         (gfx::Color::GREEN, gfx::Color::RED),
+        gfx::Color::WHITE,
     );
     let labels = rows_of(&node);
     assert_eq!(labels[1], (1, "second".to_owned(), true));

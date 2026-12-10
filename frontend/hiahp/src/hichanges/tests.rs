@@ -348,6 +348,7 @@ fn a_failed_subscribe_reports_on_the_row() {
         Some(entry),
         &mut items,
         (gfx::Color::GREEN, gfx::Color::RED),
+        gfx::Color::WHITE,
     );
     assert_eq!(
         rows_of(&node),
@@ -371,6 +372,53 @@ fn rows_of(node: &ForestNode<ResourceLocation>) -> Vec<(u8, String, bool)> {
 }
 
 #[test]
+fn a_refresh_over_a_standing_list_marks_the_root_row() {
+    let (mut changes, folder) = mirror();
+    adopt_wire(
+        &mut changes,
+        &folder,
+        &ready(vec![wire_file("top.md", Some("r0"), false, (1, 0))]),
+    );
+    let trail = |changes: &Changes| {
+        let mut items = rpds::HashTrieMapSync::new_sync();
+        let node = folder_node(
+            &folder,
+            changes.folder_set(&folder),
+            &mut items,
+            (gfx::Color::GREEN, gfx::Color::RED),
+            gfx::Color::WHITE,
+        );
+        (
+            node.trail,
+            node.children
+                .iter()
+                .map(|child| child.label.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(trail(&changes), (Vec::new(), vec!["top.md".to_owned()]));
+
+    let status = |status| {
+        StateAction::ChangesetStatusChanged(ahp_types::actions::ChangesetStatusChangedAction {
+            status,
+            error: None,
+        })
+    };
+    fold_wire(&mut changes, &folder, &[status(ChangesetStatus::Computing)]);
+    assert_eq!(
+        trail(&changes),
+        (
+            vec![("refreshing…".to_owned(), gfx::Color::WHITE)],
+            vec!["top.md".to_owned()]
+        ),
+        "the files stay and the root row shows the refresh"
+    );
+
+    fold_wire(&mut changes, &folder, &[status(ChangesetStatus::Ready)]);
+    assert_eq!(trail(&changes), (Vec::new(), vec!["top.md".to_owned()]));
+}
+
+#[test]
 fn the_tree_nests_dirs_first_and_compacts_chains() {
     let (mut changes, folder) = mirror();
     adopt_wire(
@@ -390,6 +438,7 @@ fn the_tree_nests_dirs_first_and_compacts_chains() {
         Some(entry),
         &mut items,
         (gfx::Color::GREEN, gfx::Color::RED),
+        gfx::Color::WHITE,
     );
     assert_eq!(
         rows_of(&node),
@@ -423,6 +472,7 @@ fn activation_pairs_carry_the_exact_locations() {
         Some(entry),
         &mut items,
         (gfx::Color::GREEN, gfx::Color::RED),
+        gfx::Color::WHITE,
     );
     let key = |name: &str| {
         ResourceLocation::new(

@@ -1208,6 +1208,7 @@ pub fn folder_node(
     changes: Option<&FolderChanges>,
     items: &mut rpds::HashTrieMapSync<ResourceLocation, RowItem>,
     counts: (gfx::Color, gfx::Color),
+    quiet: gfx::Color,
 ) -> ForestNode<ResourceLocation> {
     // The workspace folder ROOT opens the diff canvas
     // (docs/editor/diff-canvas.md §6); the chevron expands either way.
@@ -1290,12 +1291,26 @@ pub fn folder_node(
         label: folder.name().to_owned(),
         pick: false,
         dim: false,
-        trail: Vec::new(),
+        trail: refresh_trail(
+            changes.is_some_and(|changes| {
+                changes.status == ChangesStatus::Computing && !changes.files.is_empty()
+            }),
+            quiet,
+        ),
         tint: hikit::tree_item::TreeTint::Directory,
         // Refetch is PER REPOSITORY — the chip rides its root row.
         action: Some("refresh".to_owned()),
         children,
     }
+}
+
+/// The trail of a root row: the mark of a refresh that runs over a
+/// list that stays on the screen.
+pub fn refresh_trail(refreshing: bool, quiet: gfx::Color) -> Vec<(String, gfx::Color)> {
+    refreshing
+        .then(|| ("refreshing…".to_owned(), quiet))
+        .into_iter()
+        .collect()
 }
 
 pub trait DirSink {

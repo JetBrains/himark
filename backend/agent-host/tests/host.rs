@@ -4210,6 +4210,94 @@ async fn last_top(client: &mut Client, channel: &str) -> String {
     top
 }
 
+#[tokio::test]
+async fn a_refresh_announces_itself_and_keeps_the_content() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("repo");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let root = root.canonicalize().expect("canonical");
+    let sh = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "core.fsmonitor=false", "-C"])
+            .arg(&root)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    sh(&["init", "-q"]);
+    sh(&["config", "user.email", "test@example.com"]);
+    sh(&["config", "user.name", "Test"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    std::fs::write(root.join("notes.md"), "note\n").expect("a change");
+
+    let host = host_at(dir.path());
+    let changes = format!("hihost-changes:/{}", root.display());
+    let history = format!("hihost-history:/{}", root.display());
+    // One client for each channel: a client drops the actions of the
+    // channels that it does not wait for.
+    let mut client = Client::connect(host.clone()).await;
+    let mut log = Client::connect(host.clone()).await;
+    for (client, id) in [(&mut client, "changes"), (&mut log, "history")] {
+        client
+            .request(
+                "initialize",
+                json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": id}),
+            )
+            .await;
+    }
+    let _ = client
+        .request("subscribe", json!({"channel": changes}))
+        .await;
+    client
+        .actions_until(&changes, "changeset/statusChanged")
+        .await;
+    let _ = log
+        .request("subscribe", json!({"channel": history}))
+        .await;
+    log.actions_until(&history, "history/reset").await;
+
+    // A commit from outside starts a refresh of the two channels.
+    sh(&["commit", "-q", "--allow-empty", "-m", "second"]);
+
+    let refresh = client
+        .actions_until(&changes, "changeset/contentChanged")
+        .await;
+    assert_eq!(
+        refresh[0]["status"], "computing",
+        "the refresh of the changes starts silently: {refresh:?}"
+    );
+    let snapshot = client
+        .request("subscribe", json!({"channel": changes}))
+        .await;
+    if snapshot["snapshot"]["state"]["status"] == "computing" {
+        assert_eq!(
+            snapshot["snapshot"]["state"]["files"]
+                .as_array()
+                .map(Vec::len),
+            Some(1),
+            "a refresh drops the files: {snapshot}"
+        );
+    }
+    loop {
+        let action = client.next_action(&changes).await;
+        if action["type"] == "changeset/statusChanged" && action["status"] == "ready" {
+            break;
+        }
+    }
+
+    let refresh = log.actions_until(&history, "history/reset").await;
+    assert!(
+        refresh.iter().any(|action| {
+            action["type"] == "history/status" && action["status"] == "computing"
+        }),
+        "the refresh of the history starts silently: {refresh:?}"
+    );
+    let landed = refresh.last().expect("the reset");
+    assert_eq!(landed["state"]["status"], "ready", "{landed}");
+    assert_eq!(landed["state"]["commits"][0]["summary"], "second");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_slow_history_computation_does_not_overwrite_a_newer_one() {

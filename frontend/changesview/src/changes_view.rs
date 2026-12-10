@@ -280,12 +280,14 @@ impl ChangesView {
                     History::folder(store, history, folder).as_ref(),
                     &mut items,
                     counts,
+                    ink.ink_4.0,
                 ),
                 _ => crate::hichanges::folder_node(
                     folder,
                     Changes::folder(store, self.changes, folder).as_ref(),
                     &mut items,
                     counts,
+                    ink.ink_4.0,
                 ),
             })
             .collect();

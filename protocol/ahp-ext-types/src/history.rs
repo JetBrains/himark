@@ -13,6 +13,8 @@ pub const HISTORY_APPENDED: &str = "history/appended";
 
 pub const HISTORY_RESET: &str = "history/reset";
 
+pub const HISTORY_STATUS: &str = "history/status";
+
 pub const HISTORY_GROW: &str = "history/grow";
 
 pub const HISTORY_COMMIT: &str = "history/commit";
@@ -116,6 +118,13 @@ pub struct HistoryAppended {
 #[serde(rename_all = "camelCase")]
 pub struct HistoryReset {
     pub state: HistoryState,
+}
+
+/// The status of the channel changed. The commits stay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusChanged {
+    pub status: HistoryStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

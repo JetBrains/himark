@@ -145,6 +145,7 @@ a `"type"` field beside it naming the action.
 | Action              | Payload              | Meaning |
 | ------------------- | -------------------- | ------- |
 | `history/reset`     | `{ state }`          | The full fresh `HistoryState` — emitted for EVERY change: the initial compute, every watcher tick (a commit landed, a rebase, a checkout, a fetch), and after `history/commit`. Reducer: replace the state whole. |
+| `history/status`    | `{ status }`         | A recompute starts on a `ready` channel: `status` is `computing`. The commits stay. Reducer: replace `status`. The `history/reset` of that recompute ends it. |
 | `history/appended`  | `{ commits, more? }` | Older commits at the BOTTOM of the window — the answer to `history/grow`. Reducer: extend `commits`, replace `more`. |
 
 `history/prepended` (`{ commits, head }` — new commits on top of the

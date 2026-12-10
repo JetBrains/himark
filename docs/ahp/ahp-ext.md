@@ -96,7 +96,7 @@ The load-bearing decisions, up front:
   notification). An unknown method answers method-not-found.
 - **Actions ride the base protocol's untagged escape hatch**
   (`StateAction::Unknown`) with a `type` string beside the body:
-  `document/applied`, `history/reset`, `history/appended`,
+  `document/applied`, `history/reset`, `history/status`, `history/appended`,
   `history/grow`, `history/commit`, `lspDiagnostics/published`,
   `locations/extend`.
   Reducing them is the channel owner's business on each end.

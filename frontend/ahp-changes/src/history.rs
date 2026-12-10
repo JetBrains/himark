@@ -210,6 +210,19 @@ pub(crate) fn session_failed(
     Changes::nudge_all_in(store, changes);
 }
 
+fn digest_status(
+    status: history_wire::HistoryStatus,
+    error: Option<String>,
+) -> changesview::hichanges::ChangesStatus {
+    match status {
+        history_wire::HistoryStatus::Computing => changesview::hichanges::ChangesStatus::Computing,
+        history_wire::HistoryStatus::Ready => changesview::hichanges::ChangesStatus::Ready,
+        history_wire::HistoryStatus::Error => changesview::hichanges::ChangesStatus::Error(
+            error.unwrap_or_else(|| "history error".to_owned()),
+        ),
+    }
+}
+
 /// WIRE → MIRROR: the model's state types, built on the effect
 /// worker. The commits' changeset uris are harvested separately —
 /// driver state, never the model's.
@@ -217,15 +230,7 @@ pub(crate) fn session_failed(
 pub fn digest_snapshot(state: history_wire::HistoryState) -> (HistorySnapshot, Harvest) {
     let harvest = harvest_channels(&state.commits);
     let snapshot = HistorySnapshot {
-        status: match state.status {
-            history_wire::HistoryStatus::Computing => {
-                changesview::hichanges::ChangesStatus::Computing
-            }
-            history_wire::HistoryStatus::Ready => changesview::hichanges::ChangesStatus::Ready,
-            history_wire::HistoryStatus::Error => changesview::hichanges::ChangesStatus::Error(
-                state.error.unwrap_or_else(|| "history error".to_owned()),
-            ),
-        },
+        status: digest_status(state.status, state.error),
         head: digest_head(&state.head),
         commits: state.commits.into_iter().map(digest_commit).collect(),
         more: state.more,
@@ -292,6 +297,11 @@ pub fn digest_deltas(actions: &[StateAction]) -> (Vec<HistoryDelta>, Harvest) {
                         harvest.extend(channels);
                         HistoryDelta::Reset(snapshot)
                     })
+            }
+            StateAction::Unknown(value) if value["type"] == history_wire::HISTORY_STATUS => {
+                serde_json::from_value::<history_wire::HistoryStatusChanged>(value.clone())
+                    .ok()
+                    .map(|changed| HistoryDelta::Status(digest_status(changed.status, None)))
             }
             StateAction::Unknown(value) if value["type"] == history_wire::HISTORY_APPENDED => {
                 serde_json::from_value::<history_wire::HistoryAppended>(value.clone())

@@ -54,6 +54,8 @@ pub struct HistorySnapshot {
 #[derive(Clone)]
 pub enum HistoryDelta {
     Reset(HistorySnapshot),
+    /// The status changed. The commits stay.
+    Status(ChangesStatus),
     Appended {
         commits: Vec<CommitInfo>,
         more: Option<String>,
@@ -320,6 +322,12 @@ impl History {
     ) {
         match delta {
             HistoryDelta::Reset(snapshot) => self.land_snapshot_in_place(store, folder, snapshot),
+            HistoryDelta::Status(status) => {
+                if let Some(entry) = self.folders.get(folder).cloned() {
+                    self.folders
+                        .insert_mut(folder.clone(), FolderHistory { status, ..entry });
+                }
+            }
             HistoryDelta::Appended { commits, more } => {
                 let rows = self.commit_rows(store, folder, commits);
                 let Some(mut entry) = self.folders.get(folder).cloned() else {
@@ -442,6 +450,7 @@ pub fn graph_node(
     held: Option<&FolderHistory>,
     items: &mut rpds::HashTrieMapSync<ResourceLocation, RowItem>,
     counts: (gfx::Color, gfx::Color),
+    quiet: gfx::Color,
 ) -> ForestNode<ResourceLocation> {
     let key = folder.child(ResourceType::new("history-graph"), "graph");
     items.insert_mut(key.clone(), RowItem::Branch { select: true });
@@ -574,7 +583,12 @@ pub fn graph_node(
         label,
         pick: false,
         dim: false,
-        trail: Vec::new(),
+        trail: crate::hichanges::refresh_trail(
+            held.is_some_and(|entry| {
+                entry.status == ChangesStatus::Computing && !entry.commits.is_empty()
+            }),
+            quiet,
+        ),
         tint: hikit::tree_item::TreeTint::Label,
         action: None,
         children,
