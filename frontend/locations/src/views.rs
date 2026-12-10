@@ -208,6 +208,22 @@ pub fn dispose_feed(
     LocationLists::remove(store, lists, feed);
 }
 
+/// The most bytes of a context that a hit row shows. The host cuts the
+/// context of a text hit, but a signature has no limit there. A row
+/// must never lay a line of unknown length.
+const SHOWN_CONTEXT: usize = 512;
+
+/// The words of a hit row: the context as the host sent it, trimmed,
+/// and cut at `SHOWN_CONTEXT` bytes on a character boundary.
+fn shown_context(context: &str) -> String {
+    let words = context.trim();
+    let end = (0..=SHOWN_CONTEXT.min(words.len()))
+        .rev()
+        .find(|end| words.is_char_boundary(*end))
+        .unwrap_or(0);
+    words[..end].to_owned()
+}
+
 /// A Find result row: the forest's own row, re-dressed by what its
 /// key names (docs/Design.md, the Find artboard) — a directory keeps
 /// the hikit look (strong name, dim "/"), a file stands strong in
@@ -368,8 +384,15 @@ impl imba::View for ResultLabel {
                     let number = hikit::ui::margin(store, ui)
                         .sized(find.line_size)
                         .colored(ink.mono_dim.0);
-                    imba::layout::Row::new(arena)
-                        .weighted(1.0, hit)
+                    // A panning scroll opens the width: the words then
+                    // stand at their full width, so the list measures
+                    // the whole line. Under a limit they take the room
+                    // that the number leaves.
+                    let line_row = match constraints.open_width() {
+                        true => imba::layout::Row::new(arena).child_by_baseline(hit),
+                        false => imba::layout::Row::new(arena).weighted(1.0, hit),
+                    };
+                    line_row
                         .child_by_baseline(
                             hikit::ui::text(&number, format!("{}", line + 1)).pad_insets(
                                 imba::layout::Insets {
@@ -499,7 +522,7 @@ pub(crate) fn files_forest<'a>(
                     .into_iter()
                     .map(|found| ForestNode {
                         key: LocationKey::Hit(found.location.clone(), found.line, found.column),
-                        label: found.context.trim().to_owned(),
+                        label: shown_context(&found.context),
                         pick: true,
                         dim: false,
                         trail: vec![(format!("{}", found.line + 1), chip)],
@@ -608,7 +631,7 @@ pub(crate) fn locations_forest<'a>(
                 .iter()
                 .map(|found| ForestNode {
                     key: LocationKey::Hit(found.location.clone(), found.line, found.column),
-                    label: found.context.trim().to_owned(),
+                    label: shown_context(&found.context),
                     pick: true,
                     dim: false,
                     // The line number is the row's own (the key
@@ -687,6 +710,36 @@ mod tests {
         for node in nodes {
             out.push((depth, node.label.clone()));
             shape(&node.children, depth + 1, out);
+        }
+    }
+
+    #[test]
+    fn a_hit_row_never_holds_an_unbounded_line() {
+        let store = Store::default();
+        // Two bytes per character: the limit falls inside a character
+        // when the line starts with one byte.
+        let megabyte = format!("x{}", "\u{e9}".repeat(512 * 1024));
+        let rows = vec![
+            found(&["work", "a.rs"], 0, 0, &megabyte),
+            found(&["work", "a.rs"], 1, 0, "  short line  "),
+        ];
+        // The hits are the two last rows of each forest.
+        let labels = [locations_forest(&store, &rows), files_forest(&store, &rows)]
+            .iter()
+            .map(|forest| {
+                let mut rendered = Vec::new();
+                shape(forest, 0, &mut rendered);
+                rendered
+                    .split_off(rendered.len() - 2)
+                    .into_iter()
+                    .map(|(_, label)| label)
+                    .collect::<Vec<String>>()
+            })
+            .collect::<Vec<_>>();
+        for hits in &labels {
+            assert!(megabyte.starts_with(&hits[0]), "a prefix of the context");
+            assert_eq!(hits[0].len(), SHOWN_CONTEXT - 1, "cut on a boundary");
+            assert_eq!(hits[1], "short line", "a short context stays whole");
         }
     }
 

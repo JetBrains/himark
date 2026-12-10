@@ -61,7 +61,7 @@
   and a list without a width limit answers it. `ScrollView::panning` moves the content sideways.
   The trees of the dock pan: Files, Changes, History and the result tree of Search. A wide row moves the
   counts at the right edge of the other rows off the screen, until the pan shows them. A result row of
-  Search cuts its snippet to the dock width, so it does not widen the tree. Comments has no scroll: no pan.
+  Search shows the context of the host and widens the tree. It shows at most 512 bytes. Comments has no scroll: no pan.
   Open: the horizontal bar takes no press, a reveal does not pan, the search pill stands at the content edge.
   Tests: `the_list_answers_its_widest_row_when_nothing_limits_the_width`,
   `a_panning_scroll_moves_sideways_by_the_extent_of_the_list`, `the_tree_pans_to_a_name_wider_than_the_dock`.

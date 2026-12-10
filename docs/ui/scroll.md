@@ -114,9 +114,11 @@ its own width, at least the width of the viewport.
 
 The trees of the workbench dock pan: Files, Changes and History
 (`Scrolled::panning`), and the result tree of Search
-(`ResultsView::new`). A result row cuts its snippet to the width of the
-dock, so it does not widen the tree. The Comments dock has no scroll of
-its own and does not pan.
+(`ResultsView::new`). A result row shows the context that the host
+sent, and a long context widens the tree. The row shows at most
+`SHOWN_CONTEXT` bytes of it (`locations/src/views.rs`): a row never lays
+a line of unknown length. The Comments dock has no scroll of its own and
+does not pan.
 
 ## 6. Scroll capture
 

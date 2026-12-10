@@ -1131,6 +1131,26 @@ mod tests {
     /// above the tree's own scroller: scrolling the results never
     /// moves them, and a press at the panel's top is the input's.
     #[test]
+    fn a_long_context_widens_the_tree() {
+        let mut store = Store::new();
+        let ui = ::editor::test_document::test_ui();
+        let lists = lists(&mut store);
+        let long = "wide ".repeat(60);
+        feed(
+            &mut store,
+            lists,
+            &[found(&["work", "a.rs"], 0, 0, &long)],
+            true,
+        );
+        let view = view(&mut store, &ui, lists);
+        let widest = view.search.tree().inner().list().widest_row();
+        assert!(
+            widest > 1000.0,
+            "the row holds the whole context, not the width of the dock: {widest}"
+        );
+    }
+
+    #[test]
     fn the_head_stands_while_the_tree_scrolls() {
         let mut store = Store::new();
         let ui = ::editor::test_document::test_ui();
