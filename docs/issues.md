@@ -16,3 +16,14 @@
 - [ ] deletion markers on gutter rendered as collapsed even when they are expanded. they should cover the whole height of deletion inlay. particularly annoying in fully expanded inline diffs.
 - [ ] git status or history refresh has no user visible indication
 - [ ] shift-cmd-f should take selection as search term
+- [ ] file search does not search in a second directory
+- [ ] command to reveal in "finder"
+  - [ ] from file tree
+  - [ ] from editor
+- [ ]  collapse one-child dirs in file tree. there should still be a way to call a popup menu for collapsed dirs
+- [ ] file rename in file tree. replaces file with an input with the name in it. should also work with collapsed dirs.
+- [x] after I invoked completion, document has diverged both with LSP server and DISK! saving the document has no effect. document lies about file content. CRITICAL.
+  A completion pick wrote the text and skipped the change sinks, so docsync and the LSP kept the old text.
+  The editor view now tells the sinks after each completion command. Not verified in the app yet.
+  Test: `lsp_completion_serves_code_panes`.
+- [ ] session has one folder, Changes tab shows two repos. sometimes fiolder is pre-selected in chat composer, no folders in file-tree. make all three consistent by construction! we have set of roots in session!
