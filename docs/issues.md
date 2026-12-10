@@ -56,4 +56,11 @@
   composer showed a recent folder as its face for a session without a folder. It now shows "No folder".
   Comments, diagnostics and the search lists still keep a folder that left the session. Not changed.
   Tests: `the_changes_hold_exactly_the_folders_of_the_session`, `a_session_without_a_folder_shows_no_folder`.
-- [ ] use RMQ (sumtree) (as we did in editor to know the fragment width), to implement a horizontal scroll for lists/trees. to make this work, list must answer it's width when unconstrained by it. we compute the width from the sumtree in log n. store width in sumtree, measure items intrinsic width and store there. 
+- [x] use RMQ (sumtree) (as we did in editor to know the fragment width), to implement a horizontal scroll for lists/trees. to make this work, list must answer it's width when unconstrained by it. we compute the width from the sumtree in log n. store width in sumtree, measure items intrinsic width and store there. 
+  A list keeps the intrinsic width of each row in a sumtree beside its rope. The summary is the widest row,
+  and a list without a width limit answers it. `ScrollView::panning` moves the content sideways.
+  The file tree of the workbench dock pans. The Changes, History, Comments and Search docks do not pan:
+  their rows hold counts at the right edge, and a wide content pushes them off the screen.
+  Open: the horizontal bar takes no press, a reveal does not pan, the search pill stands at the content edge.
+  Tests: `the_list_answers_its_widest_row_when_nothing_limits_the_width`,
+  `a_panning_scroll_moves_sideways_by_the_extent_of_the_list`, `the_tree_pans_to_a_name_wider_than_the_dock`.
