@@ -17,6 +17,15 @@ impl Constraints {
         }
     }
 
+    /// The width has no ceiling: a panning scroll measures the
+    /// content. The content then answers its own width.
+    pub fn open_width(self) -> bool {
+        self.max.width >= Self::OPEN
+    }
+
+    /// A ceiling at or above this is open.
+    const OPEN: f32 = 1_000_000.0;
+
     pub fn loosen(self) -> Self {
         Self {
             min: Size::default(),

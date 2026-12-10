@@ -92,6 +92,23 @@ pub fn scroll_with(
     )
 }
 
+/// A horizontal scroll of one fresh gesture at a point.
+pub fn pan_at(app: &mut Himark, x: f32, y: f32, delta_x: f32) -> bool {
+    let gesture = imba::event::ScrollGesture::default();
+    let size = app.viewport_size();
+    app.dispatch_timed(
+        app.sole_window(),
+        Event::Scroll {
+            delta_x,
+            point: Point::new(x, y),
+            delta_y: 0.0,
+            gesture: &gesture,
+        },
+        size,
+        0.0,
+    )
+}
+
 pub fn drag(app: &mut Himark, x: f32, y: f32) -> bool {
     let size = app.viewport_size();
     app.dispatch_timed(

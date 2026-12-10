@@ -54,6 +54,10 @@ pub type StickySource = std::sync::Arc<dyn Fn(&Store) -> StickyStyle + Send + Sy
 pub struct ListElement<T> {
     view: Arc<T>,
     height: f32,
+
+    /// The intrinsic width: the width of the row when nothing
+    /// constrains it. Zero when the row was not measured.
+    width: f32,
 }
 
 impl<T: Clone> Clone for ListElement<T> {
@@ -61,7 +65,49 @@ impl<T: Clone> Clone for ListElement<T> {
         Self {
             view: self.view.clone(),
             height: self.height,
+            width: self.width,
         }
+    }
+}
+
+/// The intrinsic width of one row, mirrored beside the rope. The rope
+/// metrics subtract, so they cannot hold a maximum. The sumtree
+/// summary can (docs/editor/sumtree.md).
+#[derive(Clone, Copy)]
+struct RowWidth(f32);
+
+#[derive(Clone, Copy)]
+struct WidestRow(f32);
+
+impl sumtree::summary::Summary for WidestRow {
+    fn empty() -> Self {
+        Self(0.0)
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.0 = self.0.max(other.0);
+    }
+}
+
+impl sumtree::summary::Item for RowWidth {
+    type Summary = WidestRow;
+
+    fn summary(&self) -> WidestRow {
+        WidestRow(self.0)
+    }
+}
+
+type RowWidths = sumtree::tree::SumTree<RowWidth>;
+
+fn row_widths<T: Clone>(items: &Rope<ListElement<T>, ListMeasure>) -> RowWidths {
+    RowWidths::from_iter(items.iter().map(|element| RowWidth(element.width)))
+}
+
+/// A row that fills the width it gets answers no intrinsic width.
+fn intrinsic_width(laid: f32) -> f32 {
+    match laid.is_finite() && laid < MAX_ROW_PX {
+        true => laid.max(0.0),
+        false => 0.0,
     }
 }
 
@@ -180,6 +226,7 @@ fn measured_slice<T: Clone, K: Clone + Eq + Hash>(
         .map(|(view, height)| ListElement {
             view: Arc::new(view),
             height,
+            width: 0.0,
         })
         .collect();
     slice
@@ -253,16 +300,28 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
     where
         T: View,
     {
-        let height = laid_row_height(&view, store, ui);
-        self.push_sized(view, height);
+        let size = laid_row_size(&view, store, ui);
+        self.push_measured(view, size);
     }
 
     pub fn push_keyed(&mut self, key: K, view: T, store: &Store, ui: &UiCtx)
     where
         T: View,
     {
-        let height = laid_row_height(&view, store, ui);
-        self.push_keyed_sized(key, view, height);
+        let size = laid_row_size(&view, store, ui);
+        let index = self.len();
+        self.push_measured(view, size);
+        self.cover(key, index..index + 1);
+    }
+
+    /// A row with its unconstrained size: the height, and the
+    /// intrinsic width that a list in a panning scroll answers.
+    fn push_measured(&mut self, view: T, size: Size) {
+        self.pending.push(ListElement {
+            view: Arc::new(view),
+            height: size.height,
+            width: intrinsic_width(size.width),
+        });
     }
 
     /// A row whose height the caller already knows — measured at a
@@ -272,6 +331,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
         self.pending.push(ListElement {
             view: Arc::new(view),
             height,
+            width: 0.0,
         });
     }
 
@@ -290,6 +350,14 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
             key,
             value: (),
         });
+    }
+
+    /// A keyed row whose height and intrinsic width the caller
+    /// carries over from a standing row (`ListView::laid_size_at`).
+    pub fn push_keyed_laid(&mut self, key: K, view: T, size: Size) {
+        let index = self.len();
+        self.push_measured(view, size);
+        self.cover(key, index..index + 1);
     }
 
     pub fn cover(&mut self, key: K, range: std::ops::Range<usize>) {
@@ -331,6 +399,11 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
 pub struct ListView<T: Clone, K: Clone + Eq + Hash = ()> {
     items: Rope<ListElement<T>, ListMeasure>,
 
+    /// The intrinsic width of each row of `items`, in the same order.
+    /// Its summary is the widest row: the width that the list answers
+    /// when nothing constrains it.
+    widths: RowWidths,
+
     structure: Intervals<K, ()>,
 
     selection: Option<SelectionState<K>>,
@@ -341,6 +414,10 @@ pub struct ListView<T: Clone, K: Clone + Eq + Hash = ()> {
     separators: Option<SeparatorStyle>,
 
     laid_width: std::sync::atomic::AtomicU32,
+
+    /// The last layout had no width limit. A row command then
+    /// measures the intrinsic width of its row again.
+    panned: std::sync::atomic::AtomicBool,
 
     /// The viewport's top edge — the enclosing scroll's own
     /// `scroll_y`, pushed in via `View::scrolled` from the scroll's
@@ -474,6 +551,7 @@ pub fn measured<T: Clone>(items: impl IntoIterator<Item = (T, f32)>) -> ListRope
     Rope::from_iter(items.into_iter().map(|(view, height)| ListElement {
         view: Arc::new(view),
         height,
+        width: 0.0,
     }))
 }
 
@@ -493,6 +571,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
 
     pub(crate) fn from_rope_at(width: f32, items: ListRope<T>) -> Self {
         Self {
+            widths: row_widths(&items),
             items,
             structure: Intervals::new(),
             selection: None,
@@ -500,6 +579,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             focused: None,
             separators: None,
             laid_width: std::sync::atomic::AtomicU32::new(width.to_bits()),
+            panned: std::sync::atomic::AtomicBool::new(false),
             viewport_top: 0.0,
             viewport_height: 0.0,
             settle_to: None,
@@ -521,6 +601,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     pub fn from_slice(slice: ListSlice<T, K>) -> Self {
         let slice = slice.sealed();
         let mut list = Self::empty();
+        list.widths = row_widths(&slice.items);
         list.items = slice.items;
 
         list.structure.insert(slice.spans);
@@ -911,6 +992,20 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         self.items.metrics().metric_at(ROW_PX) as f32
     }
 
+    /// The intrinsic width of the widest row: one read of the root
+    /// summary.
+    pub fn widest_row(&self) -> f32 {
+        self.widths.summary().0
+    }
+
+    /// The height and the intrinsic width of a standing row, for a
+    /// slice that carries the row over (`ListSlice::push_keyed_laid`).
+    pub fn laid_size_at(&self, index: usize) -> Option<Size> {
+        let height = self.height_at(index)?;
+        let width = self.widths.get(index)?.0;
+        Some(Size::new(width, height))
+    }
+
     pub fn laid_width(&self) -> f32 {
         f32::from_bits(self.laid_width.load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -978,8 +1073,8 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             scale.set(1.0);
             let mut scaled = slice;
             scaled.items = Rope::from_iter(scaled.items.iter().map(|element| ListElement {
-                view: element.view.clone(),
                 height: element.height * from_scale,
+                ..element.clone()
             }));
             self.splice_impl(range, scaled);
             self.animations.push(SpliceAnimation {
@@ -1003,8 +1098,8 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         rezeroed.items =
             Rope::from_iter(rezeroed.items.iter().enumerate().map(|(index, element)| {
                 ListElement {
-                    view: element.view.clone(),
                     height: if index < prefix { 0.0 } else { element.height },
+                    ..element.clone()
                 }
             }));
         self.splice_impl(range, rezeroed);
@@ -1184,6 +1279,13 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         let inserted = slice.items;
         let inserted_len = inserted.len();
         self.reconcile_animations(start..end, inserted_len);
+        self.widths = self.widths.splice([sumtree::tree::Splice {
+            range: start..end,
+            insert: inserted
+                .iter()
+                .map(|element| RowWidth(element.width))
+                .collect(),
+        }]);
 
         if start == len {
             if inserted_len > 0 {
@@ -1574,6 +1676,7 @@ impl<T: Clone, K: Clone + Eq + Hash> Clone for ListView<T, K> {
     fn clone(&self) -> Self {
         Self {
             items: self.items.clone(),
+            widths: self.widths.clone(),
             structure: self.structure.clone(),
             selection: self.selection.clone(),
             matches: self.matches.clone(),
@@ -1581,6 +1684,9 @@ impl<T: Clone, K: Clone + Eq + Hash> Clone for ListView<T, K> {
             separators: self.separators,
             laid_width: std::sync::atomic::AtomicU32::new(
                 self.laid_width.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+            panned: std::sync::atomic::AtomicBool::new(
+                self.panned.load(std::sync::atomic::Ordering::Relaxed),
             ),
             viewport_top: self.viewport_top,
             viewport_height: self.viewport_height,
@@ -1600,7 +1706,7 @@ impl<T: Clone, K: Clone + Eq + Hash> Clone for ListView<T, K> {
 /// Lays a row view once to learn its height — with the CALLER's
 /// `UiCtx`, so font caches are the app's own, warm ones: a
 /// measurement costs a text measure, never a font-manager build.
-fn laid_row_height<T: View>(view: &T, store: &Store, ui: &UiCtx) -> f32 {
+fn laid_row_size<T: View>(view: &T, store: &Store, ui: &UiCtx) -> Size {
     let arena = Arena::default();
     let thunk = crate::layout::Layout::layout(
         view.display(&arena, store, ui),
@@ -1610,9 +1716,9 @@ fn laid_row_height<T: View>(view: &T, store: &Store, ui: &UiCtx) -> f32 {
             max: Size::new(f32::MAX, f32::MAX),
         },
     );
-    let height = thunk.size().height;
+    let size = thunk.size();
     drop(thunk);
-    height
+    size
 }
 
 impl<T, K> View for ListView<T, K>
@@ -1681,6 +1787,12 @@ where
                     if (live - element.height).abs() > 0.5 {
                         element.height = live;
                     }
+                }
+                if self.panned.load(std::sync::atomic::Ordering::Relaxed) {
+                    element.width = intrinsic_width(
+                        laid_row_size(element.view.as_ref(), store, ui).width,
+                    );
+                    self.widths = self.widths.set(index, RowWidth(element.width));
                 }
                 cursor.insert(Rope::from_iter([element]));
                 self.items = cursor.rope();
@@ -1902,9 +2014,18 @@ where
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
         crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width;
+            // A panning scroll does not constrain the width: the list
+            // is then as wide as its widest row, and never narrower
+            // than the viewport.
+            let panned = constraints.open_width();
+            let width = match panned {
+                true => self.widest_row().max(constraints.min.width),
+                false => constraints.max.width,
+            };
             self.laid_width
                 .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            self.panned
+                .store(panned, std::sync::atomic::Ordering::Relaxed);
 
             let rect_of = |key: &K| -> Option<Rect> {
                 let index = self.own_row_index(key)?;

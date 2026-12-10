@@ -12,7 +12,10 @@ boundary paths: an RMQ in `O(log n)`.
 
 ## Where it sits — and where it does not
 
-sumtree's one consumer in the workspace is the editor's width tree
+sumtree has two consumers in the workspace. The second is the list
+(`frontend/imba/src/list.rs`): the intrinsic width of each row, with
+the widest row as the summary (docs/ui/scroll.md §5.1). The first is
+the editor's width tree
 (`frontend/editor/src/width_tree.rs`): horizontal-extent maintenance.
 Elements are a document's lines, the summary carries `max_width`
 beside additive sizes:

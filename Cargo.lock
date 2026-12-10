@@ -4868,6 +4868,7 @@ dependencies = [
  "serde",
  "serde_json",
  "skrifa 0.44.0",
+ "sumtree",
 ]
 
 [[package]]

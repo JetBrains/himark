@@ -6,6 +6,7 @@ license = "Apache-2.0"
 
 [dependencies]
 rope = { path = "../rope" }
+sumtree = { path = "../sumtree" }
 intervals = { path = "../intervals" }
 bumpalo = { version = "3.16.0", features = ["collections", "boxed"] }
 rpds = "1"

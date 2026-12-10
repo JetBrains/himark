@@ -598,3 +598,145 @@ fn a_splice_copies_refcounts_not_rows() {
     assert_eq!(shared, 1, "a shared row copies once — never the leaf");
     assert_eq!(rows.len(), 40);
 }
+
+/// A row with an intrinsic width: it ignores the width it gets.
+#[derive(Clone)]
+struct Wide(f32);
+
+impl crate::View for Wide {
+    type Command = std::convert::Infallible;
+
+    fn perform(
+        &mut self,
+        _store: &mut crate::store::Store,
+        _ui: &crate::ui::UiCtx,
+        _command: std::convert::Infallible,
+        _fx: &mut crate::effect::Effects<'_, std::convert::Infallible>,
+    ) {
+    }
+
+    fn display<'a>(
+        &'a self,
+        _arena: &'a crate::arena::Arena,
+        _store: &'a crate::store::Store,
+        _ui: &'a crate::ui::UiCtx,
+    ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
+    {
+        crate::layout::laid(
+            move |_arena: &'a crate::arena::Arena,
+                  _constraints: crate::constraints::Constraints| {
+                crate::leaf::leaf::<std::convert::Infallible>(self.0, 30.0)
+            },
+        )
+    }
+}
+
+fn wide_slice(widths: &[f32]) -> ListSlice<Wide> {
+    let store = crate::store::Store::new();
+    let ui = crate::ui::UiCtx::dont_use_too_slow();
+    widths.iter().fold(ListSlice::new(), |mut slice, width| {
+        slice.push(Wide(*width), &store, &ui);
+        slice
+    })
+}
+
+fn laid_width_of(rows: &ListView<Wide>, constraints: Constraints) -> f32 {
+    let arena = Arena::default();
+    let store = crate::store::Store::new();
+    let ui = crate::ui::UiCtx::dont_use_too_slow();
+    let thunk =
+        crate::layout::Layout::layout(rows.display(&arena, &store, &ui), &arena, constraints);
+    let width = thunk.size().width;
+    drop(thunk);
+    width
+}
+
+#[test]
+fn the_list_answers_its_widest_row_when_nothing_limits_the_width() {
+    let mut rows: ListView<Wide> = ListView::from_slice(wide_slice(&[80.0, 300.0, 120.0]));
+    assert_eq!(rows.widest_row(), 300.0);
+    let open = |floor: f32| Constraints {
+        min: Size::new(floor, 0.0),
+        max: Size::new(f32::MAX, f32::MAX),
+    };
+    assert_eq!(laid_width_of(&rows, open(100.0)), 300.0);
+    assert_eq!(
+        laid_width_of(
+            &rows,
+            Constraints {
+                min: Size::default(),
+                max: Size::new(100.0, f32::MAX),
+            }
+        ),
+        100.0,
+        "a width limit still decides"
+    );
+
+    // The widest row leaves: the summary follows the splice.
+    rows.splice_slice(1..2, wide_slice(&[90.0]));
+    assert_eq!(rows.widest_row(), 120.0);
+    assert_eq!(rows.laid_size_at(1), Some(Size::new(90.0, 30.0)));
+    assert_eq!(
+        laid_width_of(&rows, open(200.0)),
+        200.0,
+        "never narrower than the viewport"
+    );
+
+    rows.splice_slice(3..3, wide_slice(&[450.0]));
+    assert_eq!(rows.widest_row(), 450.0);
+}
+
+#[test]
+fn a_panning_scroll_moves_sideways_by_the_extent_of_the_list() {
+    use crate::scroll::{ScrollCommand, ScrollView};
+    let pan = |view: &ScrollView<ListView<Wide>>, delta_x: f32, delta_y: f32| {
+        let arena = Arena::default();
+        let store = crate::store::Store::new();
+        let ui = crate::ui::UiCtx::dont_use_too_slow();
+        let widget = crate::layout::Layout::layout(
+            view.display(&arena, &store, &ui),
+            &arena,
+            Constraints::tight(Size::new(100.0, 200.0)),
+        )
+        .realize(&arena, Rect::from_wh(100.0, 200.0));
+        let gesture = crate::event::ScrollGesture::default();
+        let command: Option<ScrollCommand<_>> = widget
+            .handle_event(
+                &arena,
+                &Event::Scroll {
+                    point: gfx::Point::new(50.0, 20.0),
+                    delta_x,
+                    delta_y,
+                    gesture: &gesture,
+                },
+                Rect::from_wh(100.0, 200.0),
+            )
+            .into_command();
+        match command {
+            Some(ScrollCommand::SetScrollX(x)) => Some(x),
+            _ => None,
+        }
+    };
+    let list = || -> ListView<Wide> { ListView::from_slice(wide_slice(&[80.0, 300.0])) };
+
+    let mut panning = ScrollView::panning(list());
+    assert_eq!(pan(&panning, 1_000.0, 0.0), Some(200.0), "clamped to the extent");
+    assert_eq!(pan(&panning, 40.0, 90.0), None, "the larger delta decides");
+
+    let store = &mut crate::store::Store::new();
+    let ui = crate::ui::UiCtx::dont_use_too_slow();
+    panning.perform(
+        store,
+        &ui,
+        ScrollCommand::SetScrollX(200.0),
+        &mut crate::effect::Batch::new().effects(),
+    );
+    assert_eq!(panning.scroll_x(), 200.0);
+    assert_eq!(pan(&panning, -50.0, 0.0), Some(150.0));
+
+    assert_eq!(
+        pan(&ScrollView::new(list()), 1_000.0, 0.0),
+        None,
+        "a plain scroll limits the width and never pans"
+    );
+}

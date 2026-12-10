@@ -449,16 +449,24 @@ where
         let tree = editor::env::Themes::of(store).part(crate::chrome::TreeChrome::KEY);
         let colors = editor::env::Themes::of(store).part(crate::chrome::PeekerChrome::KEY);
         let inset = f32::from(view.depth) * tree.indent;
-        let width = constraints.max.width.max(1.0);
         let offset = inset + tree.text_x;
         let inner = imba::layout::Layout::layout(
             view.inner.display(arena, store, ui),
             arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new((width - offset).max(1.0), constraints.max.height),
+                max: Size::new(
+                    (constraints.max.width - offset).max(1.0),
+                    constraints.max.height,
+                ),
             },
         );
+        // Without a width limit the row is as wide as its content:
+        // the intrinsic width that a panning list measures.
+        let width = match constraints.open_width() {
+            true => (offset + inner.size().width).max(constraints.min.width),
+            false => constraints.max.width.max(1.0),
+        };
         let height = inner.size().height;
         imba::ThunkBox::new(
             arena,

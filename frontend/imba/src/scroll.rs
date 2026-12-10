@@ -31,6 +31,13 @@ pub struct ScrollView<Content> {
     content: Content,
     scroll_y: f32,
 
+    /// The horizontal offset. It stays zero unless `pans` is set.
+    scroll_x: f32,
+
+    /// The scroll pans: it puts no limit on the width of the content,
+    /// and a horizontal scroll moves the content sideways.
+    pans: bool,
+
     glide: Option<Glide>,
 
     /// A live knob drag: the pointer's offset within the knob at the
@@ -53,6 +60,8 @@ pub enum ScrollCommand<ContentCommand> {
     Content(ContentCommand),
     SetScrollY(f32),
 
+    SetScrollX(f32),
+
     GlideTo(f32),
 
     JumpTo(f32),
@@ -73,6 +82,7 @@ impl<C: std::fmt::Display> std::fmt::Display for ScrollCommand<C> {
         match self {
             ScrollCommand::Content(command) => command.fmt(out),
             ScrollCommand::SetScrollY(_) => out.write_str("scroll set"),
+            ScrollCommand::SetScrollX(_) => out.write_str("scroll pan"),
             ScrollCommand::GlideTo(_) => out.write_str("scroll glide"),
             ScrollCommand::JumpTo(_) => out.write_str("scroll jump"),
             ScrollCommand::GlideStep(..) => out.write_str("scroll glide step"),
@@ -86,6 +96,11 @@ pub(crate) struct ScrollWidget<ContentThunk, ContentCommand> {
     content: ContentThunk,
     viewport: Size,
     scroll_y: f32,
+    scroll_x: f32,
+
+    /// The extent of the horizontal axis. Zero when the scroll does
+    /// not pan.
+    max_pan: f32,
     glide: Option<Glide>,
     drag: Option<f32>,
     scrollbar: ScrollbarStyle,
@@ -111,6 +126,8 @@ where
             content,
             viewport,
             scroll_y,
+            scroll_x,
+            max_pan,
             glide,
             drag,
             scrollbar,
@@ -120,7 +137,7 @@ where
 
         let content = content.realize(
             arena,
-            Rect::from_xywh(0.0, scroll_y, viewport.width, viewport.height),
+            Rect::from_xywh(scroll_x, scroll_y, viewport.width, viewport.height),
         );
         crate::WidgetBox::new(
             arena,
@@ -128,6 +145,8 @@ where
                 content,
                 viewport,
                 scroll_y,
+                scroll_x,
+                max_pan,
                 glide,
                 drag,
                 scrollbar,
@@ -141,6 +160,11 @@ pub(crate) struct RealizedScroll<'a, ContentCommand> {
     content: crate::WidgetBox<'a, ContentCommand>,
     viewport: Size,
     scroll_y: f32,
+    scroll_x: f32,
+
+    /// The extent of the horizontal axis. Zero when the scroll does
+    /// not pan.
+    max_pan: f32,
     glide: Option<Glide>,
     drag: Option<f32>,
     scrollbar: ScrollbarStyle,
@@ -181,10 +205,25 @@ impl<Content> ScrollView<Content> {
         Self {
             content,
             scroll_y: 0.0,
+            scroll_x: 0.0,
+            pans: false,
             glide: None,
             drag: None,
             surface: crate::event::ScrollSurfaceId::mint(),
         }
+    }
+
+    /// A scroll that also pans. The content gets no width limit and
+    /// answers its own width, at least the width of the viewport.
+    pub fn panning(content: Content) -> Self {
+        Self {
+            pans: true,
+            ..Self::new(content)
+        }
+    }
+
+    pub fn scroll_x(&self) -> f32 {
+        self.scroll_x
     }
 
     pub fn content(&self) -> &Content {
@@ -240,6 +279,10 @@ where
                 fx.settle();
 
                 self.glide = None;
+            }
+            // The display clamps the offset to the extent of the frame.
+            ScrollCommand::SetScrollX(scroll_x) => {
+                self.scroll_x = scroll_x.max(0.0);
             }
             ScrollCommand::JumpTo(target) => {
                 if std::env::var_os("IMBA_TRACE_ROUTE").is_some() {
@@ -301,17 +344,29 @@ where
             let content = crate::layout::Layout::layout(
                 self.content.display(arena, store, ui),
                 arena,
-                Constraints {
-                    min: Size::new(0.0, viewport.height),
-                    max: Size::new(viewport.width, f32::MAX),
+                match self.pans {
+                    true => Constraints {
+                        min: Size::new(viewport.width, viewport.height),
+                        max: Size::new(f32::MAX, f32::MAX),
+                    },
+                    false => Constraints {
+                        min: Size::new(0.0, viewport.height),
+                        max: Size::new(viewport.width, f32::MAX),
+                    },
                 },
             );
             let max_scroll = (content.size().height - viewport.height).max(0.0);
+            let max_pan = match self.pans {
+                true => (content.size().width - viewport.width).max(0.0),
+                false => 0.0,
+            };
 
             ScrollWidget {
                 content,
                 viewport,
                 scroll_y: self.scroll_y.clamp(0.0, max_scroll),
+                scroll_x: self.scroll_x.clamp(0.0, max_pan),
+                max_pan,
                 glide: self.glide.map(|glide| Glide {
                     target: glide.target.clamp(0.0, max_scroll),
                     last: glide.last,
@@ -335,7 +390,7 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
     fn overlays(&mut self) -> Vec<crate::overlay::Overlay<'a, ScrollCommand<ContentCommand>>> {
         let mut overlays = self.content.overlays();
         for overlay in &mut overlays {
-            overlay.translate(0.0, -self.scroll_y);
+            overlay.translate(-self.scroll_x, -self.scroll_y);
         }
         crate::overlay::map_overlays(overlays, &ScrollCommand::Content)
     }
@@ -347,11 +402,11 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
     where
         'a: 'w,
     {
-        let scroll_y = self.scroll_y;
+        let (scroll_x, scroll_y) = (self.scroll_x, self.scroll_y);
         let viewport = self.viewport;
         self.content
             .layout_data(target)
-            .translated(0.0, -scroll_y)
+            .translated(-scroll_x, -scroll_y)
             .clipped(Rect::from_wh(viewport.width, viewport.height))
             .map(ScrollCommand::Content)
     }
@@ -385,7 +440,7 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
             | Event::MouseUp { .. }
             | Event::MouseMove { .. }
             | Event::HitTest { .. } => {
-                let event = event.translated(0.0, self.scroll_y);
+                let event = event.translated(self.scroll_x, self.scroll_y);
                 self.content
                     .handle_event(arena, &event, self.content_viewport())
                     .map(ScrollCommand::Content)
@@ -402,7 +457,7 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
                     delta_y: *delta_y,
                     gesture,
                 }
-                .translated(0.0, self.scroll_y);
+                .translated(self.scroll_x, self.scroll_y);
                 let inner = self
                     .content
                     .handle_event(arena, &forwarded, self.content_viewport())
@@ -430,15 +485,34 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
                     return EventResult::Ignored;
                 }
                 let max_scroll = (self.content.size().height - self.viewport.height).max(0.0);
+                // One event moves one axis. A scroll that pans takes
+                // the event with the larger horizontal delta for its
+                // horizontal axis. Thus a vertical scroll never drifts
+                // sideways.
+                let across = delta_x.abs() > delta_y.abs();
+                let sideways = across && self.max_pan > 0.0;
+                let extent = match sideways {
+                    true => self.max_pan,
+                    false => max_scroll,
+                };
                 if !gesture.owned_by(self.surface) {
-                    if max_scroll <= 0.0 || delta_x.abs() > delta_y.abs() {
+                    if extent <= 0.0 || (across && !sideways) {
                         return EventResult::Ignored;
                     }
                     let _ = gesture.claims(self.surface);
                 }
-                let next = (self.scroll_y + *delta_y).clamp(0.0, max_scroll);
-                match (next - self.scroll_y).abs() > 0.1 {
-                    true => EventResult::command(ScrollCommand::SetScrollY(next)),
+                let (from, command): (f32, fn(f32) -> ScrollCommand<ContentCommand>) =
+                    match sideways {
+                        true => (self.scroll_x, ScrollCommand::SetScrollX),
+                        false => (self.scroll_y, ScrollCommand::SetScrollY),
+                    };
+                let delta = match sideways {
+                    true => *delta_x,
+                    false => *delta_y,
+                };
+                let next = (from + delta).clamp(0.0, extent);
+                match (next - from).abs() > 0.1 {
+                    true => EventResult::command(command(next)),
 
                     false => EventResult::handled(),
                 }
@@ -502,7 +576,7 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
 
         canvas.save();
         canvas.clip_rect(Rect::from_size(self.viewport), true);
-        canvas.translate(0.0, -self.scroll_y);
+        canvas.translate(-self.scroll_x, -self.scroll_y);
         let result = self
             .content
             .handle_event(arena, event, self.content_viewport())
@@ -531,7 +605,7 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
         if let Some(command) = self.knob_grab(*point) {
             return EventResult::command(command);
         }
-        let event = event.translated(0.0, self.scroll_y);
+        let event = event.translated(self.scroll_x, self.scroll_y);
         self.content
             .handle_event(arena, &event, self.content_viewport())
             .map(ScrollCommand::Content)
@@ -576,7 +650,37 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
         Some(ScrollCommand::BeginKnobDrag { scroll_y, grab })
     }
 
+    /// The knob of the horizontal axis: a bar at the bottom edge. It
+    /// shows the position. It takes no press.
+    fn paint_pan_knob(&self, canvas: &Canvas<'_>) {
+        let content_width = self.content.size().width;
+        let max_pan = self.max_pan;
+        if max_pan > 0.0 {
+            let style = self.scrollbar;
+            let left = style.track_inset;
+            let width = (self.viewport.width - left * 2.0).max(1.0);
+            let knob_width = (self.viewport.width / content_width * width)
+                .clamp(style.min_knob.min(width), width);
+            let knob_x = left + self.scroll_x / max_pan * (width - knob_width);
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true);
+            paint.set_color(style.color);
+            canvas.draw_round_rect(
+                Rect::from_xywh(
+                    knob_x,
+                    self.viewport.height - style.margin,
+                    knob_width,
+                    style.width,
+                ),
+                style.radius,
+                style.radius,
+                &paint,
+            );
+        }
+    }
+
     fn paint_scrollbar(&self, canvas: &Canvas<'_>) {
+        self.paint_pan_knob(canvas);
         let Some(band) = self.knob() else {
             return;
         };
@@ -667,7 +771,7 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
 
     fn content_viewport(&self) -> Rect {
         Rect::from_xywh(
-            0.0,
+            self.scroll_x,
             self.scroll_y,
             self.viewport.width,
             self.viewport.height,

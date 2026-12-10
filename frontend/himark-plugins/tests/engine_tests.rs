@@ -977,6 +977,101 @@ fn keymap_backspace_edits_the_dock_speed_search() {
 /// secondary press on a name of the row opens the menu of that
 /// directory. The listings and the presses go the real roads.
 #[test]
+fn the_tree_pans_to_a_name_wider_than_the_dock() {
+    let (_host, mut engine, window, fs) = hosted_engine();
+    let long = format!("{}.md", "a_long_name_".repeat(12));
+    fs.write(&["project", "src", "main", "java", "App.java"], "class App {}");
+    fs.write(&["project", "src", "main", "java", &long], "# long");
+
+    assert!(engine.perform_command_at(Some(window), "file.open"));
+    settle(&mut engine);
+    let request = pick_request(&mut engine, &_host.seat);
+    assert!(engine.host_picked(request, vec![fs.dir(&["project"])]));
+    settle_into_session(&mut engine);
+    assert!(engine.perform_command_at(Some(window), "files.tree"));
+    settle(&mut engine);
+    let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
+    let pass_time = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, from: f64| {
+        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        for millis in [0.0, 1_000.0] {
+            let _ = workbench_shell::test_driver::animate(
+                engine,
+                imba::anim::AnimationClock::from_millis(from + millis),
+            );
+        }
+        settle(engine);
+    };
+    pass_time(&mut engine, &mut surface, 0.0);
+    fn tree(engine: &HimarkEngine) -> &filetree::SessionTreeView {
+        sole_entity(engine)
+            .dock_panel()
+            .and_then(|side| side.as_any().downcast_ref::<filetree::SessionTreeView>())
+            .expect("the files tab is up")
+    }
+    for (row, count, x) in [(0, 2, 40.0), (1, 4, 60.0)] {
+        let row_y = tree_row_y(&engine, row);
+        assert!(workbench_shell::test_driver::click(
+            &mut engine,
+            dock_x(x),
+            row_y,
+            900.0,
+            700.0
+        ));
+        settle_until(&mut engine, "the listing landed", |engine| {
+            tree(engine).row_count() == count
+        });
+        pass_time(&mut engine, &mut surface, 2_000.0 * (row + 1) as f64);
+    }
+    assert_eq!(tree(&engine).row_label(1).as_deref(), Some("src/main/java"));
+
+    // The x of the dock where a secondary press first names `main`:
+    // a mark that moves with the rows.
+    let row_y = tree_row_y(&engine, 1);
+    let mut main_x = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| {
+        (0..150).map(|step| 2.0 + step as f32 * 2.0).find(|x| {
+            let pressed = engine.secondary_down(window, dock_x(*x), row_y, 0);
+            settle(engine);
+            let named = pressed
+                && tree(engine)
+                    .menu_target()
+                    .is_some_and(|target| target.name() == "main");
+            let _ = engine.key_down(window, HIMARK_KEY_ESCAPE, 0);
+            settle(engine);
+            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+            named
+        })
+    };
+    let before = main_x(&mut engine, &mut surface).expect("`main` is on the screen");
+
+    assert!(
+        workbench_shell::test_driver::pan_at(&mut engine, dock_x(100.0), row_y, 30.0),
+        "the tree takes a horizontal scroll"
+    );
+    settle(&mut engine);
+    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    if let Some(path) = std::env::var_os("HIMARK_TEST_PNG") {
+        std::fs::write(path, surface.encode_png()).expect("png");
+    }
+    let after = main_x(&mut engine, &mut surface).expect("`main` is on the screen");
+    assert_eq!(after, before - 30.0, "the rows moved left by the pan");
+
+    // The pan stops at the end of the widest row.
+    assert!(workbench_shell::test_driver::pan_at(
+        &mut engine,
+        dock_x(100.0),
+        row_y,
+        100_000.0
+    ));
+    settle(&mut engine);
+    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    assert!(
+        !workbench_shell::test_driver::pan_at(&mut engine, dock_x(100.0), row_y, 50.0)
+            || main_x(&mut engine, &mut surface).is_none(),
+        "the pan passed the end of the content"
+    );
+}
+
+#[test]
 fn the_tree_shows_one_child_directories_in_one_row() {
     let (_host, mut engine, window, fs) = hosted_engine();
     fs.write(&["project", "README.md"], "# readme");

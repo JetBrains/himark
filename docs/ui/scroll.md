@@ -92,9 +92,27 @@ composes with no coordination — each level solves one hop.
 ## 5. Non-goals
 
 No scroll-position ownership moves: scrolls keep their state; the
-protocol only *asks*. No horizontal scrolling is added. No "scroll into
-view" API call exists — there is nothing to call; state + the clock is
-the whole interface.
+protocol only *asks*. The reveal protocol adds no horizontal scrolling.
+No "scroll into view" API call exists — there is nothing to call; state
++ the clock is the whole interface.
+
+### 5.1 The panning scroll
+
+`ScrollView::panning` is a scroll with a horizontal axis. It gives the
+content no width limit (`Constraints::open_width`). The content answers
+its own width, at least the width of the viewport.
+
+- A `ListView` keeps the intrinsic width of each row in a sumtree
+  beside its rope (docs/editor/sumtree.md). The summary is the widest
+  row. The list answers that width in one read.
+- A row gets its intrinsic width when a slice lays it without a limit
+  (`ListSlice::push`, `push_keyed`). A row from `push_sized` has none.
+  A row that fills an open width has none.
+- One scroll event moves one axis: the axis with the larger delta.
+- A bar at the bottom edge shows the position. It takes no press.
+- A reveal does not pan.
+
+The file tree of the workbench dock pans (`Scrolled::panning`).
 
 ## 6. Scroll capture
 

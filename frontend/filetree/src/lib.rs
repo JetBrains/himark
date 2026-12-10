@@ -580,9 +580,14 @@ impl LocationTree {
             .rows_from(range.start)
             .take(range.len())
             .collect();
-        let old_heights: Vec<f32> = range
+        let old_sizes: Vec<Size> = range
             .clone()
-            .map(|index| self.list.inner().height_at(index).unwrap_or(1.0))
+            .map(|index| {
+                self.list
+                    .inner()
+                    .laid_size_at(index)
+                    .unwrap_or(Size::new(0.0, 1.0))
+            })
             .collect();
         let old_keys: Vec<Option<ResourceLocation>> = range
             .clone()
@@ -606,9 +611,9 @@ impl LocationTree {
                         let Some(key) = old_keys[at].clone() else {
                             continue;
                         };
-                        // Carried rows BRING their measured heights;
+                        // Carried rows BRING their measured sizes;
                         // only fresh rows measure themselves.
-                        slice.push_keyed_sized(key, old_rows[at].clone(), old_heights[at]);
+                        slice.push_keyed_laid(key, old_rows[at].clone(), old_sizes[at]);
                     }
                     carried.push((span.clone(), landing));
                 }
@@ -1763,19 +1768,28 @@ impl View for SessionTreeView {
             // scroll sits where the view is MOUNTED — the workbench
             // pane's ScrollView, a native shell's scroller. Reveals
             // ride the regular result chain to whichever it is.
-            let width = constraints.max.width.max(1.0);
             let theme = editor::env::Themes::of(store);
             let files = theme.part(crate::chrome::FilesChrome::KEY);
             let rows_top = files.tree_top;
+            // A panning scroll gives no width limit: the list then
+            // answers the width of its widest row, and the tree
+            // takes that width.
             let rows = imba::layout::Layout::layout(
                 self.tree.list.display(arena, store, ui),
                 arena,
-                Constraints {
-                    min: Size::new(width, 0.0),
-                    max: Size::new(width, f32::INFINITY),
+                match constraints.open_width() {
+                    true => Constraints {
+                        min: Size::new(constraints.min.width.max(1.0), 0.0),
+                        max: Size::new(constraints.max.width, f32::INFINITY),
+                    },
+                    false => Constraints {
+                        min: Size::new(constraints.max.width.max(1.0), 0.0),
+                        max: Size::new(constraints.max.width.max(1.0), f32::INFINITY),
+                    },
                 },
             )
             .map(TreeCommand::Rows);
+            let width = imba::Thunk::size(&rows).width;
             let size = Size::new(width, imba::Thunk::size(&rows).height + rows_top);
             let mut overlay = container(arena, size);
             overlay.place(0.0, rows_top, rows);

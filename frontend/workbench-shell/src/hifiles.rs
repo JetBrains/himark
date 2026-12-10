@@ -84,7 +84,8 @@ impl himark::commands::HimarkCommand for ToggleSessionTree {
             |fx| {
                 entity.show_dock(
                     store,
-                    Box::new(hikit::modal::Scrolled::new(panel)),
+                    // A deep path is wider than the dock: the tree pans.
+                    Box::new(hikit::modal::Scrolled::panning(panel)),
                     owner,
                     fx,
                 )

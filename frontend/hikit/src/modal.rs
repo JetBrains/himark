@@ -147,6 +147,13 @@ where
         }
     }
 
+    /// The scroll also pans: the view answers its own width.
+    pub fn panning(view: V) -> Self {
+        Self {
+            scroll: imba::scroll::ScrollView::panning(view),
+        }
+    }
+
     pub fn content(&self) -> &V {
         self.scroll.content()
     }
