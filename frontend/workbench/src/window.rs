@@ -1295,6 +1295,11 @@ impl Window {
     /// The keyboard goes to the dock — a re-invoked dock command
     /// (cmd-shift-f on an already-open search) FOCUSES instead of
     /// toggling away.
+    /// True while the keyboard is in the panes, not in the dock or the toolbar.
+    pub fn content_focused(&self) -> bool {
+        self.content.focus == LayerFocus::Content
+    }
+
     pub fn focus_dock(&mut self) {
         self.content.focus = LayerFocus::Dock;
     }

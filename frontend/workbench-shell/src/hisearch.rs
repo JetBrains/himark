@@ -223,12 +223,15 @@ impl himark::commands::HimarkCommand for FocusSearchView {
         bound: &imba::focus::Bindings,
         fx: &mut crate::app::AppFx<'_>,
     ) {
-        let Some(window) = crate::app::bound_window(self.id(), bound) else {
-            return;
-        };
-        let mut entity =
-            ::workbench::window::Windows::window(store, window).expect("the window entity");
-        if entity.dock_owner() == Some(OWNER) {
+        if let Some(window) = crate::app::bound_window(self.id(), bound) {
+            let seed = selection_seed(store, window);
+            let away = ::workbench::window::Windows::window_ref(store, window)
+                .is_some_and(|entity| entity.dock_owner() != Some(OWNER));
+            if away {
+                ToggleSearchView.perform(store, ui, bound, fx);
+            }
+            let mut entity =
+                ::workbench::window::Windows::window(store, window).expect("the window entity");
             entity.focus_dock();
             if let Some(panel) = entity.dock_panel_mut() {
                 fx.scope(
@@ -242,26 +245,39 @@ impl himark::commands::HimarkCommand for FocusSearchView {
                             ),
                         )
                     },
-                    |fx| {
-                        imba::dyn_view::DynView::perform_dyn(
+                    |fx| match seed {
+                        Some(seed) => panel.set_query(store, ui, &seed, fx),
+                        None => imba::dyn_view::DynView::perform_dyn(
                             panel.as_mut(),
                             store,
-                            &ui,
+                            ui,
                             imba::dyn_view::DynCommand::new(SearchCommand::Focus(
                                 SearchArea::Input,
                                 None,
                             )),
                             fx,
-                        )
+                        ),
                     },
                 );
             }
             ::workbench::window::Windows::put(store, window, entity);
-            return;
         }
-        ::workbench::window::Windows::put(store, window, entity);
-        ToggleSearchView.perform(store, ui, bound, fx);
     }
+}
+
+/// The search term that the selection of the focused editor gives.
+/// A window with the keyboard in the dock gives none: the query that
+/// the user types there stays.
+fn selection_seed(store: &Store, window: ::workbench::window::WindowId) -> Option<String> {
+    let entity = ::workbench::window::Windows::window_ref(store, window)
+        .filter(|entity| entity.content_focused())?;
+    let view = entity.workbench().root.focused_pane().editor()?.content();
+    documents::OpenDocuments::document_ref(
+        store,
+        crate::workspace::entity_state(entity).documents(),
+        view.document(),
+    )?
+    .selection_seed(view.editor())
 }
 
 pub fn toolbar_button() -> ::workbench::toolbar::ToolbarButton {

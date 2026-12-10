@@ -445,6 +445,16 @@ impl Document {
         self.editor_mut(editor).find.as_mut()
     }
 
+    /// The search term that a selection gives: the primary selection,
+    /// when it is on one line and at most 200 bytes long.
+    pub fn selection_seed(&self, editor: EditorId) -> Option<String> {
+        let caret = self.carets(editor).primary();
+        Some(caret.selection())
+            .filter(|selection| caret.has_selection() && selection.end - selection.start <= 200)
+            .map(|selection| self.text().view().substring(selection))
+            .filter(|text| !text.contains('\n'))
+    }
+
     pub(crate) fn find_perform(
         &mut self,
         editor: EditorId,
@@ -456,19 +466,7 @@ impl Document {
         let mut find = self.editor_mut(editor).find.take();
         match command {
             FindCommand::Open => {
-                let seed = {
-                    let caret = self.carets(editor).primary();
-                    caret
-                        .has_selection()
-                        .then(|| caret.selection())
-                        .and_then(|selection| {
-                            if selection.end - selection.start > 200 {
-                                return None;
-                            }
-                            let text = self.text().view().substring(selection);
-                            (!text.contains('\n')).then_some(text)
-                        })
-                };
+                let seed = self.selection_seed(editor);
                 match (&mut find, seed) {
                     (Some(find), Some(seed)) => find.seed(store, ui, &seed),
                     (Some(find), None) => find.refocus(),

@@ -119,7 +119,7 @@ impl SearchView {
         view
     }
 
-    fn query(&self) -> String {
+    pub fn query(&self) -> String {
         let end = self
             .input
             .document

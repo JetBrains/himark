@@ -596,3 +596,72 @@ pub(super) fn settle(app: &mut Himark, surface: &mut gfx_raster::Surface) {
 pub(super) fn entity(app: &Himark) -> &::workbench::window::Window {
     ::workbench::window::Windows::window_ref(app.store(), app.sole_window()).expect("the window")
 }
+
+#[test]
+fn the_search_focus_command_takes_the_selection_as_the_query() {
+    use imba::event::{Key, Modifiers};
+    use workbench_shell::test_driver;
+
+    let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
+    let window = app.add_window();
+    app.perform_batch(vec![himark::app::AppCommand::Register(Arc::new(
+        workbench_shell::hisearch::FocusSearchView,
+    ))]);
+    app.perform_batch(vec![himark::app::AppCommand::Register(Arc::new(
+        workbench_shell::hisearch::ToggleSearchView,
+    ))]);
+    assert!(app.perform_batch(vec![workbench_shell::shell::opened(
+        window,
+        himark::opening::OpenedDocument {
+            documents: app.sole_documents(),
+            name: "main.rs".to_owned(),
+            document: plain_document("needle"),
+            location: Some(editor::location::ResourceLocation::new(
+                editor::location::ResourceType::document(),
+                editor::location::Authority::new("test"),
+                vec!["proj".to_owned(), "main.rs".to_owned()],
+            )),
+            primary: true,
+            target: None,
+            focus: false,
+        },
+    )]));
+    let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
+    app.draw_window(window, &surface.canvas());
+    let query = |app: &Himark| -> Option<String> {
+        entity(app)
+            .dock_panel()?
+            .as_any()
+            .downcast_ref::<locations::search::SearchView>()
+            .map(locations::search::SearchView::query)
+    };
+    let command = Modifiers {
+        command: true,
+        ..Default::default()
+    };
+
+    assert!(app.perform_registered(window, "search.focus"));
+    assert_eq!(
+        query(&app).as_deref(),
+        Some(""),
+        "no selection, an empty query"
+    );
+
+    assert!(app.perform_registered(window, "search.view"));
+    app.draw_window(window, &surface.canvas());
+    assert!(test_driver::key(&mut app, Key::Char('a'), command));
+    assert!(app.perform_registered(window, "search.focus"));
+    assert_eq!(
+        query(&app).as_deref(),
+        Some("needle"),
+        "the selection became the query of a new dock"
+    );
+
+    assert!(test_driver::type_text(&mut app, "s"));
+    assert!(app.perform_registered(window, "search.focus"));
+    assert_eq!(
+        query(&app).as_deref(),
+        Some("needles"),
+        "with the keyboard in the dock, the typed query stays"
+    );
+}
