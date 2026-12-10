@@ -973,6 +973,107 @@ fn keymap_backspace_edits_the_dock_speed_search() {
     );
 }
 
+/// A chain of one-child directories shows as one row, and a
+/// secondary press on a name of the row opens the menu of that
+/// directory. The listings and the presses go the real roads.
+#[test]
+fn the_tree_shows_one_child_directories_in_one_row() {
+    let (_host, mut engine, window, fs) = hosted_engine();
+    fs.write(&["project", "README.md"], "# readme");
+    fs.write(
+        &["project", "src", "main", "java", "App.java"],
+        "class App {}",
+    );
+    fs.write(
+        &["project", "src", "main", "java", "Util.java"],
+        "class Util {}",
+    );
+
+    assert!(engine.perform_command_at(Some(window), "file.open"));
+    settle(&mut engine);
+    let request = pick_request(&mut engine, &_host.seat);
+    assert!(engine.host_picked(request, vec![fs.dir(&["project"])]));
+    settle_into_session(&mut engine);
+    assert!(engine.perform_command_at(Some(window), "files.tree"));
+    settle(&mut engine);
+    let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
+    let pass_time = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, from: f64| {
+        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        for millis in [0.0, 1_000.0] {
+            let _ = workbench_shell::test_driver::animate(
+                engine,
+                imba::anim::AnimationClock::from_millis(from + millis),
+            );
+        }
+        settle(engine);
+    };
+    pass_time(&mut engine, &mut surface, 0.0);
+    fn tree(engine: &HimarkEngine) -> &filetree::SessionTreeView {
+        sole_entity(engine)
+            .dock_panel()
+            .and_then(|side| side.as_any().downcast_ref::<filetree::SessionTreeView>())
+            .expect("the files tab is up")
+    }
+
+    let row_y = tree_row_y(&engine, 0);
+    assert!(workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(40.0),
+        row_y,
+        900.0,
+        700.0
+    ));
+    settle_until(&mut engine, "the root listing landed", |engine| {
+        tree(engine).row_count() == 3
+    });
+    pass_time(&mut engine, &mut surface, 2_000.0);
+
+    // `src` holds only `main`, and `main` holds only `java`.
+    let row_y = tree_row_y(&engine, 1);
+    assert!(workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(60.0),
+        row_y,
+        900.0,
+        700.0
+    ));
+    settle_until(&mut engine, "the chain reached its tail", |engine| {
+        tree(engine).row_count() == 5
+    });
+    assert_eq!(tree(&engine).row_label(1).as_deref(), Some("src/main/java"));
+    pass_time(&mut engine, &mut surface, 4_000.0);
+    if let Some(path) = std::env::var_os("HIMARK_TEST_PNG") {
+        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        std::fs::write(path, surface.encode_png()).expect("png");
+    }
+
+    // Walk the row with secondary presses: the menu target goes
+    // through the members of the chain, left to right.
+    let row_y = tree_row_y(&engine, 1);
+    let mut targets: Vec<String> = Vec::new();
+    for step in 0..100 {
+        let x = dock_x(4.0 + step as f32 * 4.0);
+        if engine.secondary_down(window, x, row_y, 0) {
+            settle(&mut engine);
+            let name = tree(&engine)
+                .menu_target()
+                .map(|target| target.name().to_owned())
+                .unwrap_or_default();
+            if targets.last() != Some(&name) {
+                targets.push(name);
+            }
+            let _ = engine.key_down(window, HIMARK_KEY_ESCAPE, 0);
+            settle(&mut engine);
+            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        }
+    }
+    assert_eq!(
+        targets,
+        vec!["", "src", "java", "main", "java"],
+        "no menu left of the label; a \"/\" and the row body are for the tail"
+    );
+}
+
 #[test]
 fn the_workspace_tree_lists_lazily_and_opens_documents() {
     let (_host, mut engine, window, fs) = hosted_engine();

@@ -31,6 +31,7 @@ fn open_view(
         Arc::new(move |_store: &Store| mirror.lock().unwrap().clone()),
         Arc::new(|_store: &Store, _target| None),
         reveal,
+        Rows::Compact,
         fx,
     )
 }
@@ -780,11 +781,14 @@ fn a_stale_listing_drops() {
     );
     view.tree.splice_listing(
         directory(&["project", "src"]),
-        Some(vec![directory(&["project", "src", "deep"])]),
+        Some(vec![
+            directory(&["project", "src", "deep"]),
+            document(&["project", "src", "lib.rs"]),
+        ]),
         &store,
         ::editor::test_document::test_ui(),
     );
-    assert_eq!(view.row_count(), 3);
+    assert_eq!(view.row_count(), 4);
 
     view.activate(
         0,
@@ -1009,7 +1013,7 @@ fn a_relist_keeps_expanded_subtrees() {
         &store,
         ::editor::test_document::test_ui(),
     );
-    assert!(removed.is_empty(), "nothing left");
+    assert!(removed.removed.is_empty(), "nothing left");
     assert_eq!(view.row_count(), 5, "the fresh file joined");
     assert!(
         view.tree.is_listed(&directory(&["project", "src"])),
@@ -1037,7 +1041,7 @@ fn a_relist_keeps_expanded_subtrees() {
         &store,
         ::editor::test_document::test_ui(),
     );
-    assert!(removed.is_empty());
+    assert!(removed.removed.is_empty());
     assert_eq!(
         view.tree.list.inner().generation(),
         generation,
@@ -1053,7 +1057,7 @@ fn a_relist_keeps_expanded_subtrees() {
         &store,
         ::editor::test_document::test_ui(),
     );
-    assert_eq!(removed, vec![directory(&["project", "src"])]);
+    assert_eq!(removed.removed, vec![directory(&["project", "src"])]);
     assert_eq!(view.row_count(), 3, "root, README, fresh");
     assert!(!view
         .tree
@@ -1222,4 +1226,335 @@ fn a_dead_watch_reopens_the_folder() {
             .any(|effect| effect.get::<documents::watch::SubscribeEffect>().is_some()),
         "the refresh re-subscribes first"
     );
+}
+
+/// Lands a listing the way the view does: the rows, then the next
+/// member of a chain. Answers the directory that the tree lists next.
+fn land(
+    view: &mut SessionTreeView,
+    store: &mut Store,
+    parent: ResourceLocation,
+    entries: Vec<ResourceLocation>,
+) -> Option<ResourceLocation> {
+    let mut batch = imba::effect::Batch::new();
+    view.perform(
+        store,
+        &UiCtx::dont_use_too_slow(),
+        TreeCommand::Listed {
+            parent,
+            entries: Some(entries),
+        },
+        &mut batch.effects(),
+    );
+    batch
+        .surviving_launches()
+        .iter()
+        .find_map(|effect| effect.get::<documents::ListDirectoryEffect>())
+        .map(|effect| effect.location.clone())
+}
+
+fn label_at(view: &SessionTreeView, index: usize) -> String {
+    view.tree
+        .list
+        .inner()
+        .view_at(index)
+        .expect("the row")
+        .view
+        .inner()
+        .0
+        .text()
+        .to_owned()
+}
+
+/// A tree with the root listed: `project` holds `src` and a file.
+fn compact_view(store: &mut Store) -> SessionTreeView {
+    let workspace = workspace_with(store, &[directory(&["project"])]);
+    let mut view = open_view(
+        store,
+        workspace,
+        None,
+        &mut imba::effect::Batch::new().effects(),
+    );
+    land(
+        &mut view,
+        store,
+        directory(&["project"]),
+        vec![
+            directory(&["project", "src"]),
+            document(&["project", "README.md"]),
+        ],
+    );
+    view
+}
+
+#[test]
+fn a_directory_with_one_directory_shares_its_row() {
+    let mut store = Store::new();
+    let mut view = compact_view(&mut store);
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    let java = directory(&["project", "src", "main", "java"]);
+
+    assert_eq!(
+        land(&mut view, &mut store, src.clone(), vec![main.clone()]),
+        Some(main.clone()),
+        "the one directory of src is listed at once"
+    );
+    assert_eq!(label_at(&view, 1), "src/main");
+    assert_eq!(view.row_count(), 3, "main has no row of its own");
+    assert_eq!(
+        land(&mut view, &mut store, main.clone(), vec![java.clone()]),
+        Some(java.clone())
+    );
+    assert_eq!(label_at(&view, 1), "src/main/java");
+
+    let app = document(&["project", "src", "main", "java", "App.java"]);
+    let util = document(&["project", "src", "main", "java", "Util.java"]);
+    assert_eq!(
+        land(
+            &mut view,
+            &mut store,
+            java.clone(),
+            vec![app.clone(), util.clone()]
+        ),
+        None
+    );
+    assert_eq!(
+        view.row_count(),
+        5,
+        "root, src/main/java, two files, README"
+    );
+    assert_eq!(view.tree.list.inner().key_at(1), Some(&src));
+    assert_eq!(view.tree.list.inner().key_at(2), Some(&app));
+    assert_eq!(
+        view.tree.list.inner().depth_at(2),
+        2,
+        "one level under the row"
+    );
+    assert!(
+        view.tree.is_visible(&main),
+        "a member is visible in its row"
+    );
+    assert!(view.tree.is_visible(&java));
+}
+
+#[test]
+fn a_session_folder_keeps_its_own_row() {
+    let mut store = Store::new();
+    let workspace = workspace_with(&mut store, &[directory(&["project"])]);
+    let mut view = open_view(
+        &mut store,
+        workspace,
+        None,
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert_eq!(
+        land(
+            &mut view,
+            &mut store,
+            directory(&["project"]),
+            vec![directory(&["project", "src"])]
+        ),
+        None
+    );
+    assert_eq!(label_at(&view, 0), "project");
+    assert_eq!(view.row_count(), 2);
+}
+
+#[test]
+fn plain_rows_give_each_directory_a_row() {
+    let mut store = Store::new();
+    let workspace = workspace_with(&mut store, &[directory(&["project"])]);
+    let folders = workspace.folders.lock().unwrap().clone();
+    let mut view = SessionTreeView::open(
+        &mut store,
+        ::editor::test_document::test_ui(),
+        workspace.trees,
+        &folders,
+        Arc::new({
+            let folders = folders.clone();
+            move |_store: &Store| folders.clone()
+        }),
+        Arc::new(|_store: &Store, _target| None),
+        None,
+        Rows::Plain,
+        &mut imba::effect::Batch::new().effects(),
+    );
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    land(
+        &mut view,
+        &mut store,
+        directory(&["project"]),
+        vec![src.clone()],
+    );
+    assert_eq!(
+        land(&mut view, &mut store, src.clone(), vec![main.clone()]),
+        None
+    );
+    assert_eq!(label_at(&view, 1), "src");
+    assert_eq!(view.tree.list.inner().key_at(2), Some(&main));
+}
+
+#[test]
+fn a_second_entry_ends_the_chain() {
+    let mut store = Store::new();
+    let mut view = compact_view(&mut store);
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    let java = directory(&["project", "src", "main", "java"]);
+    land(&mut view, &mut store, src.clone(), vec![main.clone()]);
+    land(&mut view, &mut store, main.clone(), vec![java.clone()]);
+    land(
+        &mut view,
+        &mut store,
+        java.clone(),
+        vec![document(&["project", "src", "main", "java", "App.java"])],
+    );
+    assert_eq!(label_at(&view, 1), "src/main/java");
+
+    // A file joins `src`: the row is `src` again, and `main` is a
+    // plain row under it.
+    let notes = document(&["project", "src", "notes.md"]);
+    assert_eq!(
+        land(
+            &mut view,
+            &mut store,
+            src.clone(),
+            vec![main.clone(), notes.clone()]
+        ),
+        None
+    );
+    assert_eq!(label_at(&view, 1), "src");
+    assert_eq!(view.tree.list.inner().key_at(2), Some(&main));
+    assert_eq!(label_at(&view, 2), "main");
+    assert_eq!(view.tree.list.inner().key_at(3), Some(&notes));
+    assert_eq!(view.row_count(), 5, "root, src, main, notes, README");
+    assert!(
+        !view.tree.is_visible(&java),
+        "the old tail left with its rows"
+    );
+}
+
+#[test]
+fn a_collapsed_compact_row_opens_from_its_head() {
+    let mut store = Store::new();
+    let mut view = compact_view(&mut store);
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    let app = document(&["project", "src", "main", "App.java"]);
+    let util = document(&["project", "src", "main", "Util.java"]);
+    land(&mut view, &mut store, src.clone(), vec![main.clone()]);
+    land(
+        &mut view,
+        &mut store,
+        main.clone(),
+        vec![app.clone(), util.clone()],
+    );
+    assert_eq!(view.row_count(), 5);
+
+    // Collapse: the row keeps its label.
+    view.activate(
+        1,
+        &store,
+        ::editor::test_document::test_ui(),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert_eq!(view.row_count(), 3);
+    assert_eq!(label_at(&view, 1), "src/main");
+
+    // Expand: the head is listed first, then the walk reaches the tail.
+    let mut batch = imba::effect::Batch::new();
+    view.activate(
+        1,
+        &store,
+        ::editor::test_document::test_ui(),
+        &mut batch.effects(),
+    );
+    let asked = batch.surviving_launches();
+    assert_eq!(
+        asked
+            .iter()
+            .find_map(|effect| effect.get::<documents::ListDirectoryEffect>())
+            .map(|effect| effect.location.clone()),
+        Some(src.clone())
+    );
+    assert_eq!(
+        land(&mut view, &mut store, src.clone(), vec![main.clone()]),
+        Some(main.clone()),
+        "the chain stands, so the walk lists the next member"
+    );
+    land(
+        &mut view,
+        &mut store,
+        main.clone(),
+        vec![app.clone(), util.clone()],
+    );
+    assert_eq!(view.row_count(), 5);
+}
+
+#[test]
+fn a_context_press_on_a_part_menus_that_directory() {
+    let mut store = Store::new();
+    let ui = UiCtx::dont_use_too_slow();
+    let mut view = compact_view(&mut store);
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    land(&mut view, &mut store, src.clone(), vec![main.clone()]);
+    land(
+        &mut view,
+        &mut store,
+        main.clone(),
+        vec![
+            document(&["project", "src", "main", "App.java"]),
+            document(&["project", "src", "main", "Util.java"]),
+        ],
+    );
+
+    let part_press = |part: u16| {
+        TreeCommand::Rows(hikit::list_keyboard::ListKeyCommand::Inner(
+            imba::list::ListCommand::Focus(
+                1,
+                Some(Box::new(imba::list::ListCommand::Child(
+                    1,
+                    imba::with_overlay::WithOverlayCommand::Host(
+                        hikit::tree_item::TreeItemCommand::Inner(
+                            hikit::tree_item::TreeLabelCommand::ContextPart(part),
+                        ),
+                    ),
+                ))),
+            ),
+        ))
+    };
+    view.perform(
+        &mut store,
+        &ui,
+        part_press(0),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert!(menu_open(&view, 1));
+    assert_eq!(
+        view.menu_target,
+        Some(src.clone()),
+        "the press was on `src`"
+    );
+
+    // A directory's items: New File, New Folder, Rename, Delete.
+    let mut batch = imba::effect::Batch::new();
+    view.perform(&mut store, &ui, menu_activate(1, 3), &mut batch.effects());
+    let launches = batch.surviving_launches();
+    let deleted = launches
+        .iter()
+        .find_map(|effect| effect.get::<documents::DeleteResourceEffect>())
+        .expect("the pick launched the delete");
+    assert_eq!(deleted.location, src);
+
+    // A press off the parts is for the tail.
+    view.perform(
+        &mut store,
+        &ui,
+        context_press(1),
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert_eq!(view.menu_target, Some(main));
 }

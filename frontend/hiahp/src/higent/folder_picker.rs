@@ -142,6 +142,8 @@ impl FolderPicker {
                     // remove from anything.
                     Arc::new(|_, _| None),
                     reveal,
+                    // The cursor must reach each folder.
+                    ::filetree::Rows::Plain,
                     fx,
                 )
             },

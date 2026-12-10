@@ -40,6 +40,10 @@ pub struct TreeLabel {
     /// A right-aligned ghost chip on the row (the changes view's
     /// per-repository REFRESH); a press mints `Action`.
     action: Option<String>,
+
+    /// The names of a compact path row ("src/main/java"). Each part
+    /// answers its own secondary press. Empty for a row of one name.
+    parts: Vec<String>,
 }
 
 /// TEST SUPPORT: no production caller outside this crate.
@@ -52,6 +56,9 @@ pub enum TreeLabelCommand {
     /// A secondary press on the row body (right button, or
     /// control-click on platforms that fold it into Left).
     Context,
+
+    /// A secondary press on one part of a compact path row.
+    ContextPart(u16),
 }
 
 impl std::fmt::Display for TreeLabelCommand {
@@ -59,6 +66,7 @@ impl std::fmt::Display for TreeLabelCommand {
         match self {
             TreeLabelCommand::Action => out.write_str("row action"),
             TreeLabelCommand::Context => out.write_str("row context"),
+            TreeLabelCommand::ContextPart(_) => out.write_str("row part context"),
         }
     }
 }
@@ -85,7 +93,15 @@ impl TreeLabel {
             badge: None,
             trail: Vec::new(),
             action: None,
+            parts: Vec::new(),
         }
+    }
+
+    /// A compact path row: the label shows the parts with a "/"
+    /// between them.
+    pub fn with_parts(mut self, parts: Vec<String>) -> Self {
+        self.parts = parts;
+        self
     }
 
     pub fn with_badge(mut self, badge: Option<(String, gfx::Color)>) -> Self {
@@ -161,7 +177,17 @@ impl View for TreeLabel {
             row = row.trail_styled(&style.trail.clone().colored(*color), text.clone());
         }
         let action = self.action.clone();
+        let slash = style.label.clone().colored(style.trail.color);
+        let parts = PathParts {
+            names: &self.parts,
+            name: label_style,
+            slash,
+            style: style.clone(),
+        };
         imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
+            if !parts.names.is_empty() {
+                return imba::layout::Layout::layout(parts.clone(), arena, constraints);
+            }
             // The row body consumes nothing: an unclaimed click is the
             // LIST's to answer — `Select` then `Activate(Click)`
             // (docs/ui/list-keyboard.md §2).
@@ -207,6 +233,81 @@ impl View for TreeLabel {
                 constraints,
             )
         })
+    }
+}
+
+/// The label of a compact path row: the names in the row rank, a dim
+/// "/" after each. A secondary press on a name tells its index; a
+/// press elsewhere on the row is the row's own.
+#[derive(Clone)]
+struct PathParts<'a> {
+    names: &'a [String],
+    name: crate::ui::TextStyle,
+    slash: crate::ui::TextStyle,
+    style: crate::ui::RowStyle,
+}
+
+impl imba::layout::LayoutValue for PathParts<'_> {}
+
+impl<'a> imba::layout::Layout<'a, TreeLabelCommand> for PathParts<'a> {
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, TreeLabelCommand> {
+        let last = self.names.len().saturating_sub(1);
+        let row = self.names.iter().enumerate().fold(
+            imba::layout::Row::new(arena),
+            |row, (index, name)| {
+                let part = index as u16;
+                row.child_by_baseline(
+                    crate::ui::text(&self.name, name.clone())
+                        .on_event(
+                            move |_arena: &Arena, event: &Event<'_>, _size| match event {
+                                Event::MouseDown { button, mods, .. }
+                                    if secondary_press(*button, mods) =>
+                                {
+                                    EventResult::command(TreeLabelCommand::ContextPart(part))
+                                }
+                                _ => EventResult::Ignored,
+                            },
+                        )
+                        .pad_insets(imba::layout::Insets {
+                            left: match index {
+                                0 => self.style.inset,
+                                _ => 0.0,
+                            },
+                            ..Default::default()
+                        }),
+                )
+                .child_by_baseline(crate::ui::text(&self.slash, "/").pad_insets(
+                    imba::layout::Insets {
+                        right: match index == last {
+                            true => self.style.trail_inset,
+                            false => 0.0,
+                        },
+                        ..Default::default()
+                    },
+                ))
+            },
+        );
+        // The height recipe of `ListRow`: the text block of the label
+        // plus the air of the style on both sides.
+        let metrics = self.style.label.font.metrics().1;
+        let height = (-metrics.ascent + metrics.descent).ceil() + 2.0 * self.style.air;
+        row.weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .align(imba::layout::Alignment::CenterStart)
+            .height(height)
+            .on_event(
+                move |_arena: &Arena, event: &Event<'_>, _size| match event {
+                    Event::MouseDown { button, mods, .. } if secondary_press(*button, mods) => {
+                        EventResult::command(TreeLabelCommand::Context)
+                    }
+                    Event::MouseDown { .. } => EventResult::handled(),
+                    _ => EventResult::Ignored,
+                },
+            )
+            .layout(arena, constraints)
     }
 }
 
@@ -614,8 +715,19 @@ pub fn tree_action<C: TreeRowCommand>(command: &TreeListCommand<C>) -> Option<us
 
 /// A secondary press on a row body.
 pub fn tree_context<C: TreeRowCommand>(command: &TreeListCommand<C>) -> Option<usize> {
+    tree_context_part(command).map(|(index, _)| index)
+}
+
+/// A secondary press on a row: the row, and the part of a compact
+/// path row that took the press. A press off the parts gives no part.
+pub fn tree_context_part<C: TreeRowCommand>(
+    command: &TreeListCommand<C>,
+) -> Option<(usize, Option<usize>)> {
     match row_press(command)? {
-        (index, TreeItemCommand::Inner(TreeLabelCommand::Context)) => Some(index),
+        (index, TreeItemCommand::Inner(TreeLabelCommand::Context)) => Some((index, None)),
+        (index, TreeItemCommand::Inner(TreeLabelCommand::ContextPart(part))) => {
+            Some((index, Some(usize::from(*part))))
+        }
         _ => None,
     }
 }

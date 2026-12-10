@@ -99,8 +99,24 @@ type TreeRow = TreeItemView<EdgeLabel>;
 type Row = WithOverlay<TreeRow, MenuView>;
 type TreeList = ListView<Row, ResourceLocation>;
 
+/// The compact rows of a tree: the head of a chain of one-child
+/// directories, and all the members of the chain with the head first.
+type Chains = rpds::HashTrieMapSync<ResourceLocation, Arc<[ResourceLocation]>>;
+
+/// The names of the members of a chain, for a row label.
+fn chain_names(members: &[ResourceLocation]) -> Vec<String> {
+    members
+        .iter()
+        .map(|member| member.name().to_owned())
+        .collect()
+}
+
+/// The speed search reads a compact row by its whole path, so the
+/// searcher holds the chains of the tree.
 #[derive(Clone)]
-struct LocationSearcher;
+struct LocationSearcher {
+    chains: Chains,
+}
 
 impl hikit::list_keyboard::Searcher for LocationSearcher {
     type View = TreeList;
@@ -108,10 +124,17 @@ impl hikit::list_keyboard::Searcher for LocationSearcher {
 
     fn capture(&self, view: &Self::View) -> hikit::list_keyboard::ItemSource<ResourceLocation> {
         let keys = view.structure_keys();
+        let chains = self.chains.clone();
         Box::new(move || {
             keys.ordered_keys()
                 .into_iter()
-                .map(|location| (location.name().to_owned(), location))
+                .map(|location| {
+                    let name = chains
+                        .get(&location)
+                        .map(|members| chain_names(members).join("/"))
+                        .unwrap_or_else(|| location.name().to_owned());
+                    (name, location)
+                })
                 .collect()
         })
     }
@@ -130,6 +153,38 @@ struct LocationTree {
     watches: rpds::HashTrieMapSync<ResourceLocation, documents::watch::Subscription>,
 
     by_subscription: rpds::HashTrieMapSync<documents::watch::Subscription, ResourceLocation>,
+
+    /// The compact rows. A directory whose one entry is a directory
+    /// shares its row with that entry: "src/main/java". The key of the
+    /// row is the head of the chain. A chain of a row that left the
+    /// tree stays here until a new row of the same key replaces it.
+    chains: Chains,
+
+    /// A member of a chain that is not the head → the head.
+    heads: rpds::HashTrieMapSync<ResourceLocation, ResourceLocation>,
+
+    rows: Rows,
+}
+
+/// How a tree shows a directory whose one entry is a directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    /// The directory shares its row with that entry: "src/main/java".
+    Compact,
+
+    /// Each directory has a row of its own. A picker of a folder
+    /// needs this, because its cursor must reach each directory.
+    Plain,
+}
+
+/// What a listing changed outside the rows.
+#[derive(Default)]
+struct Landed {
+    /// The directories that left the tree: their watches go.
+    removed: Vec<ResourceLocation>,
+
+    /// The next member of a chain, to list now.
+    next: Option<ResourceLocation>,
 }
 
 impl LocationTree {
@@ -137,7 +192,9 @@ impl LocationTree {
         Self {
             list: ListKeyboardController::searchable(
                 ListView::empty().with_selection(hikit::rows::selection_style(store)),
-                LocationSearcher,
+                LocationSearcher {
+                    chains: rpds::HashTrieMapSync::new_sync(),
+                },
                 store,
                 ui,
             )
@@ -145,17 +202,89 @@ impl LocationTree {
             pending: rpds::HashTrieSetSync::new_sync(),
             watches: rpds::HashTrieMapSync::new_sync(),
             by_subscription: rpds::HashTrieMapSync::new_sync(),
+            chains: rpds::HashTrieMapSync::new_sync(),
+            heads: rpds::HashTrieMapSync::new_sync(),
+            rows: Rows::Compact,
         }
+    }
+
+    /// The key of the row that shows `location`: the head of its
+    /// chain, or the location itself.
+    fn row_key<'k>(&'k self, location: &'k ResourceLocation) -> &'k ResourceLocation {
+        self.heads.get(location).unwrap_or(location)
+    }
+
+    /// The directories of the row `head`, the head first.
+    fn members(&self, head: &ResourceLocation) -> Arc<[ResourceLocation]> {
+        self.chains
+            .get(head)
+            .cloned()
+            .unwrap_or_else(|| Arc::from([head.clone()]))
+    }
+
+    /// The directory whose entries hang under the row `head`.
+    fn tail(&self, head: &ResourceLocation) -> ResourceLocation {
+        self.chains
+            .get(head)
+            .and_then(|members| members.last())
+            .unwrap_or(head)
+            .clone()
+    }
+
+    /// Sets the directories of the row `head`. One member is a plain row.
+    fn set_chain(&mut self, head: &ResourceLocation, members: &[ResourceLocation]) {
+        for member in self.members(head).iter().skip(1) {
+            self.heads.remove_mut(member);
+        }
+        match members.len() > 1 {
+            true => {
+                for member in &members[1..] {
+                    self.heads.insert_mut(member.clone(), head.clone());
+                }
+                self.chains.insert_mut(head.clone(), Arc::from(members));
+            }
+            false => {
+                self.chains.remove_mut(head);
+            }
+        }
+        self.list.set_searcher(LocationSearcher {
+            chains: self.chains.clone(),
+        });
+    }
+
+    /// True while a listing of a member of the row `head` is on its way.
+    fn chain_pending(&self, head: &ResourceLocation) -> bool {
+        self.members(head)
+            .iter()
+            .any(|member| self.pending.contains(member))
+    }
+
+    /// True when the row `key` shows entries under it.
+    fn expanded(&self, key: &ResourceLocation) -> bool {
+        self.list
+            .inner()
+            .row_range(key)
+            .is_some_and(|range| range.len() > 1)
     }
 
     fn row(&self, location: &ResourceLocation, depth: u16, expanded: bool) -> Row {
         let directory = location.kind().is_directory();
-        let name = location.name().to_owned();
+        let parts = self
+            .chains
+            .get(location)
+            .map(|members| chain_names(members))
+            .unwrap_or_default();
+        let name = match parts.is_empty() {
+            true => location.name().to_owned(),
+            false => parts.join("/"),
+        };
         let label = EdgeLabel(
-            TreeLabel::new(name, !directory, false).tinted(match directory {
-                true => TreeTint::Directory,
-                false => TreeTint::File,
-            }),
+            TreeLabel::new(name, !directory, false)
+                .tinted(match directory {
+                    true => TreeTint::Directory,
+                    false => TreeTint::File,
+                })
+                .with_parts(parts),
         );
         let row = match directory {
             true => TreeItemView::branch(label, depth, expanded).toggling_on_body(),
@@ -168,60 +297,65 @@ impl LocationTree {
         self.list.inner().len()
     }
 
+    /// True when a row shows `location`, alone or in a chain.
     fn is_visible(&self, location: &ResourceLocation) -> bool {
-        self.list.inner().row_range(location).is_some()
-    }
-
-    fn is_listed(&self, location: &ResourceLocation) -> bool {
         self.list
             .inner()
-            .row_range(location)
-            .is_some_and(|range| range.len() > 1)
+            .row_range(self.row_key(location))
+            .is_some()
+    }
+
+    /// True when the entries of `location` are in the tree. A member
+    /// of a chain that is not the tail has its one entry in the row.
+    fn is_listed(&self, location: &ResourceLocation) -> bool {
+        let head = self.row_key(location);
+        self.tail(head) != *location || self.expanded(head)
     }
 
     fn select_and_reveal(&mut self, location: &ResourceLocation) {
-        self.list.inner_mut().select_only(location.clone());
+        let key = self.row_key(location).clone();
+        self.list.inner_mut().select_only(key.clone());
         // The ask that gives the name its second half: the armed
         // keyed reveal rides the result chain to whichever scroller
         // mounts the tree — selection alone moved nothing.
         self.list
             .inner_mut()
-            .reveal_row(location.clone(), imba::event::Placement::EnsureVisible);
+            .reveal_row(key, imba::event::Placement::EnsureVisible);
     }
 
     fn descend_toward(&mut self, target: &ResourceLocation) -> Descend {
-        if self.is_visible(target) {
-            return Descend::Reached(target.clone());
-        }
-
-        for len in (1..=target.path().len().saturating_sub(1)).rev() {
-            let ancestor = ResourceLocation::new(
-                editor::location::ResourceType::directory(),
-                target.authority().clone(),
-                target.path()[..len].to_vec(),
-            );
-            if !self.is_visible(&ancestor) {
-                continue;
+        let nearest = (1..=target.path().len().saturating_sub(1))
+            .rev()
+            .map(|len| {
+                ResourceLocation::new(
+                    editor::location::ResourceType::directory(),
+                    target.authority().clone(),
+                    target.path()[..len].to_vec(),
+                )
+            })
+            .find(|ancestor| self.is_visible(ancestor));
+        match nearest {
+            _ if self.is_visible(target) => Descend::Reached(target.clone()),
+            Some(ancestor) => {
+                // A compact row opens from its head: the listings
+                // walk the chain and check each member.
+                let head = self.row_key(&ancestor).clone();
+                match (self.chain_pending(&head), self.is_listed(&ancestor)) {
+                    (true, _) => Descend::Wait,
+                    (false, true) => Descend::Dead,
+                    (false, false) => {
+                        self.pending.insert_mut(head.clone());
+                        Descend::Fetch(head)
+                    }
+                }
             }
-            if self.pending.contains(&ancestor) {
-                return Descend::Wait;
-            }
-            if self.is_listed(&ancestor) {
-                return Descend::Dead;
-            }
-
-            self.pending.insert_mut(ancestor.clone());
-            return Descend::Fetch(ancestor);
+            // An EMPTY tree is no verdict: a follow can arrive in the
+            // very batch that mounts the tree, before the roots are
+            // ensured — wait; the first listing re-drives. Dead is for
+            // a POPULATED tree that genuinely cannot reach the target.
+            None if self.len() == 0 => Descend::Wait,
+            None => Descend::Dead,
         }
-
-        // An EMPTY tree is no verdict: a follow can arrive in the
-        // very batch that mounts the tree, before the roots are
-        // ensured — wait; the first listing re-drives. Dead is for
-        // a POPULATED tree that genuinely cannot reach the target.
-        if self.len() == 0 {
-            return Descend::Wait;
-        }
-        Descend::Dead
     }
 
     fn ensure_roots(&mut self, folders: &[ResourceLocation], store: &Store, ui: &UiCtx) {
@@ -265,57 +399,171 @@ impl LocationTree {
             return Activation::Collapsed(location.clone());
         }
 
-        if self.pending.contains(location) {
+        if self.chain_pending(location) {
             return Activation::Done;
         }
         self.pending.insert_mut(location.clone());
         Activation::List(location.clone())
     }
 
+    /// Lands the entries of `parent`. `parent` is the directory of a
+    /// plain row or a member of a compact row.
     fn splice_listing(
         &mut self,
         parent: ResourceLocation,
         entries: Option<Vec<ResourceLocation>>,
         store: &Store,
         ui: &UiCtx,
-    ) -> Vec<ResourceLocation> {
+    ) -> Landed {
         self.pending.remove_mut(&parent);
-        let Some(entries) = entries else {
-            eprintln!("[hifiles] listing failed: {parent:?}");
-            return Vec::new();
-        };
+        let head = self.row_key(&parent).clone();
+        let range = self.list.inner().row_range(&head);
+        match (entries, range) {
+            (Some(entries), Some(range)) => {
+                self.land_listing(&head, &parent, entries, range, store, ui)
+            }
+            (None, _) => {
+                eprintln!("[hifiles] listing failed: {parent:?}");
+                Landed::default()
+            }
+            (Some(_), None) => Landed::default(),
+        }
+    }
 
-        let Some(range) = self.list.inner().row_range(&parent) else {
-            return Vec::new();
-        };
+    fn land_listing(
+        &mut self,
+        head: &ResourceLocation,
+        parent: &ResourceLocation,
+        entries: Vec<ResourceLocation>,
+        range: std::ops::Range<usize>,
+        store: &Store,
+        ui: &UiCtx,
+    ) -> Landed {
         let depth = self.list.inner().depth_at(range.start) as u16;
-
-        let mut blocks: Vec<(ResourceLocation, std::ops::Range<usize>)> = Vec::new();
-        {
-            let content = self.list.inner();
-            let mut index = range.start + 1;
-            while index < range.end {
-                let Some(key) = content.key_at(index).cloned() else {
-                    break;
+        let members = self.members(head);
+        let position = members
+            .iter()
+            .position(|member| member == parent)
+            .unwrap_or(members.len() - 1);
+        let kept = &members[..=position];
+        let follower = members.get(position + 1);
+        // A session folder keeps its own row: only the rows under it
+        // are compact.
+        let only = match entries.as_slice() {
+            [entry] if entry.kind().is_directory() && depth > 0 && self.rows == Rows::Compact => {
+                Some(entry)
+            }
+            _ => None,
+        };
+        match (follower, only) {
+            // The chain stands. A row with no entries under it waits
+            // for its tail, so the walk goes on.
+            (Some(follower), Some(only)) if follower == only => Landed {
+                removed: Vec::new(),
+                next: (range.len() == 1 && !self.pending.contains(follower))
+                    .then(|| follower.clone()),
+            },
+            (follower, Some(only)) => {
+                let removed = match follower {
+                    Some(follower) => vec![follower.clone()],
+                    None => self
+                        .child_blocks(&range)
+                        .into_iter()
+                        .map(|(key, _)| key)
+                        .collect(),
                 };
-                let end = content
-                    .row_range(&key)
-                    .map_or(index + 1, |span| span.end.max(index + 1));
-                blocks.push((key, index..end));
-                index = end;
+                let chain: Vec<ResourceLocation> = kept.iter().chain([only]).cloned().collect();
+                self.set_chain(head, &chain);
+                let mut slice: ListSlice<Row, ResourceLocation> = ListSlice::new();
+                slice.push_keyed(head.clone(), self.row(head, depth, false), store, ui);
+                self.list.inner_mut().splice_slice_animated(range, slice);
+                Landed {
+                    removed,
+                    next: (!self.pending.contains(only)).then(|| only.clone()),
+                }
+            }
+            // The member holds other entries now: the chain ends at it,
+            // and the rows of the old tail go.
+            (Some(follower), None) => {
+                self.set_chain(head, kept);
+                self.land_rows(head, entries, range, depth, Vec::new(), store, ui);
+                Landed {
+                    removed: vec![follower.clone()],
+                    next: None,
+                }
+            }
+            (None, None) => {
+                let blocks = self.child_blocks(&range);
+                Landed {
+                    removed: self.land_rows(head, entries, range, depth, blocks, store, ui),
+                    next: None,
+                }
             }
         }
+    }
 
-        if range.len() > 1
+    /// The rows directly under the row at `range.start`: the key of
+    /// each and the rows of its subtree.
+    fn child_blocks(
+        &self,
+        range: &std::ops::Range<usize>,
+    ) -> Vec<(ResourceLocation, std::ops::Range<usize>)> {
+        let content = self.list.inner();
+        std::iter::successors(Some(range.start + 1), |index| {
+            content.key_at(*index).map(|key| {
+                content
+                    .row_range(key)
+                    .map_or(index + 1, |span| span.end.max(index + 1))
+            })
+        })
+        .take_while(|index| *index < range.end)
+        .filter_map(|index| {
+            let key = content.key_at(index)?.clone();
+            let end = content
+                .row_range(&key)
+                .map_or(index + 1, |span| span.end.max(index + 1));
+            Some((key, index..end))
+        })
+        .collect()
+    }
+
+    /// Replaces the rows under the row `head` with `entries`. A row of
+    /// `blocks` whose key is still an entry keeps its subtree. Answers
+    /// the keys of `blocks` that left.
+    #[allow(clippy::too_many_arguments)]
+    fn land_rows(
+        &mut self,
+        head: &ResourceLocation,
+        entries: Vec<ResourceLocation>,
+        range: std::ops::Range<usize>,
+        depth: u16,
+        blocks: Vec<(ResourceLocation, std::ops::Range<usize>)>,
+        store: &Store,
+        ui: &UiCtx,
+    ) -> Vec<ResourceLocation> {
+        let unchanged = range.len() > 1
             && blocks.len() == entries.len()
             && blocks
                 .iter()
                 .zip(&entries)
-                .all(|((key, _), entry)| key == entry)
-        {
-            return Vec::new();
+                .all(|((key, _), entry)| key == entry);
+        match unchanged {
+            true => Vec::new(),
+            false => self.replace_rows(head, entries, range, depth, blocks, store, ui),
         }
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn replace_rows(
+        &mut self,
+        head: &ResourceLocation,
+        entries: Vec<ResourceLocation>,
+        range: std::ops::Range<usize>,
+        depth: u16,
+        blocks: Vec<(ResourceLocation, std::ops::Range<usize>)>,
+        store: &Store,
+        ui: &UiCtx,
+    ) -> Vec<ResourceLocation> {
         let old_rows: Vec<Row> = self
             .list
             .inner()
@@ -333,7 +581,7 @@ impl LocationTree {
         let expanded = self.list.inner().spans_within(range.clone());
 
         let mut slice: ListSlice<Row, ResourceLocation> = ListSlice::new();
-        slice.push_keyed(parent.clone(), self.row(&parent, depth, true), store, ui);
+        slice.push_keyed(head.clone(), self.row(head, depth, true), store, ui);
 
         let by_key: std::collections::HashMap<&ResourceLocation, &std::ops::Range<usize>> =
             blocks.iter().map(|(key, span)| (key, span)).collect();
@@ -355,13 +603,18 @@ impl LocationTree {
                     carried.push((span.clone(), landing));
                 }
                 None => {
+                    // A new row starts plain: a chain of an old row
+                    // of the same key is out of date.
+                    if self.chains.contains_key(child) {
+                        self.set_chain(child, std::slice::from_ref(child));
+                    }
                     slice.push_keyed(child.clone(), self.row(child, depth + 1, false), store, ui);
                 }
             }
         }
-        slice.cover(parent.clone(), 0..slice.len());
+        slice.cover(head.clone(), 0..slice.len());
         for (key, span) in expanded {
-            if key == parent {
+            if key == *head {
                 continue;
             }
             let Some((block, landing)) = carried
@@ -551,6 +804,10 @@ pub struct SessionTreeView {
     request: Option<ModalRequest>,
 
     edit: Option<RowEdit>,
+
+    /// The directory that the standing row menu acts on. A compact
+    /// row has a menu for each of its members.
+    menu_target: Option<ResourceLocation>,
 }
 
 impl Clone for SessionTreeView {
@@ -565,6 +822,7 @@ impl Clone for SessionTreeView {
 
             request: None,
             edit: self.edit.clone(),
+            menu_target: self.menu_target.clone(),
         }
     }
 }
@@ -586,9 +844,11 @@ impl SessionTreeView {
                 + Sync,
         >,
         reveal: Option<ResourceLocation>,
+        rows: Rows,
         fx: &mut imba::effect::Effects<'_, TreeCommand>,
     ) -> Self {
         let mut tree = SessionTree::find_or_create(store, ui, trees);
+        tree.rows = rows;
         tree.ensure_roots(folders, store, ui);
         let mut panel = Self {
             tree,
@@ -599,6 +859,7 @@ impl SessionTreeView {
             followed: 0,
             request: None,
             edit: None,
+            menu_target: None,
         };
         panel.drive_reveal(store, fx);
         panel.persist(store);
@@ -769,19 +1030,30 @@ impl SessionTreeView {
     /// The menu stands on its row: shown through the row's own
     /// command, it anchors there and rides to the window as the
     /// row's overlay.
+    /// `part` names the member of a compact row that took the press.
+    /// Without it, the menu is for the tail: the directory whose
+    /// entries hang under the row.
     fn open_menu(
         &mut self,
         index: usize,
+        part: Option<usize>,
         store: &mut Store,
         ui: &UiCtx,
         fx: &mut imba::effect::Effects<'_, TreeCommand>,
     ) {
-        let Some(target) = self.tree.list.inner().key_at(index).cloned() else {
+        let Some(key) = self.tree.list.inner().key_at(index).cloned() else {
             return;
         };
+        let members = self.tree.members(&key);
+        let target = part
+            .and_then(|part| members.get(part))
+            .or(members.last())
+            .unwrap_or(&key)
+            .clone();
         let root = self.tree.list.inner().depth_at(index) == 0;
-        self.tree.list.inner_mut().select_only(target.clone());
+        self.tree.list.inner_mut().select_only(key);
         self.pending_reveal = None;
+        self.menu_target = Some(target.clone());
         // The row takes the focus with the menu: a standing menu
         // owns the keys (see `focus_data`).
         let reveal = documents::reveal::FileManager::offers(store, &target);
@@ -873,7 +1145,7 @@ impl SessionTreeView {
         store: &Store,
         ui: &UiCtx,
     ) {
-        let Some(range) = self.tree.list.inner().row_range(&parent) else {
+        let Some(range) = self.tree.list.inner().row_range(self.tree.row_key(&parent)) else {
             return;
         };
         let depth = self.tree.list.inner().depth_at(range.start) as u16;
@@ -1150,6 +1422,19 @@ impl SessionTreeView {
     pub fn search_query(&self) -> String {
         self.tree.list.query()
     }
+
+    /// TEST SUPPORT: the directory that the last row menu acts on.
+    #[doc(hidden)]
+    pub fn menu_target(&self) -> Option<&ResourceLocation> {
+        self.menu_target.as_ref()
+    }
+
+    /// TEST SUPPORT: the names that the row `index` shows, joined.
+    #[doc(hidden)]
+    pub fn row_label(&self, index: usize) -> Option<String> {
+        let key = self.tree.list.inner().key_at(index)?;
+        Some(chain_names(&self.tree.members(key)).join("/"))
+    }
 }
 
 impl View for SessionTreeView {
@@ -1235,7 +1520,11 @@ impl View for SessionTreeView {
                     let picked = content
                         .view_at(index)
                         .and_then(|row| row.overlay().and_then(|menu| menu.picked(pick)));
-                    if let (Some(id), Some(target)) = (picked, content.key_at(index).cloned()) {
+                    let target = self
+                        .menu_target
+                        .clone()
+                        .or_else(|| content.key_at(index).cloned());
+                    if let (Some(id), Some(target)) = (picked, target) {
                         fx.scope(TreeCommand::Rows, |fx| {
                             self.tree.list.perform(
                                 store,
@@ -1259,7 +1548,7 @@ impl View for SessionTreeView {
                             return self.persist(store);
                         };
                         let directory = location.kind().is_directory();
-                        let listed = self.tree.is_listed(&location);
+                        let listed = self.tree.expanded(&location);
                         match (expand, directory, listed) {
                             (true, true, false) => self.activate_key(&location, store, ui, fx),
 
@@ -1282,8 +1571,8 @@ impl View for SessionTreeView {
                         return;
                     }
                     ListKeyCommand::Inner(inner) => {
-                        if let Some(index) = hikit::tree_item::tree_context(inner) {
-                            self.open_menu(index, store, ui, fx);
+                        if let Some((index, part)) = hikit::tree_item::tree_context_part(inner) {
+                            self.open_menu(index, part, store, ui, fx);
                             return self.persist(store);
                         }
                         if let Some(index) = hikit::tree_item::tree_toggle(inner) {
@@ -1325,19 +1614,22 @@ impl View for SessionTreeView {
                     .set_selection_style(hikit::rows::selection_style(store));
             }
             TreeCommand::Listed { parent, entries } => {
-                let listed = entries.is_some();
-                let removed = self.tree.splice_listing(parent.clone(), entries, store, ui);
+                let landed = self.tree.splice_listing(parent.clone(), entries, store, ui);
 
-                for gone in removed
+                for gone in landed
+                    .removed
                     .iter()
                     .filter(|location| location.kind().is_directory())
                 {
                     self.drop_watches_under(gone, fx);
                 }
+                // A compact row lists the next member of its chain.
+                if let Some(next) = landed.next {
+                    self.tree.pending.insert_mut(next.clone());
+                    self.open_folder(next, store, fx);
+                }
 
                 self.drive_reveal(store, fx);
-
-                let _ = listed;
             }
             TreeCommand::Watched {
                 parent,
@@ -1514,7 +1806,10 @@ impl View for SessionTreeView {
             // the name in the title weight, the LIVE dot hanging left
             // of it. The list's rows are shared ropes that never learn
             // the cursor, so the mark is derived here, per frame.
-            let edited = self.edit.as_ref().map(|edit| edit.row_key().clone());
+            let edited = self
+                .edit
+                .as_ref()
+                .map(|edit| self.tree.row_key(edit.row_key()).clone());
             if let Some((index, location)) = self
                 .tree
                 .list
@@ -1528,7 +1823,7 @@ impl View for SessionTreeView {
                         overlay.place(
                             0.0,
                             rows_top + top,
-                            CurrentRow::new(store, ui, &location, depth)
+                            CurrentRow::new(store, ui, &self.tree.members(&location), depth)
                                 .layout(arena, Constraints::tight(Size::new(width, height))),
                         );
                     }
@@ -1538,7 +1833,8 @@ impl View for SessionTreeView {
             // The inline rename/create: a BARE input on its row, a
             // hairline under it — no well.
             if let Some(edit) = &self.edit {
-                if let Some(range) = self.tree.list.inner().row_range(edit.row_key()) {
+                let row = self.tree.row_key(edit.row_key());
+                if let Some(range) = self.tree.list.inner().row_range(row) {
                     if let Some((top, height)) = self.tree.list.inner().row_span(range.start) {
                         let window = theme.part(::editor::theme::WindowChrome::KEY);
                         let depth = self.tree.list.inner().depth_at(range.start) as f32;
@@ -1648,28 +1944,37 @@ fn text_x(store: &Store, depth: f32) -> f32 {
 /// the title weight and brightest ink, a directory's dim "/" kept.
 /// The wash alone says "current" — no mark.
 struct CurrentRow {
-    name: imba::layout::Text,
-    slash: Option<imba::layout::Text>,
+    /// A name and the dim "/" after it, for each directory of the
+    /// row. A file is one name with no "/".
+    parts: Vec<(imba::layout::Text, Option<imba::layout::Text>)>,
     lead: f32,
     wash: gfx::Color,
 }
 
 impl CurrentRow {
-    fn new(store: &Store, ui: &UiCtx, location: &ResourceLocation, depth: f32) -> Self {
+    /// `members` are the directories of a compact row, or the one
+    /// location of a plain row.
+    fn new(store: &Store, ui: &UiCtx, members: &[ResourceLocation], depth: f32) -> Self {
         let theme = editor::env::Themes::of(store);
         let files = theme.part(crate::chrome::FilesChrome::KEY);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
         let tree = theme.part(::hikit::chrome::TreeChrome::KEY);
         let row = hikit::ui::row(store, ui).sized(tree.font_size);
+        let name = role_style(ui, &files.current, ink.ink_bright.0);
+        let slash = row.colored(ink.ink_3.0);
         Self {
-            name: hikit::ui::text(
-                &role_style(ui, &files.current, ink.ink_bright.0),
-                location.name(),
-            ),
-            slash: location
-                .kind()
-                .is_directory()
-                .then(|| hikit::ui::text(&row.colored(ink.ink_3.0), "/")),
+            parts: members
+                .iter()
+                .map(|member| {
+                    (
+                        hikit::ui::text(&name, member.name()),
+                        member
+                            .kind()
+                            .is_directory()
+                            .then(|| hikit::ui::text(&slash, "/")),
+                    )
+                })
+                .collect(),
             lead: text_x(store, depth),
             wash: ink.selected.0,
         }
@@ -1680,11 +1985,16 @@ impl imba::layout::LayoutValue for CurrentRow {}
 
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow {
     fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
-        let mut row = imba::layout::Row::new(arena).child_by_baseline(self.name);
-        if let Some(slash) = self.slash {
-            row = row.child_by_baseline(slash);
-        }
-        row.weighted(1.0, imba::layout::Fill::new().height(0.0))
+        self.parts
+            .into_iter()
+            .fold(imba::layout::Row::new(arena), |row, (name, slash)| {
+                let row = row.child_by_baseline(name);
+                match slash {
+                    Some(slash) => row.child_by_baseline(slash),
+                    None => row,
+                }
+            })
+            .weighted(1.0, imba::layout::Fill::new().height(0.0))
             .pad_insets(imba::layout::Insets {
                 left: self.lead,
                 ..Default::default()

@@ -39,6 +39,7 @@ pub fn open_panel(
         mirror,
         remove_from_session(workspace),
         reveal,
+        ::filetree::Rows::Compact,
         fx,
     );
     // No follower probe: BOTH shells push `TreeCommand::Follow`

@@ -318,6 +318,14 @@ where
         self.search.as_ref().map(|lane| &lane.input)
     }
 
+    /// Replaces the searcher, for a surface whose row names change
+    /// without a change of the keys.
+    pub fn set_searcher(&mut self, searcher: S) {
+        if let Some(lane) = self.search.as_mut() {
+            lane.searcher = searcher;
+        }
+    }
+
     pub fn inner(&self) -> &T {
         &self.inner
     }

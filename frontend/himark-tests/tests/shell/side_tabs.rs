@@ -104,6 +104,7 @@ impl himark::commands::HimarkCommand for ShowFiles {
             Arc::new(move |_store: &Store| mirror.clone()),
             Arc::new(|_store: &Store, _target| None),
             None,
+            filetree::Rows::Compact,
             &mut discarded.effects(),
         );
         let listings = [
