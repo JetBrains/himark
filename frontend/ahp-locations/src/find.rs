@@ -34,51 +34,62 @@ impl EffectHandler<editor::completion::PathCompletionEffect> for NativeFindHandl
 }
 
 impl EffectHandler<FindEffect> for NativeFindHandler {
+    /// One ask spans all the folders, so the host shares the cap
+    /// between them. A session's folders live on one client; a folder
+    /// of another authority is skipped, as in `routes`.
     async fn handle(&self, effect: FindEffect) -> Vec<ResourceLocation> {
-        let cap = PATH_CAP;
-        if effect.term.is_empty() {
-            return Vec::new();
-        }
-
-        let (kind, target) = (SearchKind::Fuzzy, SearchTarget::Path);
-        let mut found = Vec::new();
-        for folder in &effect.folders {
-            let remaining = cap - found.len();
-            if remaining == 0 {
-                break;
+        let served = effect
+            .folders
+            .iter()
+            .filter(|_| !effect.term.is_empty())
+            .find_map(|folder| {
+                ahp_wire::fs::client_of(&self.directory, folder)
+                    .map(|seat| (folder.authority().clone(), seat))
+            });
+        match served {
+            Some((authority, (client, session))) => {
+                let folders: Vec<(&ResourceLocation, String)> = effect
+                    .folders
+                    .iter()
+                    .filter(|folder| folder.authority().as_str() == authority.as_str())
+                    .map(|folder| (folder, folder_uri(folder)))
+                    .collect();
+                let ask = SearchAsk {
+                    folders: folders.iter().map(|(_, uri)| uri.clone()).collect(),
+                    query: effect.term.clone(),
+                    kind: SearchKind::Fuzzy,
+                    case_sensitive: false,
+                    target: SearchTarget::Path,
+                    limit: PATH_CAP,
+                };
+                client
+                    .resources
+                    .search(session, ask)
+                    .await
+                    .map(|answer| {
+                        answer
+                            .hits
+                            .iter()
+                            .filter_map(|uri| {
+                                folders.iter().find_map(|(folder, prefix)| {
+                                    location_under(folder, prefix, uri)
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
             }
-            let Some((client, session)) = ahp_wire::fs::client_of(&self.directory, folder) else {
-                continue;
-            };
-            let ask = SearchAsk {
-                folders: vec![ahp_wire::client::ResourceUriMap::uri_of(
-                    &ahp_wire::uris::FileUris,
-                    folder,
-                )
-                .into_string()],
-                query: effect.term.clone(),
-                kind,
-                case_sensitive: false,
-                target,
-                limit: remaining,
-            };
-            let Some(answer) = client.resources.search(session, ask).await else {
-                continue;
-            };
-            for uri in answer.hits {
-                if let Some(location) = location_under(folder, &uri) {
-                    found.push(location);
-                }
-            }
+            None => Vec::new(),
         }
-        found
     }
 }
 
-fn location_under(folder: &ResourceLocation, uri: &str) -> Option<ResourceLocation> {
-    let prefix =
-        ahp_wire::client::ResourceUriMap::uri_of(&ahp_wire::uris::FileUris, folder).into_string();
-    let rest = uri.strip_prefix(&prefix)?.strip_prefix('/')?;
+fn folder_uri(folder: &ResourceLocation) -> String {
+    ahp_wire::client::ResourceUriMap::uri_of(&ahp_wire::uris::FileUris, folder).into_string()
+}
+
+fn location_under(folder: &ResourceLocation, prefix: &str, uri: &str) -> Option<ResourceLocation> {
+    let rest = uri.strip_prefix(prefix)?.strip_prefix('/')?;
     let mut location = folder.clone();
     let mut segments = rest
         .split('/')

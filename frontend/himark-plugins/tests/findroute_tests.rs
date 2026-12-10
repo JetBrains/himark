@@ -94,6 +94,43 @@ fn session_folders_ask_their_seat() {
 }
 
 #[test]
+fn a_full_first_folder_leaves_room_for_the_second_folder() {
+    let (dir, seat) = wire_backend();
+    std::fs::create_dir_all(dir.path().join("big")).expect("mkdir");
+    std::fs::create_dir_all(dir.path().join("small")).expect("mkdir");
+    let big = dir.path().join("big").canonicalize().expect("canonical");
+    let small = dir.path().join("small").canonicalize().expect("canonical");
+    (0..200).for_each(|index| {
+        std::fs::write(big.join(format!("note_{index}.md")), "x\n").expect("write");
+    });
+    std::fs::write(small.join("note.md"), "x\n").expect("write");
+
+    let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
+    let (server, _) = ahp::parse(&ahp::authority(
+        {
+            let (server, _) = ahp::parse("ahp:1:x").expect("id");
+            server
+        },
+        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
+    ))
+    .expect("parses");
+    directory.record(server, seat.clone());
+    directory.set_local(server);
+
+    let hits = find(
+        &directory,
+        vec![located("local", &big), located("local", &small)],
+        "note",
+    );
+    assert!(
+        hits.iter()
+            .any(|hit| hit.path().join("/").ends_with("small/note.md")),
+        "the second folder has a hit among {} hits",
+        hits.len()
+    );
+}
+
+#[test]
 fn local_folders_ask_the_designated_backend() {
     let (dir, seat) = wire_backend();
     std::fs::create_dir_all(dir.path().join("notes")).expect("mkdir");

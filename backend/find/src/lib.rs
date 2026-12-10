@@ -50,91 +50,108 @@ pub fn scan(
     let content = content_matcher(query)?;
     let paths = path_matcher(query)?;
     let folded = fold(&query.term, query.case_sensitive);
-    let hits = std::sync::Mutex::new(Vec::new());
     let truncated = AtomicBool::new(false);
-    for (index, root) in folders.iter().enumerate() {
-        if truncated.load(Ordering::Relaxed) {
-            break;
-        }
-        let mut walk = ignore::WalkBuilder::new(root);
+    // Each folder gets a walk of its own, up to the limit. One large
+    // folder then cannot use the whole limit before the next folder.
+    let found: Vec<Vec<SearchHit>> = folders
+        .iter()
+        .enumerate()
+        .map(|(index, root)| {
+            let hits = std::sync::Mutex::new(Vec::new());
+            let mut walk = ignore::WalkBuilder::new(root);
 
-        walk.follow_links(false).require_git(false).threads(
-            std::thread::available_parallelism()
-                .map(|threads| threads.get())
-                .unwrap_or(4)
-                .min(12),
-        );
-        walk.build_parallel().run(|| {
-            let content = &content;
-            let paths = &paths;
-            let folded = &folded;
-            let hits = &hits;
-            let truncated = &truncated;
-            Box::new(move |entry| {
-                use ignore::WalkState;
-                if cancel.load(Ordering::Relaxed) {
-                    truncated.store(true, Ordering::Relaxed);
-                    return WalkState::Quit;
-                }
-                let Ok(entry) = entry else {
-                    return WalkState::Continue;
-                };
-                if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-                    return WalkState::Continue;
-                }
-                let path = entry.path();
-                if !openable(path) {
-                    return WalkState::Continue;
-                }
-                let relative = path.strip_prefix(root).unwrap_or(path);
-                let hit = match query.target {
-                    SearchTarget::Path => {
-                        let haystack = relative.to_string_lossy();
-                        match query.kind {
-                            SearchKind::Text => {
-                                fold(&haystack, query.case_sensitive).contains(folded)
-                            }
-                            SearchKind::Fuzzy => {
-                                subsequence_match(&fold(&haystack, query.case_sensitive), folded)
-                            }
-                            SearchKind::Regex => paths
-                                .as_ref()
-                                .expect("built for path regex")
-                                .is_match(&haystack),
-                        }
-                    }
-                    SearchTarget::Content => match query.kind {
-                        SearchKind::Fuzzy => fuzzy_contains(path, folded, query.case_sensitive),
-                        SearchKind::Text | SearchKind::Regex => {
-                            contains_match(content.as_ref().expect("built for content"), path)
-                        }
-                    },
-                };
-                if hit {
-                    let mut held = hits.lock().expect("scan hits");
-                    if held.len() >= limit {
+            walk.follow_links(false).require_git(false).threads(
+                std::thread::available_parallelism()
+                    .map(|threads| threads.get())
+                    .unwrap_or(4)
+                    .min(12),
+            );
+            walk.build_parallel().run(|| {
+                let content = &content;
+                let paths = &paths;
+                let folded = &folded;
+                let hits = &hits;
+                let truncated = &truncated;
+                Box::new(move |entry| {
+                    use ignore::WalkState;
+                    if cancel.load(Ordering::Relaxed) {
                         truncated.store(true, Ordering::Relaxed);
                         return WalkState::Quit;
                     }
-                    held.push(SearchHit {
-                        folder: index,
-                        relative: relative.to_path_buf(),
-                    });
-                    if held.len() >= limit {
-                        truncated.store(true, Ordering::Relaxed);
-                        return WalkState::Quit;
+                    let Ok(entry) = entry else {
+                        return WalkState::Continue;
+                    };
+                    if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+                        return WalkState::Continue;
                     }
-                }
-                WalkState::Continue
-            })
-        });
-    }
-    let mut hits = hits.into_inner().expect("scan hits");
+                    let path = entry.path();
+                    if !openable(path) {
+                        return WalkState::Continue;
+                    }
+                    let relative = path.strip_prefix(root).unwrap_or(path);
+                    let hit = match query.target {
+                        SearchTarget::Path => {
+                            let haystack = relative.to_string_lossy();
+                            match query.kind {
+                                SearchKind::Text => {
+                                    fold(&haystack, query.case_sensitive).contains(folded)
+                                }
+                                SearchKind::Fuzzy => subsequence_match(
+                                    &fold(&haystack, query.case_sensitive),
+                                    folded,
+                                ),
+                                SearchKind::Regex => paths
+                                    .as_ref()
+                                    .expect("built for path regex")
+                                    .is_match(&haystack),
+                            }
+                        }
+                        SearchTarget::Content => match query.kind {
+                            SearchKind::Fuzzy => fuzzy_contains(path, folded, query.case_sensitive),
+                            SearchKind::Text | SearchKind::Regex => {
+                                contains_match(content.as_ref().expect("built for content"), path)
+                            }
+                        },
+                    };
+                    if hit {
+                        let mut held = hits.lock().expect("scan hits");
+                        if held.len() >= limit {
+                            truncated.store(true, Ordering::Relaxed);
+                            return WalkState::Quit;
+                        }
+                        held.push(SearchHit {
+                            folder: index,
+                            relative: relative.to_path_buf(),
+                        });
+                        if held.len() >= limit {
+                            truncated.store(true, Ordering::Relaxed);
+                            return WalkState::Quit;
+                        }
+                    }
+                    WalkState::Continue
+                })
+            });
+            hits.into_inner().expect("scan hits")
+        })
+        .collect();
+    let total: usize = found.iter().map(Vec::len).sum();
+    let mut hits = fair_share(found, limit);
     hits.sort_by(|a, b| (a.folder, &a.relative).cmp(&(b.folder, &b.relative)));
     Ok(Scan {
         hits,
-        truncated: truncated.load(Ordering::Relaxed),
+        truncated: truncated.load(Ordering::Relaxed) || total > limit,
     })
+}
+
+/// Takes `limit` hits from the folders in turn: the first hit of each
+/// folder, then the second of each, and so on.
+fn fair_share(found: Vec<Vec<SearchHit>>, limit: usize) -> Vec<SearchHit> {
+    let mut ranked: Vec<(usize, SearchHit)> = found
+        .into_iter()
+        .flat_map(|hits| hits.into_iter().enumerate())
+        .collect();
+    ranked.sort_by_key(|(rank, hit)| (*rank, hit.folder));
+    ranked.into_iter().take(limit).map(|(_, hit)| hit).collect()
 }
 
 /// One match within a file, positioned and carrying its display
