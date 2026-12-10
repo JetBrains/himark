@@ -15,15 +15,32 @@
 - [x] switch to jetbrains filewatcher. Done before, in a3d2b115 (`backend/agent-host/src/watch.rs`).
 - [ ] deletion markers on gutter rendered as collapsed even when they are expanded. they should cover the whole height of deletion inlay. particularly annoying in fully expanded inline diffs.
 - [ ] git status or history refresh has no user visible indication
-- [ ] shift-cmd-f should take selection as search term
-- [ ] file search does not search in a second directory
-- [ ] command to reveal in "finder"
-  - [ ] from file tree
-  - [ ] from editor
-- [ ]  collapse one-child dirs in file tree. there should still be a way to call a popup menu for collapsed dirs
-- [ ] file rename in file tree. replaces file with an input with the name in it. should also work with collapsed dirs.
+- [x] shift-cmd-f should take selection as search term
+  The command reads the selection of the focused editor: one line, at most 200 bytes. With the keyboard
+  in the dock, the typed query stays. Test: `the_search_focus_command_takes_the_selection_as_the_query`.
+- [x] file search does not search in a second directory
+  The path search (quick open, `@` completion) asked each folder in turn, and the first folder took the cap
+  of 128 hits. The client now sends one ask for all the folders, and the fallback engine shares the limit
+  between them. Test: `a_full_first_folder_leaves_room_for_the_second_folder`.
+  The content search of the Search dock already sent all the folders in one ask. Not changed.
+- [x] command to reveal in "finder"
+  - [x] from file tree. The row menu has "Reveal in Finder" for a file of this machine.
+  - [x] from editor. The command `file.reveal` of the palette.
+  The desktop (gpui) shell seats the door. The Swift shells have no door yet, so they do not offer the
+  command. The gpui call is not verified in the app yet.
+- [x]  collapse one-child dirs in file tree. there should still be a way to call a popup menu for collapsed dirs
+  A directory whose one entry is a directory shares its row: "src/main/java". A right-click on a name opens
+  the menu of that directory. A right-click elsewhere on the row is for the last directory. A session folder
+  keeps its own row, and the folder picker keeps plain rows. The tree learns a chain when the row opens, so a
+  closed row shows one name until then.
+  Test: `the_tree_shows_one_child_directories_in_one_row`.
+- [x] file rename in file tree. replaces file with an input with the name in it. should also work with collapsed dirs.
+  "Rename" of the row menu existed, but the input painted over the old name. The input now stands in the place
+  of the name. In a compact row it replaces the one name that the menu was for. No key starts a rename yet.
+  Test: `a_rename_of_a_member_moves_that_directory_and_the_chain_follows`.
 - [x] after I invoked completion, document has diverged both with LSP server and DISK! saving the document has no effect. document lies about file content. CRITICAL.
   A completion pick wrote the text and skipped the change sinks, so docsync and the LSP kept the old text.
   The editor view now tells the sinks after each completion command. Not verified in the app yet.
   Test: `lsp_completion_serves_code_panes`.
 - [ ] session has one folder, Changes tab shows two repos. sometimes fiolder is pre-selected in chat composer, no folders in file-tree. make all three consistent by construction! we have set of roots in session!
+- [ ] use RMQ (sumtree) (as we did in editor to know the fragment width), to implement a horizontal scroll for lists/trees. to make this work, list must answer it's width when unconstrained by it. we compute the width from the sumtree in log n. store width in sumtree, measure items intrinsic width and store there. 
