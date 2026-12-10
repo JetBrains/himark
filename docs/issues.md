@@ -50,5 +50,10 @@
   A completion pick wrote the text and skipped the change sinks, so docsync and the LSP kept the old text.
   The editor view now tells the sinks after each completion command. Not verified in the app yet.
   Test: `lsp_completion_serves_code_panes`.
-- [ ] session has one folder, Changes tab shows two repos. sometimes fiolder is pre-selected in chat composer, no folders in file-tree. make all three consistent by construction! we have set of roots in session!
+- [x] session has one folder, Changes tab shows two repos. sometimes fiolder is pre-selected in chat composer, no folders in file-tree. make all three consistent by construction! we have set of roots in session!
+  The change sets kept an own list of folders that only grew. They now hold exactly the folders of the session,
+  on each folder change (`sync_folders`). The file tree already read the session. The folder combo of the
+  composer showed a recent folder as its face for a session without a folder. It now shows "No folder".
+  Comments, diagnostics and the search lists still keep a folder that left the session. Not changed.
+  Tests: `the_changes_hold_exactly_the_folders_of_the_session`, `a_session_without_a_folder_shows_no_folder`.
 - [ ] use RMQ (sumtree) (as we did in editor to know the fragment width), to implement a horizontal scroll for lists/trees. to make this work, list must answer it's width when unconstrained by it. we compute the width from the sumtree in log n. store width in sumtree, measure items intrinsic width and store there. 
