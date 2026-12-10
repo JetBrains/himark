@@ -5,7 +5,7 @@
     `a_model_fallback_shows_in_the_chat_and_becomes_the_session_model`,
     `the_model_combo_follows_a_model_change_from_the_host`.
 
-- [ ] when mouse leaves the window, popup in git history stays.
+- [x] when mouse leaves the window, popup in git history stays.
   The gpui shell now sends `Event::window_left` on a mouse exit. Not verified in the app yet.
 - [x] commit messages rendered in canvas should display meta information: commit hash, date-time, author, stuff.
   The commit block has a row with the short hash, the local date-time, the email and the refs.
@@ -15,3 +15,4 @@
 - [x] switch to jetbrains filewatcher. Done before, in a3d2b115 (`backend/agent-host/src/watch.rs`).
 - [ ] deletion markers on gutter rendered as collapsed even when they are expanded. they should cover the whole height of deletion inlay. particularly annoying in fully expanded inline diffs.
 - [ ] git status or history refresh has no user visible indication
+- [ ] shift-cmd-f should take selection as search term

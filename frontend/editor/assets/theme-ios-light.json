@@ -140,11 +140,6 @@
       "color": "#208a3c"
     },
     "comment": {
-      "font_families": [
-        "Bricolage Grotesque",
-        "system-ui",
-        "sans-serif"
-      ],
       "color": "#818594"
     },
     "number": {
