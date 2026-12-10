@@ -80,6 +80,16 @@ impl View for EdgeLabel {
                 left: edge_lead(store),
                 ..Default::default()
             })
+            // The lead is a part of the row: a secondary press on it
+            // asks for the menu of the row.
+            .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
+                Event::MouseDown { button, mods, .. }
+                    if hikit::tree_item::secondary_press(*button, mods) =>
+                {
+                    EventResult::command(TreeLabelCommand::Context)
+                }
+                _ => EventResult::Ignored,
+            })
     }
 }
 
@@ -1830,32 +1840,60 @@ impl View for SessionTreeView {
                 }
             }
 
-            // The inline rename/create: a BARE input on its row, a
-            // hairline under it — no well.
-            if let Some(edit) = &self.edit {
+            // The inline rename/create: a BARE input in the place of
+            // the name, a hairline under it — no well.
+            let edit_row = self.edit.as_ref().and_then(|edit| {
                 let row = self.tree.row_key(edit.row_key());
-                if let Some(range) = self.tree.list.inner().row_range(row) {
-                    if let Some((top, height)) = self.tree.list.inner().row_span(range.start) {
-                        let window = theme.part(::editor::theme::WindowChrome::KEY);
-                        let depth = self.tree.list.inner().depth_at(range.start) as f32;
-                        let x = text_x(store, depth);
-                        let field_width = (size.width - x - window.side_trailing).max(1.0);
-                        let input = imba::layout::Layout::layout(
+                let index = self.tree.list.inner().row_range(row)?.start;
+                let (top, height) = self.tree.list.inner().row_span(index)?;
+                Some((edit, row, index, top, height))
+            });
+            if let Some((edit, row, index, top, height)) = edit_row {
+                let window = theme.part(::editor::theme::WindowChrome::KEY);
+                let depth = self.tree.list.inner().depth_at(index) as f32;
+                // A rename hides the label of the row under the wash.
+                // The members of a compact row that stand before the
+                // renamed one show again, and the input follows them.
+                let members = self.tree.members(row);
+                let before = members
+                    .iter()
+                    .position(|member| member == edit.row_key())
+                    .unwrap_or(0);
+                let lead = &members[..before];
+                let lead_width = CurrentRow::new(store, ui, lead, depth).names_width(arena);
+                if matches!(edit.target, EditTarget::Rename(_)) {
+                    overlay.place(
+                        0.0,
+                        rows_top + top,
+                        CurrentRow::new(store, ui, lead, depth)
+                            .layout(arena, Constraints::tight(Size::new(width, height))),
+                    );
+                }
+                let x = text_x(store, depth) + lead_width;
+                let field_width = (size.width - x - window.side_trailing).max(1.0);
+                let field_height = edit.input.content_height().clamp(1.0, height);
+                let input =
+                    imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
+                        imba::layout::Layout::layout(
                             edit.input.display(arena, store, ui),
                             arena,
-                            Constraints::tight(Size::new(field_width, height)),
+                            Constraints::tight(Size::new(
+                                constraints.max.width.max(1.0),
+                                field_height,
+                            )),
                         )
                         .map(TreeCommand::Edit)
-                        .focus_scope(true);
-                        overlay.place(
-                            x,
-                            rows_top + top,
-                            hikit::ui::Hairline::new(files.field_rule.0)
-                                .bottom()
-                                .wrap(input),
-                        );
-                    }
-                }
+                        .focus_scope(true)
+                    })
+                    .align(imba::layout::Alignment::CenterStart)
+                    .height(height);
+                overlay.place(
+                    x,
+                    rows_top + top,
+                    hikit::ui::Hairline::new(files.field_rule.0).bottom().wrap(
+                        input.layout(arena, Constraints::tight(Size::new(field_width, height))),
+                    ),
+                );
             }
 
             let watched = self.tree.by_subscription.clone();
@@ -1981,11 +2019,12 @@ impl CurrentRow {
     }
 }
 
-impl imba::layout::LayoutValue for CurrentRow {}
-
-impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
-        self.parts
+impl CurrentRow {
+    fn names<'a, Command: 'a>(
+        parts: Vec<(imba::layout::Text, Option<imba::layout::Text>)>,
+        arena: &'a Arena,
+    ) -> imba::layout::Row<'a, Command> {
+        parts
             .into_iter()
             .fold(imba::layout::Row::new(arena), |row, (name, slash)| {
                 let row = row.child_by_baseline(name);
@@ -1994,6 +2033,26 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow {
                     None => row,
                 }
             })
+    }
+
+    /// The width of the names and their "/", without the lead.
+    fn names_width(self, arena: &Arena) -> f32 {
+        let names: imba::ThunkBox<'_, ()> = Self::names(self.parts, arena).layout(
+            arena,
+            Constraints {
+                min: Size::default(),
+                max: Size::new(f32::INFINITY, f32::INFINITY),
+            },
+        );
+        imba::Thunk::size(&names).width
+    }
+}
+
+impl imba::layout::LayoutValue for CurrentRow {}
+
+impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow {
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+        Self::names(self.parts, arena)
             .weighted(1.0, imba::layout::Fill::new().height(0.0))
             .pad_insets(imba::layout::Insets {
                 left: self.lead,

@@ -73,10 +73,7 @@ impl std::fmt::Display for TreeLabelCommand {
 
 /// The one definition of "secondary press" — shells that cannot send
 /// `MouseButton::Right` still deliver control as a modifier.
-pub(crate) fn secondary_press(
-    button: imba::event::MouseButton,
-    mods: &imba::event::Modifiers,
-) -> bool {
+pub fn secondary_press(button: imba::event::MouseButton, mods: &imba::event::Modifiers) -> bool {
     matches!(button, imba::event::MouseButton::Right)
         || (matches!(button, imba::event::MouseButton::Left) && mods.control)
 }
@@ -583,13 +580,23 @@ where
                 result
             }
             // The secondary press is the INNER's before any toggle
-            // claim — a context ask must not fold the row.
-            Event::MouseDown { button, mods, .. } if secondary_press(*button, mods) => {
-                let local = event.translated(-self.offset, 0.0);
-                self.inner
-                    .handle_event(arena, &local, child_viewport)
-                    .map(TreeItemCommand::Inner)
-                    .reveal_translated(self.offset, 0.0)
+            // claim — a context ask must not fold the row. A press in
+            // the indent counts as a press on the start of the inner.
+            // A press that the inner does not take stops here, so the
+            // list does not read it as a pick of the row.
+            Event::MouseDown {
+                button,
+                mods,
+                point,
+                ..
+            } if secondary_press(*button, mods) => {
+                let local = event.translated(-self.offset.min(point.x), 0.0);
+                match self.inner.handle_event(arena, &local, child_viewport) {
+                    EventResult::Ignored => EventResult::handled(),
+                    taken => taken
+                        .map(TreeItemCommand::Inner)
+                        .reveal_translated(self.offset, 0.0),
+                }
             }
             Event::MouseDown { point, .. } if self.expanded.is_some() && point.x < self.zone => {
                 // The toggle claim, with ONE exception: on rows whose

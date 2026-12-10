@@ -1069,8 +1069,13 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     }
     assert_eq!(
         targets,
-        vec!["", "src", "java", "main", "java"],
-        "no menu left of the label; a \"/\" and the row body are for the tail"
+        vec!["java", "src", "java", "main", "java"],
+        "the indent, a \"/\" and the row body are for the tail"
+    );
+    assert_eq!(
+        tree(&engine).row_count(),
+        5,
+        "a secondary press folds no row, also in the indent"
     );
 }
 

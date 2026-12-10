@@ -1558,3 +1558,66 @@ fn a_context_press_on_a_part_menus_that_directory() {
     );
     assert_eq!(view.menu_target, Some(main));
 }
+
+#[test]
+fn a_rename_of_a_member_moves_that_directory_and_the_chain_follows() {
+    let mut store = Store::new();
+    let ui = UiCtx::dont_use_too_slow();
+    let mut view = compact_view(&mut store);
+    let src = directory(&["project", "src"]);
+    let main = directory(&["project", "src", "main"]);
+    let java = directory(&["project", "src", "main", "java"]);
+    land(&mut view, &mut store, src.clone(), vec![main.clone()]);
+    land(&mut view, &mut store, main.clone(), vec![java.clone()]);
+    land(
+        &mut view,
+        &mut store,
+        java.clone(),
+        vec![
+            document(&["project", "src", "main", "java", "App.java"]),
+            document(&["project", "src", "main", "java", "Util.java"]),
+        ],
+    );
+
+    view.start_rename(&main, &store, ::editor::test_document::test_ui());
+    view.edit.as_mut().expect("editing").input =
+        seeded_input(&store, ::editor::test_document::test_ui(), "core");
+    let mut batch = imba::effect::Batch::new();
+    view.perform(
+        &mut store,
+        &ui,
+        TreeCommand::CommitEdit,
+        &mut batch.effects(),
+    );
+    let core = directory(&["project", "src", "core"]);
+    let launches = batch.surviving_launches();
+    let moved = launches
+        .iter()
+        .find_map(|effect| effect.get::<documents::MoveResourceEffect>())
+        .expect("the commit launched the move");
+    assert_eq!((&moved.from, &moved.to), (&main, &core));
+
+    // The move landed: `src` is listed again and holds `core`.
+    view.perform(
+        &mut store,
+        &ui,
+        TreeCommand::Mutated {
+            parent: src.clone(),
+            select: Some(core.clone()),
+            ok: true,
+        },
+        &mut imba::effect::Batch::new().effects(),
+    );
+    assert_eq!(
+        land(&mut view, &mut store, src.clone(), vec![core.clone()]),
+        Some(core.clone()),
+        "the row takes the new directory into its chain and lists it"
+    );
+    assert_eq!(label_at(&view, 1), "src/core");
+    assert!(!view.tree.is_visible(&main));
+    assert_eq!(
+        view.tree.list.inner().cursor(),
+        Some(&src),
+        "the cursor stands on the row of the new directory"
+    );
+}
