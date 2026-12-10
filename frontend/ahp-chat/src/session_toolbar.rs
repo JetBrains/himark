@@ -228,20 +228,30 @@ impl SessionToolbar {
             self.dir.set_options(store, ui, Vec::new());
             return;
         }
-        let mut folders: Vec<ComboOption> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for dir in self.folder.iter().chain(picks.recent.iter()) {
-            if seen.insert(dir.clone()) {
-                folders.push(ComboOption::plain(dir.clone(), folder_label(dir)));
-            }
-        }
-        if folders.is_empty() {
-            folders.push(ComboOption::plain(NO_FOLDER, "No folder"));
-        }
-        folders.push(ComboOption::plain(ADD_FOLDER, "Add folder…"));
-        self.dir.set_options(store, ui, folders);
-        self.dir
-            .pick_id(self.folder.as_deref().unwrap_or(NO_FOLDER));
+        // The face is the folder of the session, or "No folder". A
+        // recent folder is an offer only: it is never the face of a
+        // session that holds no folder.
+        let face = match &self.folder {
+            Some(dir) => ComboOption::plain(dir.clone(), folder_label(dir)),
+            None => ComboOption::plain(NO_FOLDER, "No folder"),
+        };
+        let face_id = face.id.clone();
+        let mut seen = std::collections::HashSet::from([face_id.clone()]);
+        let offers: Vec<ComboOption> = picks
+            .recent
+            .iter()
+            .filter(|dir| seen.insert((*dir).clone()))
+            .map(|dir| ComboOption::plain(dir.clone(), folder_label(dir)))
+            .collect();
+        self.dir.set_options(
+            store,
+            ui,
+            std::iter::once(face)
+                .chain(offers)
+                .chain(std::iter::once(ComboOption::plain(ADD_FOLDER, "Add folder…")))
+                .collect(),
+        );
+        self.dir.pick_id(&face_id);
     }
 
     /// WHERE the session works: its first folder's name — the chat
@@ -610,6 +620,33 @@ mod tests {
             "no combo once the session has spoken"
         );
         assert_eq!(toolbar.folder_name().as_deref(), Some("himark"));
+    }
+
+    /// A session without a folder says so: a recent folder is an
+    /// offer, never the face.
+    #[test]
+    fn a_session_without_a_folder_shows_no_folder() {
+        let store = imba::store::Store::new();
+        let ui = imba::ui::UiCtx::dont_use_too_slow();
+        let mut toolbar = SessionToolbar::new(&store, &ui);
+        let picks = FolderPicks {
+            fresh: true,
+            recent: vec!["file:///dev/hikit".to_owned()],
+        };
+        toolbar.sync(&store, &ui, &[], &channel(&[]), &picks);
+        let labels: Vec<String> = toolbar
+            .dir
+            .options()
+            .into_iter()
+            .map(|option| option.label)
+            .collect();
+        assert_eq!(labels, vec!["No folder", "hikit", "Add folder…"]);
+        assert_eq!(toolbar.dir.value().expect("picked").id, NO_FOLDER);
+        assert_eq!(toolbar.folder_name(), None);
+
+        // The folder lands: the face follows the session.
+        toolbar.sync(&store, &ui, &[], &channel(&["file:///dev/hikit"]), &picks);
+        assert_eq!(toolbar.dir.value().expect("picked").id, "file:///dev/hikit");
     }
 
     /// Picking a recent folder asks to SET it — the session keeps one

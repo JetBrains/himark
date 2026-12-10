@@ -8269,6 +8269,69 @@ fn a_diff_opened_before_the_editor_does_not_double_reloads() {
 }
 
 #[test]
+fn the_changes_hold_exactly_the_folders_of_the_session() {
+    let (_host, mut engine, window, fs) = hosted_engine();
+    fs.write(&["project", "a.md"], "a\n");
+    fs.write(&["other", "b.md"], "b\n");
+
+    assert!(engine.perform_command_at(Some(window), "file.open"));
+    settle(&mut engine);
+    let request = pick_request(&mut engine, &_host.seat);
+    assert!(engine.host_picked(request, vec![fs.dir(&["project"])]));
+    let session_of = |engine: &HimarkEngine| {
+        workbench_shell::workspace::entity_session(
+            workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
+                .expect("the window entity"),
+        )
+    };
+    let names = |folders: Vec<editor::location::ResourceLocation>| -> Vec<String> {
+        folders
+            .iter()
+            .map(|folder| folder.name().to_owned())
+            .collect()
+    };
+    let session_names = |engine: &HimarkEngine| {
+        names(ahp_session::session::folders::session_folders(
+            engine.store(),
+            &session_of(engine),
+        ))
+    };
+    let changes_names = |engine: &HimarkEngine| {
+        let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
+            .expect("the window entity");
+        names(changesview::hichanges::Changes::folders(
+            engine.store(),
+            workbench_shell::workspace::entity_state(&entity).changes(),
+        ))
+    };
+    settle_until(&mut engine, "the folder session opened", |engine| {
+        session_names(engine) == ["project"]
+    });
+    settle_until(&mut engine, "the changes took the folder", |engine| {
+        changes_names(engine) == ["project"]
+    });
+
+    // The composer replaces the folder of the session.
+    let session = session_of(&engine);
+    assert!(engine.perform_batch(vec![himark::app::AppCommand::Verb(
+        imba::command::Verb::Dynamic(Arc::new(hiahp::higent::folder_grant::ChatFoldersPicked {
+            server: session.host,
+            session: session.session.clone(),
+            locations: vec![fs.dir(&["other"])],
+        }))
+    )]));
+    settle_until(&mut engine, "the session holds the new folder only", |engine| {
+        session_names(engine) == ["other"]
+    });
+    settle(&mut engine);
+    assert_eq!(
+        changes_names(&engine),
+        session_names(&engine),
+        "the Changes dock shows a folder that the session does not hold"
+    );
+}
+
+#[test]
 fn implementations_stream_into_the_search_dock_over_the_wire() {
     let ls_dir = tempfile::tempdir().expect("ls dir");
     let (_host, mut engine, window, fs) =

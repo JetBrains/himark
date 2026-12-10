@@ -483,33 +483,22 @@ impl Changes {
             .unwrap_or_default()
     }
 
-    /// The driver's stamp: adopt any folder not yet held, keeping
-    /// attach order. New folders nudge every view (their root rows
-    /// appear).
-    pub fn adopt_folders(
+    /// The stamp of the driver: the folders become exactly `folders`,
+    /// in that order. A change nudges every view, because root rows
+    /// appear or leave.
+    pub fn set_folders(
         store: &mut Store,
         changes: imba::store::Id<ChangeSets>,
         folders: &[ResourceLocation],
     ) {
-        let fresh: Vec<ResourceLocation> = {
-            let Some(held) = Self::of(store, changes) else {
-                return;
-            };
-            folders
-                .iter()
-                .filter(|folder| !held.folders.iter().any(|known| known == *folder))
-                .cloned()
-                .collect()
-        };
-        if fresh.is_empty() {
-            return;
+        let same = Self::of(store, changes)
+            .is_none_or(|held| held.folders.iter().eq(folders.iter()));
+        if !same {
+            Self::update(store, changes, |held| {
+                held.folders = folders.iter().cloned().collect();
+                held.nudge_all();
+            });
         }
-        Self::update(store, changes, |held| {
-            for folder in &fresh {
-                held.folders.push_back_mut(folder.clone());
-            }
-            held.nudge_all();
-        });
     }
 
     pub fn history(&self) -> imba::store::Id<crate::hihistory::History> {

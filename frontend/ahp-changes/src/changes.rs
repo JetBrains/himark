@@ -125,15 +125,27 @@ fn update(
     store.put_entity(wire, row);
 }
 
-/// Attach every folder of a session to its collection's wire.
-pub fn ensure(
+/// Make the folders of the collection exactly the folders of its
+/// session: detach each folder that the session does not hold, then
+/// attach the others.
+pub fn sync_folders(
     store: &mut Store,
     wire: imba::store::Id<ChangesWire>,
     folders: Vec<ResourceLocation>,
     fx: &mut Fx<'_>,
 ) {
-    if let Some(changes) = of(store, wire).map(|row| row.changes) {
-        Changes::adopt_folders(store, changes, &folders);
+    if let Some((changes, history_wire)) = of(store, wire).map(|row| (row.changes, row.history_wire))
+    {
+        update(store, wire, |row| {
+            row.folders = row
+                .folders
+                .iter()
+                .filter(|(folder, _)| folders.contains(folder))
+                .map(|(folder, held)| (folder.clone(), held.clone()))
+                .collect();
+        });
+        crate::history::keep_folders(store, history_wire, &folders);
+        Changes::set_folders(store, changes, &folders);
     }
     for folder in folders {
         ensure_folder(store, wire, folder, fx);

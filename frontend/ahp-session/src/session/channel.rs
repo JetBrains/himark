@@ -54,6 +54,7 @@ pub fn apply_channel_actions(
 ) {
     let mut channel = Agents::channel(store, key).unwrap_or_default();
     let mut folders_grew = false;
+    let mut folders_shrank = false;
     for action in actions {
         match action {
             StateAction::SessionChatAdded(added) => {
@@ -101,6 +102,10 @@ pub fn apply_channel_actions(
                 }
             }
             StateAction::SessionWorkingDirectoryRemoved(removed) => {
+                folders_shrank |= channel
+                    .working_directories
+                    .iter()
+                    .any(|held| *held == removed.directory);
                 channel.working_directories = channel
                     .working_directories
                     .iter()
@@ -136,6 +141,14 @@ pub fn apply_channel_actions(
     }
     Agents::set_channel(store, key, channel);
 
+    if folders_grew || folders_shrank {
+        // The change sets hold exactly the folders of the session.
+        if let Some(wire) = super::state::Hosts::state(store, key).map(|state| state.changes_wire())
+        {
+            let folders = super::folders::session_folders(store, key);
+            ahp_changes::changes::sync_folders(store, wire, folders, fx);
+        }
+    }
     if folders_grew {
         // The attach path (`EnterSessionWork`) arms comments for
         // every folder; one added mid-session gets the same here.

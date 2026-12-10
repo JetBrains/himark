@@ -146,7 +146,7 @@ impl himark::commands::HimarkCommand for ShowHistory {
         let changes = workbench_shell::workspace::entity_state(&entity).changes();
         let history = Changes::of(store, changes).expect("the changes").history();
         let folder = located(editor::location::ResourceType::directory(), &["himark-jb"]);
-        Changes::adopt_folders(store, changes, &[folder.clone()]);
+        Changes::set_folders(store, changes, &[folder.clone()]);
         History::ensure_folder(store, history, &folder);
         let commits = TITLES
             .iter()

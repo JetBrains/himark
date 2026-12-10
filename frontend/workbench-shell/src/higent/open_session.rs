@@ -266,9 +266,11 @@ impl HimarkCommand for EnterSessionWork {
             session: self.session.clone(),
         };
         let folders = ahp_session::session::folders::session_folders(store, &key);
-        if let Some(state) = crate::workspace::session_state(store, window) {
+        // The state of the session itself, not of the window: the
+        // window can show another session when this follow-up runs.
+        if let Some(state) = ahp_session::session::state::Hosts::state(store, &key).cloned() {
             fx.scope(crate::app::AppCommand::Verb, |fx| {
-                ahp_changes::changes::ensure(store, state.changes_wire(), folders.clone(), fx)
+                ahp_changes::changes::sync_folders(store, state.changes_wire(), folders.clone(), fx)
             });
             fx.scope(crate::app::AppCommand::Verb, |fx| {
                 for folder in folders {

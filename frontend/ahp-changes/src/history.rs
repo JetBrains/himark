@@ -124,6 +124,23 @@ pub(crate) fn ensure_folder(
     Changes::nudge_folder(store, changes, folder);
 }
 
+/// Detach each folder that is not in `folders`. The polls of a
+/// detached folder end at their next landing.
+pub(crate) fn keep_folders(
+    store: &mut Store,
+    wire: imba::store::Id<HistoryWire>,
+    folders: &[ResourceLocation],
+) {
+    update(store, wire, |row| {
+        row.folders = row
+            .folders
+            .iter()
+            .filter(|(folder, _)| folders.contains(folder))
+            .map(|(folder, held)| (folder.clone(), held.clone()))
+            .collect();
+    });
+}
+
 /// Claim history channels off the session catalog, then subscribe
 /// each fresh claim.
 pub(crate) fn subscribe_fresh(

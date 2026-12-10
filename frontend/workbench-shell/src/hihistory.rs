@@ -54,7 +54,7 @@ impl himark::commands::HimarkCommand for ToggleHistoryView {
         let wire = crate::workspace::entity_state(&entity).changes_wire();
         let folders = ahp_session::session::folders::session_folders(store, &workspace);
         fx.scope(crate::app::AppCommand::Verb, |fx| {
-            ahp_changes::changes::ensure(store, wire, folders, fx)
+            ahp_changes::changes::sync_folders(store, wire, folders, fx)
         });
         // The canvas-open verb the tree emits — the window rides in
         // the closure; the view never holds one.

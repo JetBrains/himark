@@ -128,7 +128,7 @@ impl imba::command::DynamicOnceCommand for EnteredHeadless {
         ahp_session::session::channel::adopt_subscribed(store, &key, state);
         let row = ahp_session::session::state::Hosts::ensure_state(store, &key);
         let folders = ahp_session::session::folders::session_folders(store, &key);
-        ahp_changes::changes::ensure(store, row.changes_wire(), folders.clone(), fx);
+        ahp_changes::changes::sync_folders(store, row.changes_wire(), folders.clone(), fx);
         for folder in folders {
             ahp_comments::ensure(store, row.comments_wire(), &folder, fx);
             ahp_lsp::diagnostics::ensure(store, row.diagnostics_wire(), &folder, fx);
