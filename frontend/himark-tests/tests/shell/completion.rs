@@ -416,6 +416,28 @@ fn lsp_completion_serves_code_panes() {
     let asks = Arc::new(std::sync::Mutex::new(Vec::new()));
     app.register_handler::<::editor::completion::CompletionEffect>(StubLsp(Arc::clone(&asks)));
 
+    struct SeenTexts(Arc<std::sync::Mutex<Vec<String>>>);
+    impl ::editor::change_sink::ChangeSink for SeenTexts {
+        fn changed(
+            &self,
+            _store: &imba::store::Store,
+            document: &::editor::document::Document,
+            _location: &editor::location::ResourceLocation,
+            _base_revision: u64,
+            _text_before: &text::text::Text,
+            _fx: &mut ::editor::editor::EditorEffects<'_>,
+        ) {
+            let mut view = document.text().view();
+            let end = view.byte_count();
+            self.0.lock().expect("seen").push(view.byte_string(0, end));
+        }
+    }
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    ::editor::change_sink::InstalledChangeSink::install(
+        &mut app.store_mut(),
+        Arc::new(SeenTexts(Arc::clone(&seen))),
+    );
+
     let (posted, arriving) = std::sync::mpsc::channel();
     let runner = app.attach_host(
         std::sync::Arc::new(move |command| {
@@ -515,6 +537,11 @@ fn lsp_completion_serves_code_panes() {
         pane_text(&app).contains("insert()"),
         "the textEdit applied: {:?}",
         pane_text(&app)
+    );
+    assert_eq!(
+        seen.lock().expect("seen").last(),
+        Some(&pane_text(&app)),
+        "the change sinks got the text of the pick"
     );
 
     assert!(test_driver::type_text(&mut app, "."));

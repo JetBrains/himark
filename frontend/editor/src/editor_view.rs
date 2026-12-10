@@ -1027,149 +1027,10 @@ impl View for EditorView {
         command: Self::Command,
         fx: &mut Effects<'_, Self::Command>,
     ) {
-        let location = self.location.clone();
-        match command {
-            EditorCommand::Find(command) => {
-                return self
-                    .document
-                    .find_perform(self.editor, command, store, ui, fx);
-            }
-            EditorCommand::Completion(command) => {
-                return self.document.completion_perform(
-                    self.editor,
-                    location.as_ref(),
-                    command,
-                    store,
-                    ui,
-                    fx,
-                );
-            }
-            EditorCommand::HoverFound(found) => {
-                return self.document.hover_land(self.editor, found, store, ui);
-            }
-            EditorCommand::Tick(now) => {
-                return self.document.hover_tick(self.editor, now, fx);
-            }
-            EditorCommand::FollowLink(target) => {
-                if let Some(target) = target {
-                    crate::link::LinkDoor::open(store, target);
-                }
-                return;
-            }
-            // The owner's signal; the text is already written.
-            EditorCommand::MentionPicked(_) => return,
-            _ => {}
-        }
-        let typed = match &command {
-            EditorCommand::InsertText { text } => Some(text.clone()),
-            _ => None,
-        };
-        let clicked = matches!(command, EditorCommand::Click { .. });
-        let link_clicked = matches!(
-            command,
-            EditorCommand::Click {
-                kind: ClickKind::Link,
-                ..
-            }
-        );
-        let hovered = match &command {
-            EditorCommand::Hover(point) => Some(*point),
-            _ => None,
-        };
-
-        if let EditorCommand::ToggleBeforeInlay { at } = command {
-            if let Some((base, diff)) = &self.base {
-                let theme = crate::env::Themes::of(store);
-                self.document.toggle_before_inlay(
-                    self.editor,
-                    at,
-                    base,
-                    *diff,
-                    true,
-                    store,
-                    ui,
-                    &theme,
-                    fx,
-                );
-            }
-            return;
-        }
-
-        if let EditorCommand::Dynamic { id, payload } = command {
-            let Some(location) = self.location.clone() else {
-                return;
-            };
-            let Some(entry) = crate::dynamic::EditorCommands::of(store).find(id).cloned() else {
-                return;
-            };
-            return entry.perform(
-                store,
-                ui,
-                &mut self.document,
-                self.editor,
-                &location,
-                payload.and_then(crate::dynamic::DynPayload::take),
-                fx,
-            );
-        }
-
-        if let EditorCommand::ApplyReparse(outcome) = command {
-            let theme = crate::env::Themes::of(store);
-            self.document
-                .land_reparse(outcome, self.location.clone(), store, ui, &theme, fx);
-            return;
-        }
         let base_revision = self.document.revision();
         let text_before = self.document.text().clone();
-        self.document.perform(store, ui, self.editor, command, fx);
-
-        // A cmd-click is a caret set first (above); the link under
-        // the fresh caret is then followed.
-        if link_clicked {
-            crate::link::follow_at(
-                store,
-                &self.document,
-                self.document.caret_byte(self.editor),
-                location.as_ref(),
-                fx,
-            );
-        }
-
-        if self.document.revision() != base_revision {
-            if let Some(location) = self.location.as_ref().filter(|l| !l.is_synthetic()) {
-                for sink in crate::change_sink::InstalledChangeSink::of(store) {
-                    sink.changed(
-                        store,
-                        &self.document,
-                        location,
-                        base_revision,
-                        &text_before,
-                        fx,
-                    );
-                }
-            }
-        }
-        // The assists follow the command: the hover tracks the
-        // pointer, the completion the caret and what was typed, the
-        // find tints the text.
-        match hovered {
-            Some(point) => {
-                self.document
-                    .hover_sync(self.editor, point, location.as_ref(), store, ui, fx)
-            }
-            None => {
-                self.document.completion_sync(
-                    self.editor,
-                    location.as_ref(),
-                    typed.as_deref(),
-                    false,
-                    store,
-                    ui,
-                    fx,
-                );
-                self.document.find_sync(self.editor, clicked, store, ui, fx);
-            }
-        }
+        self.dispatch(store, ui, command, fx);
+        self.notify_sinks(store, base_revision, &text_before, fx);
     }
 
     fn display<'a>(
@@ -1321,6 +1182,185 @@ impl View for EditorView {
 }
 
 impl EditorView {
+    /// Routes a command to its owner. It holds no `return`, so each
+    /// command reaches the sink tail of `perform`.
+    fn dispatch(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        command: EditorCommand,
+        fx: &mut Effects<'_, EditorCommand>,
+    ) {
+        let location = self.location.clone();
+        match command {
+            EditorCommand::Find(command) => {
+                self.document
+                    .find_perform(self.editor, command, store, ui, fx)
+            }
+            EditorCommand::Completion(command) => self.document.completion_perform(
+                self.editor,
+                location.as_ref(),
+                command,
+                store,
+                ui,
+                fx,
+            ),
+            EditorCommand::HoverFound(found) => {
+                self.document.hover_land(self.editor, found, store, ui)
+            }
+            EditorCommand::Tick(now) => self.document.hover_tick(self.editor, now, fx),
+            EditorCommand::FollowLink(target) => target
+                .into_iter()
+                .for_each(|target| crate::link::LinkDoor::open(store, target)),
+            // The owner's signal; the text is already written.
+            EditorCommand::MentionPicked(_) => {}
+            EditorCommand::ToggleBeforeInlay { at } => self.toggle_base_inlay(at, store, ui, fx),
+            EditorCommand::Dynamic { id, payload } => {
+                self.perform_dynamic(id, payload, store, ui, fx)
+            }
+            EditorCommand::ApplyReparse(outcome) => {
+                let theme = crate::env::Themes::of(store);
+                self.document
+                    .land_reparse(outcome, location, store, ui, &theme, fx)
+            }
+            command => self.perform_document(command, location.as_ref(), store, ui, fx),
+        }
+    }
+
+    fn toggle_base_inlay(
+        &mut self,
+        at: u32,
+        store: &mut Store,
+        ui: &UiCtx,
+        fx: &mut Effects<'_, EditorCommand>,
+    ) {
+        if let Some((base, diff)) = &self.base {
+            let theme = crate::env::Themes::of(store);
+            self.document.toggle_before_inlay(
+                self.editor,
+                at,
+                base,
+                *diff,
+                true,
+                store,
+                ui,
+                &theme,
+                fx,
+            );
+        }
+    }
+
+    fn perform_dynamic(
+        &mut self,
+        id: &'static str,
+        payload: Option<crate::dynamic::DynPayload>,
+        store: &mut Store,
+        ui: &UiCtx,
+        fx: &mut Effects<'_, EditorCommand>,
+    ) {
+        let entry = crate::dynamic::EditorCommands::of(store).find(id).cloned();
+        if let (Some(location), Some(entry)) = (self.location.clone(), entry) {
+            entry.perform(
+                store,
+                ui,
+                &mut self.document,
+                self.editor,
+                &location,
+                payload.and_then(crate::dynamic::DynPayload::take),
+                fx,
+            );
+        }
+    }
+
+    /// A command of the document itself, then the assists that follow it.
+    fn perform_document(
+        &mut self,
+        command: EditorCommand,
+        location: Option<&crate::location::ResourceLocation>,
+        store: &mut Store,
+        ui: &UiCtx,
+        fx: &mut Effects<'_, EditorCommand>,
+    ) {
+        let typed = match &command {
+            EditorCommand::InsertText { text } => Some(text.clone()),
+            _ => None,
+        };
+        let clicked = matches!(command, EditorCommand::Click { .. });
+        let link_clicked = matches!(
+            command,
+            EditorCommand::Click {
+                kind: ClickKind::Link,
+                ..
+            }
+        );
+        let hovered = match &command {
+            EditorCommand::Hover(point) => Some(*point),
+            _ => None,
+        };
+        self.document.perform(store, ui, self.editor, command, fx);
+
+        // A cmd-click is a caret set first (above); the link under
+        // the fresh caret is then followed.
+        if link_clicked {
+            crate::link::follow_at(
+                store,
+                &self.document,
+                self.document.caret_byte(self.editor),
+                location,
+                fx,
+            );
+        }
+
+        // The assists follow the command: the hover tracks the
+        // pointer, the completion the caret and what was typed, the
+        // find tints the text.
+        match hovered {
+            Some(point) => self
+                .document
+                .hover_sync(self.editor, point, location, store, ui, fx),
+            None => {
+                self.document.completion_sync(
+                    self.editor,
+                    location,
+                    typed.as_deref(),
+                    false,
+                    store,
+                    ui,
+                    fx,
+                );
+                self.document.find_sync(self.editor, clicked, store, ui, fx);
+            }
+        }
+    }
+
+    /// Tells the installed change sinks about the edits since
+    /// `base_revision`. Each command that can write the text ends here.
+    fn notify_sinks(
+        &self,
+        store: &Store,
+        base_revision: u64,
+        text_before: &::text::text::Text,
+        fx: &mut Effects<'_, EditorCommand>,
+    ) {
+        let changed = self.document.revision() != base_revision;
+        let located = self
+            .location
+            .as_ref()
+            .filter(|l| changed && !l.is_synthetic());
+        if let Some(location) = located {
+            for sink in crate::change_sink::InstalledChangeSink::of(store) {
+                sink.changed(
+                    store,
+                    &self.document,
+                    location,
+                    base_revision,
+                    text_before,
+                    fx,
+                );
+            }
+        }
+    }
+
     pub fn scroll_stripe_overlays<'a>(
         &self,
         arena: &'a imba::arena::Arena,
