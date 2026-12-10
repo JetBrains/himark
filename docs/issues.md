@@ -13,8 +13,16 @@
   An older `git log` could publish after a newer one. A history channel now runs one computation
   at a time. Test: `a_slow_history_computation_does_not_overwrite_a_newer_one`.
 - [x] switch to jetbrains filewatcher. Done before, in a3d2b115 (`backend/agent-host/src/watch.rs`).
-- [ ] deletion markers on gutter rendered as collapsed even when they are expanded. they should cover the whole height of deletion inlay. particularly annoying in fully expanded inline diffs.
-- [ ] git status or history refresh has no user visible indication
+- [x] deletion markers on gutter rendered as collapsed even when they are expanded. they should cover the whole height of deletion inlay. particularly annoying in fully expanded inline diffs.
+  A pure deletion with a standing before-card now paints a bar over the height of the card. A row without a
+  card keeps the triangle. A modified row is unchanged: its bar already covers the card.
+  Test: `the_deletion_mark_covers_the_expanded_card`.
+- [x] git status or history refresh has no user visible indication
+  The host now says `computing` when it starts a recompute, and keeps the files and the commits. The root row
+  of the folder shows "refreshing…" in the Changes dock and in the History dock until the result lands.
+  A fast refresh shows the mark for a moment only. The diff canvas shows no mark.
+  Tests: `a_refresh_announces_itself_and_keeps_the_content`,
+  `a_refresh_over_a_standing_list_marks_the_root_row`, `a_refresh_over_standing_commits_marks_the_graph_row`.
 - [x] shift-cmd-f should take selection as search term
   The command reads the selection of the focused editor: one line, at most 200 bytes. With the keyboard
   in the dock, the typed query stays. Test: `the_search_focus_command_takes_the_selection_as_the_query`.
