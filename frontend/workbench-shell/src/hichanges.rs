@@ -94,7 +94,7 @@ impl himark::commands::HimarkCommand for ToggleChangesView {
             |fx| {
                 entity.show_dock(
                     store,
-                    Box::new(hikit::modal::Scrolled::new(
+                    Box::new(hikit::modal::Scrolled::panning(
                         changesview::changes_view::ChangesPane::new(changes, view),
                     )),
                     owner,

@@ -199,7 +199,7 @@ impl himark::commands::HimarkCommand for ShowFiles {
             |fx| {
                 entity.show_dock(
                     store,
-                    Box::new(hikit::modal::Scrolled::new(panel)),
+                    Box::new(hikit::modal::Scrolled::panning(panel)),
                     "files.tree",
                     fx,
                 )

@@ -112,7 +112,11 @@ its own width, at least the width of the viewport.
 - A bar at the bottom edge shows the position. It takes no press.
 - A reveal does not pan.
 
-The file tree of the workbench dock pans (`Scrolled::panning`).
+The trees of the workbench dock pan: Files, Changes and History
+(`Scrolled::panning`), and the result tree of Search
+(`ResultsView::new`). A result row cuts its snippet to the width of the
+dock, so it does not widen the tree. The Comments dock has no scroll of
+its own and does not pan.
 
 ## 6. Scroll capture
 

@@ -63,7 +63,7 @@ impl ResultsView {
     pub fn new(store: &Store, ui: &UiCtx, lists: imba::store::Id<LocationLists>) -> Self {
         Self {
             lists,
-            scroll: imba::scroll::ScrollView::new(
+            scroll: imba::scroll::ScrollView::panning(
                 ListKeyboardController::searchable(
                     ForestList::wrapping(store, result_row(lists)),
                     ForestSearcher::default(),

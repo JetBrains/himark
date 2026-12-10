@@ -941,7 +941,15 @@ impl View for ChangesPane {
                         ),
                         None => imba::ThunkBox::new(
                             arena,
-                            leaf(constraints.max.width, constraints.max.height),
+                            // A panning scroll opens the width: the
+                            // floor is then the width of the viewport.
+                            leaf(
+                                match constraints.open_width() {
+                                    true => constraints.min.width,
+                                    false => constraints.max.width,
+                                },
+                                constraints.max.height,
+                            ),
                         ),
                     };
                 widget
