@@ -93,15 +93,21 @@ impl SessionId {
     }
 }
 
-/// The shell's catalog-actions road, installed at boot: session
-/// channel actions (folders joining/leaving, chats appearing) apply
-/// against WINDOWS, so the application lives shell-side; the wire
-/// drains hand the batch through here.
+/// The shell's catalog-actions road, installed at boot: the
+/// application of session channel actions (folders joining/leaving,
+/// chats appearing) lives in `ahp-session`, above the wire drains, so
+/// a drain hands the batch through here. The road applies the batch
+/// in the drain's own perform: a deferred application waits for a
+/// later window command, and the mirror stays stale until then.
 #[derive(Clone)]
 pub struct ChannelActionsRoad(
     pub  std::sync::Arc<
-        dyn Fn(&mut imba::store::Store, &crate::SessionId, Vec<ahp_types::actions::StateAction>)
-            + Send
+        dyn Fn(
+                &mut imba::store::Store,
+                &crate::SessionId,
+                &[ahp_types::actions::StateAction],
+                &mut imba::command::Fx<'_>,
+            ) + Send
             + Sync,
     >,
 );
