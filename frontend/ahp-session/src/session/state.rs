@@ -16,6 +16,10 @@ pub enum HostStatus {
     Idle,
     Connecting,
     Connected,
+    /// Was connected; the link dropped. The wire redials on its own
+    /// and the lane keeps polling it — the row reads offline, its
+    /// sessions are the last ones heard, until the link is back.
+    Reconnecting,
     Failed(String),
 }
 
@@ -293,14 +297,18 @@ impl Host {
 /// (`Hosts::retire`): the tailnet scanner marks the saved row so it
 /// is not redialed next boot. Installed at boot, run store-in-hand.
 #[derive(Clone, Default)]
-pub struct HostRetiredHooks(Vec<Arc<dyn Fn(&mut Store, HostId) + Send + Sync>>);
+pub struct HostRetiredHooks(Vec<HostRetiredHook>);
+
+/// The hook hears the row that left and the identity it had
+/// answered, if any (the row itself is already gone).
+pub type HostRetiredHook = Arc<dyn Fn(&mut Store, HostId, Option<&str>) + Send + Sync>;
 
 impl HostRetiredHooks {
-    pub fn install(store: &mut Store, hook: Arc<dyn Fn(&mut Store, HostId) + Send + Sync>) {
+    pub fn install(store: &mut Store, hook: HostRetiredHook) {
         store.update::<HostRetiredHooks>(|hooks| hooks.0.push(hook));
     }
 
-    fn list(store: &Store) -> Vec<Arc<dyn Fn(&mut Store, HostId) + Send + Sync>> {
+    fn list(store: &Store) -> Vec<HostRetiredHook> {
         store
             .get::<HostRetiredHooks>()
             .map(|hooks| hooks.0.clone())
@@ -407,6 +415,7 @@ impl Hosts {
     /// stays registered (seats are never unminted); nothing lists or
     /// drains it any more.
     pub fn retire(store: &mut Store, id: HostId) {
+        let identity = Self::host_ref(store, id).and_then(|host| host.identity.clone());
         let sessions: Vec<ahp_wire::SessionId> = store
             .get::<Hosts>()
             .and_then(|hosts| hosts.entries.get(&id))
@@ -435,14 +444,17 @@ impl Hosts {
             }
         });
         for hook in HostRetiredHooks::list(store) {
-            hook(store, id);
+            hook(store, id, identity.as_deref());
         }
     }
 
     /// One host, one row: when `id`'s identity is already another
     /// row's, one of the two leaves — the designated LOCAL host
     /// always stays (it is the socket road, the one that works
-    /// offline), else the newcomer goes. Answers the retired row.
+    /// offline); else the newcomer goes — unless the row it twins
+    /// is not connected: `id` has just answered, so a twin that is
+    /// down is the dead road (the host re-enrolled under a new
+    /// name) and IT goes. Answers the retired row.
     pub fn retire_duplicate(store: &mut Store, id: HostId) -> Option<HostId> {
         let identity = Self::host_ref(store, id)?.identity.clone()?;
         let twin = store.get::<Hosts>()?.order.iter().copied().find(|held| {
@@ -458,7 +470,10 @@ impl Hosts {
         let retired = match local {
             Some(local) if local == twin => id,
             Some(local) if local == id => twin,
-            _ => id,
+            _ => match Self::host_ref(store, twin).map(|host| &host.status) {
+                Some(HostStatus::Connected) => id,
+                _ => twin,
+            },
         };
         Self::retire(store, retired);
         Some(retired)

@@ -23,6 +23,162 @@ use imba::{ui::UiCtx, View};
 use std::sync::{Arc, Mutex};
 use workbench_shell::test_driver;
 
+/// A host's row says what its LINK is: when the link dies under the
+/// resident poll the record leaves Connected (the drawer reads
+/// "offline"), the lane keeps polling the wire that redials itself,
+/// and the link coming back reconnects and lists the sessions afresh
+/// — no drawer, no nudge.
+#[test]
+fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct Link {
+        up: AtomicBool,
+        listings: AtomicUsize,
+        parked: Mutex<Vec<std::task::Waker>>,
+    }
+    impl Link {
+        fn set(&self, up: bool) {
+            self.up.store(up, Ordering::SeqCst);
+            for waker in self.parked.lock().expect("parked").drain(..) {
+                waker.wake();
+            }
+        }
+    }
+    struct Seat(Arc<Link>);
+    macro_rules! off_road {
+        ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
+            $(fn $name(&self, $($arg: $ty),*) -> $out {
+                $(let _ = $arg;)*
+                unreachable!("the subscription never takes this road")
+            })*
+        };
+    }
+    impl ahp_wire::client::SessionClient for Seat {
+        fn connect(
+            &self,
+        ) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::RootInfo, String>> {
+            Box::pin(std::future::ready(Ok(ahp_wire::client::RootInfo {
+                agents: Vec::new(),
+                ..Default::default()
+            })))
+        }
+
+        fn list_sessions(
+            &self,
+            _cursor: Option<String>,
+        ) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::SessionsPage, String>>
+        {
+            self.0.listings.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(Ok(ahp_wire::client::SessionsPage {
+                sessions: Vec::new(),
+                next_cursor: None,
+            })))
+        }
+
+        fn is_live(&self) -> bool {
+            self.0.up.load(Ordering::SeqCst)
+        }
+
+        /// As the wire's: parked while the link it found stays up,
+        /// released EMPTY when the link changes under it.
+        fn poll_root(&self) -> ahp_wire::client::ClientFuture<Vec<ahp_wire::client::ServerEvent>> {
+            let link = Arc::clone(&self.0);
+            let found = link.up.load(Ordering::SeqCst);
+            Box::pin(std::future::poll_fn(move |cx| {
+                let mut parked = link.parked.lock().expect("parked");
+                if link.up.load(Ordering::SeqCst) != found {
+                    return std::task::Poll::Ready(Vec::new());
+                }
+                parked.push(cx.waker().clone());
+                std::task::Poll::Pending
+            }))
+        }
+
+        off_road! {
+            create_session(dirs: Vec<String>, options: ahp_wire::client::SessionOptions) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::SessionUri, String>>;
+            resolve_session_config(working_directory: Option<String>, config: Option<serde_json::Map<String, serde_json::Value>>) -> ahp_wire::client::ClientFuture<Result<ahp_types::commands::ResolveSessionConfigResult, String>>;
+            dispose_session(session: ahp_wire::client::SessionUri) -> ahp_wire::client::ClientFuture<Result<(), String>>;
+            subscribe_session(session: ahp_wire::client::SessionUri) -> ahp_wire::client::ClientFuture<Result<ahp_types::state::SessionState, String>>;
+            poll_session(session: ahp_wire::client::SessionUri) -> ahp_wire::client::ClientFuture<Vec<ahp_types::actions::StateAction>>;
+            dispatch_action(channel: ahp_wire::client::ChannelUri, action: ahp_types::actions::StateAction) -> ahp_wire::client::ClientFuture<Result<(), String>>;
+        }
+    }
+
+    let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
+    let _ = app.add_window();
+    hiahp::register_all(&mut app);
+    let (posted, arriving) = std::sync::mpsc::channel();
+    let runner = app.attach_host(
+        Arc::new(move |command| {
+            let _ = posted.send(command);
+        }),
+        Arc::new(|| {}),
+    );
+    let link = Arc::new(Link::default());
+    link.set(true);
+    let host = hiahp::engine::register_client(
+        &mut app,
+        ahp_wire::client::Client {
+            session: Arc::new(Seat(Arc::clone(&link))),
+            ..ahp_wire::client::inert()
+        },
+    );
+    ahp_session::session::agents::Agents::seed(&mut app.store_mut(), host, "Far Host");
+    let mut turn = |app: &mut Himark| {
+        app.perform_batch(vec![AppCommand::Verb(imba::command::Verb::Dynamic(
+            Arc::new(ahp_session::session::driver::ConnectHost(host)),
+        ))]);
+        for _ in 0..20 {
+            runner.run();
+            while let Ok(command) = arriving.try_recv() {
+                app.perform_batch(vec![command]);
+            }
+        }
+    };
+    let status = |app: &Himark| {
+        ahp_session::session::agents::Agents::record(app.store(), host)
+            .expect("the host record")
+            .status
+    };
+    use ahp_session::session::state::HostStatus;
+
+    turn(&mut app);
+    assert!(matches!(status(&app), HostStatus::Connected));
+    assert_eq!(link.listings.load(Ordering::SeqCst), 1);
+
+    link.set(false);
+    for _ in 0..20 {
+        runner.run();
+        while let Ok(command) = arriving.try_recv() {
+            app.perform_batch(vec![command]);
+        }
+    }
+    assert!(
+        matches!(status(&app), HostStatus::Reconnecting),
+        "a dead link is not Connected: {:?}",
+        status(&app)
+    );
+
+    link.set(true);
+    for _ in 0..20 {
+        runner.run();
+        while let Ok(command) = arriving.try_recv() {
+            app.perform_batch(vec![command]);
+        }
+    }
+    assert!(
+        matches!(status(&app), HostStatus::Connected),
+        "the link came back on its own: {:?}",
+        status(&app)
+    );
+    assert_eq!(
+        link.listings.load(Ordering::SeqCst),
+        2,
+        "the sessions list afresh after an outage"
+    );
+}
+
 /// The sessions subscription is RESIDENT: a registered host connects,
 /// lists its sessions and drains its event stream off the batch tail
 /// alone — no drawer, no composer, no view of any kind is open here.

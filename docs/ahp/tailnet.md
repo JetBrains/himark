@@ -219,7 +219,19 @@ Console is the tier-3 pattern, but closed and SSH-only.
    newcomer goes) and the scanner marks the saved row `retired` so
    no later boot dials it. A URL already seated is never seated
    twice either (`HostUrls`, which the typed and the saved roads
-   share). The vocabulary the faces read
+   share). Retirement is NOT forever, and neither is a row: a
+   host that loses its node state re-enrolls as a new device
+   (`…-1`) while the old one lingers offline under the same
+   hostname. So a twin that is not connected loses to the row that
+   just answered; the scanner retires the saved rows the netmap
+   calls dead (gone, or offline under a hostname an online peer
+   carries — `dead_rows`); and a retired row whose device comes
+   online is seated again (`HostRevived`) unless the identity it
+   lost over is held by the local row or a connected one. A row's
+   status follows its LINK (`HostStatus::Reconnecting`, read off
+   `SessionClient::is_live` as the root poll lands): a dropped
+   host reads offline while the wire redials, and relists when it
+   is back. The vocabulary the faces read
    (`TailnetState`, `TailnetFaceState`, `TailnetFlows`) lives in
    `ahp_session::tailnet`; this crate writes it. Open: expiry
    countdown UX (needs a product surface), removal/relabel of rows

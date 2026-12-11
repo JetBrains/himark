@@ -59,7 +59,10 @@ pub fn sync_sessions_lane(store: &mut Store, fx: &mut Fx<'_>) {
     for (server, record) in Agents::list(store) {
         match record.status {
             HostStatus::Idle => connect(store, server, fx),
-            HostStatus::Connected => drain(store, server, fx),
+            // Reconnecting drains too: the poll of a dead wire is
+            // what redials it (`poll_root`), and its landing is where
+            // the link coming back is noticed.
+            HostStatus::Connected | HostStatus::Reconnecting => drain(store, server, fx),
             HostStatus::Connecting | HostStatus::Failed(_) => {}
         }
     }
@@ -80,7 +83,10 @@ impl DynamicCommand for RetryHosts {
 
     fn perform(&self, store: &mut Store, _ui: &UiCtx, fx: &mut Fx<'_>) {
         for (server, record) in Agents::list(store) {
-            if matches!(record.status, HostStatus::Failed(_)) {
+            if matches!(
+                record.status,
+                HostStatus::Failed(_) | HostStatus::Reconnecting
+            ) {
                 connect(store, server, fx);
             }
         }
@@ -219,7 +225,7 @@ struct Drained {
 }
 
 impl DynamicOnceCommand for Drained {
-    fn perform(self: Box<Self>, store: &mut Store, _ui: &UiCtx, _fx: &mut Fx<'_>) {
+    fn perform(self: Box<Self>, store: &mut Store, _ui: &UiCtx, fx: &mut Fx<'_>) {
         for event in self.events {
             Agents::apply_event(store, self.server, event);
         }
@@ -228,6 +234,29 @@ impl DynamicOnceCommand for Drained {
         HostFeeds::update(store, |feeds| {
             feeds.drains.remove_mut(&self.server);
         });
+        // A poll also lands (empty) when the link dies under it, and
+        // every few seconds while the wire redials: the record says
+        // what the link is, not what it once was.
+        let live =
+            Servers::client(store, self.server).is_some_and(|client| client.session.is_live());
+        match (
+            Agents::record(store, self.server).map(|record| record.status),
+            live,
+        ) {
+            (Some(HostStatus::Connected), false) => {
+                Agents::set_status(store, self.server, HostStatus::Reconnecting);
+            }
+            (Some(HostStatus::Reconnecting), true) => {
+                // Back: the connect re-reads who the host is, and the
+                // sessions list afresh — the outage may have outlived
+                // the replay.
+                HostFeeds::update(store, |feeds| {
+                    feeds.listed.remove_mut(&self.server);
+                });
+                connect(store, self.server, fx);
+            }
+            _ => {}
+        }
     }
 }
 

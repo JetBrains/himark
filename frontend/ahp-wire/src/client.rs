@@ -102,6 +102,14 @@ pub trait SessionClient: Send + Sync + 'static {
 
     fn poll_root(&self) -> ClientFuture<Vec<ServerEvent>>;
 
+    /// Is the link to the host up RIGHT NOW? A wire redials on its
+    /// own, so a dead link is not an error anyone is handed — the
+    /// catalog asks here to say "offline" while it is down. Clients
+    /// with no link to lose are always live.
+    fn is_live(&self) -> bool {
+        true
+    }
+
     fn create_session(
         &self,
         working_directories: Vec<Uri>,

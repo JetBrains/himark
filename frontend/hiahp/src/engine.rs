@@ -48,10 +48,14 @@ pub fn catalog(app: &Himark) -> Catalog {
                 ahp_session::session::state::HostStatus::Idle => 0,
                 ahp_session::session::state::HostStatus::Connecting => 1,
                 ahp_session::session::state::HostStatus::Connected => 2,
-                ahp_session::session::state::HostStatus::Failed(_) => 3,
+                ahp_session::session::state::HostStatus::Failed(_)
+                | ahp_session::session::state::HostStatus::Reconnecting => 3,
             },
             error: match &record.status {
                 ahp_session::session::state::HostStatus::Failed(error) => Some(error.clone()),
+                ahp_session::session::state::HostStatus::Reconnecting => {
+                    Some("connection lost — reconnecting".to_owned())
+                }
                 _ => None,
             },
         });

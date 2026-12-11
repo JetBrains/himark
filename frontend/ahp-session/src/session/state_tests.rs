@@ -219,7 +219,7 @@ fn a_second_row_with_the_same_identity_is_retired() {
         let retired = retired.clone();
         HostRetiredHooks::install(
             &mut store,
-            std::sync::Arc::new(move |_store, id| retired.lock().expect("log").push(id)),
+            std::sync::Arc::new(move |_store, id, _identity| retired.lock().expect("log").push(id)),
         );
     }
     let before = Hosts::generation(&store);
@@ -235,14 +235,24 @@ fn a_second_row_with_the_same_identity_is_retired() {
     assert_eq!(*retired.lock().expect("log"), vec![tailnet]);
     assert!(Hosts::generation(&store) > before);
 
-    // A newcomer twinning a non-local row leaves itself.
+    // A newcomer twinning a CONNECTED non-local row leaves itself.
     Agents::set_identity(&mut store, other, None, None, Some("xyz".to_owned()));
+    Agents::set_status(&mut store, other, super::state::HostStatus::Connected);
     let late = HostId::from_raw(11);
     Agents::seed(&mut store, late, "studio again");
     Agents::set_identity(&mut store, late, None, None, Some("xyz".to_owned()));
     assert_eq!(Hosts::retire_duplicate(&mut store, late), Some(late));
     assert!(Hosts::host(&store, other).is_some());
     assert!(Hosts::host(&store, late).is_none());
+
+    // …but a twin whose link is down is the dead road: the newcomer
+    // has just answered, so the twin goes.
+    Agents::set_status(&mut store, other, super::state::HostStatus::Reconnecting);
+    let renamed = HostId::from_raw(12);
+    Agents::seed(&mut store, renamed, "studio-1");
+    Agents::set_identity(&mut store, renamed, None, None, Some("xyz".to_owned()));
+    assert_eq!(Hosts::retire_duplicate(&mut store, renamed), Some(other));
+    assert!(Hosts::host(&store, renamed).is_some());
 
     // No identity, no twin.
     let mute = HostId::from_raw(13);
