@@ -65,3 +65,5 @@
   Open: the horizontal bar takes no press, a reveal does not pan, the search pill stands at the content edge.
   Tests: `the_list_answers_its_widest_row_when_nothing_limits_the_width`,
   `a_panning_scroll_moves_sideways_by_the_extent_of_the_list`, `the_tree_pans_to_a_name_wider_than_the_dock`.
+- [ ] on linux chat send should be ctrl-enter, not cmd-enter
+- [x] diagnostics in editor just show squiggles now. let's follow Xcode and show the error message in something I would call a "Postline". it is aligned to the right of the code line, occupying whatever space is available. clicking on it shows a popup from it, with a full error text, disappearing on click-away, similar to completion popup. They are twins of inlays, they can never impact the layout rope, another option in Markup probably, they may contain arbitrary Views.  
