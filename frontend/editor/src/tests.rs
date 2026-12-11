@@ -6078,3 +6078,199 @@ fn cyrillic_under_the_prompt_register_paints_ink() {
         "cyrillic under the prompt register INKS: {ink} non-background pixels"
     );
 }
+
+mod postline {
+    use super::*;
+    use crate::editor_view::EditorCommand;
+    use crate::markup::{Markup, MarkupId, OverlaidMarkup, Postline};
+
+    const SOURCE: &str = "short\nsecond line\n";
+    const WIDTH: f32 = 800.0;
+    const TAG: f32 = 120.0;
+
+    /// A fixed box that records a press.
+    #[derive(Clone)]
+    struct Tag {
+        pressed: bool,
+    }
+
+    #[derive(Clone)]
+    struct Press;
+
+    impl std::fmt::Display for Press {
+        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("press")
+        }
+    }
+
+    impl imba::View for Tag {
+        type Command = Press;
+
+        fn perform(
+            &mut self,
+            _store: &mut imba::store::Store,
+            _ui: &imba::ui::UiCtx,
+            _command: Press,
+            _fx: &mut imba::effect::Effects<'_, Press>,
+        ) {
+            self.pressed = true;
+        }
+
+        fn display<'a>(
+            &'a self,
+            _arena: &'a imba::arena::Arena,
+            _store: &'a imba::store::Store,
+            _ui: &'a imba::ui::UiCtx,
+        ) -> impl imba::layout::Layout<'a, Press> + imba::layout::LayoutValue + 'a {
+            imba::layout::laid(
+                move |_arena: &'a imba::arena::Arena,
+                      constraints: imba::constraints::Constraints| {
+                    imba::thunk_ext::ThunkExt::event(
+                        imba::leaf::leaf::<Press>(
+                            TAG.min(constraints.max.width),
+                            constraints.max.height,
+                        ),
+                        |_arena, event, _size| match event {
+                            imba::event::Event::MouseDown { .. } => {
+                                imba::event::EventResult::command(Press)
+                            }
+                            _ => imba::event::EventResult::Ignored,
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    /// A view of `SOURCE` at `width` with a tag on the first line.
+    fn tagged(width: f32, store: &imba::store::Store) -> (EditorView, MarkupId) {
+        let ui = crate::test_document::test_ui();
+        let mut view =
+            EditorView::complete(plain_document(SOURCE), width, store, ui, &test_theme());
+        let id = MarkupId::mint();
+        let mut builder = Markup::builder();
+        builder.push_postline(0..5, Postline::new(Tag { pressed: false }));
+        view.document.ensure_document_markup(id);
+        view.document
+            .replace_markup(id, builder.finish(), &[], store, ui, &test_theme(), fx!());
+        (view, id)
+    }
+
+    /// The command of a press at `x` on the middle of the first line.
+    fn press(view: &EditorView, width: f32, x: f32, store: &imba::store::Store) -> Option<EditorCommand> {
+        let ui = crate::test_document::test_ui();
+        let arena = imba::arena::Arena::default();
+        let frame = gfx::Rect::from_wh(width, 600.0);
+        let row = view.document.element_heights(view.editor)[0].1;
+        let widget = imba::Thunk::realize(
+            imba::layout::Layout::layout(
+                imba::View::display(view, &arena, store, ui),
+                &arena,
+                imba::constraints::Constraints {
+                    min: gfx::Size::default(),
+                    max: gfx::Size::new(width, f32::MAX),
+                },
+            ),
+            &arena,
+            frame,
+        );
+        imba::Widget::handle_event(
+            &widget,
+            &arena,
+            &imba::event::Event::MouseDown {
+                button: imba::event::MouseButton::Left,
+                point: gfx::Point::new(x, row * 0.5),
+                mods: imba::event::Modifiers::default(),
+                count: 1,
+            },
+            frame,
+        )
+        .into_command()
+    }
+
+    fn tag_pressed(view: &EditorView) -> bool {
+        let extras = view.document.extras_keyed(view.editor);
+        OverlaidMarkup::new(view.document.markup(), &extras)
+            .postlines_of_line(0..6)
+            .first()
+            .and_then(|interval| interval.postline.view_as::<Tag>())
+            .expect("the tag of the first line")
+            .pressed
+    }
+
+    #[test]
+    fn a_postline_stands_at_the_right_and_takes_no_room() {
+        let mut store = imba::store::Store::new();
+        let ui = crate::test_document::test_ui();
+        let bare = EditorView::complete(plain_document(SOURCE), WIDTH, &store, ui, &test_theme());
+        let (mut view, _) = tagged(WIDTH, &store);
+        assert_eq!(
+            view.document.element_heights(view.editor),
+            bare.document.element_heights(bare.editor),
+            "a postline adds no height"
+        );
+        assert_eq!(view.content_height(), bare.content_height());
+        assert_eq!(
+            view.document.max_width(view.editor),
+            bare.document.max_width(bare.editor),
+            "a postline adds no width"
+        );
+
+        // The tag is `TAG` wide and ends near the right edge. A press
+        // on the text at the left stays a press on the text.
+        let on_tag = press(&view, WIDTH, WIDTH - TAG * 0.5 - 20.0, &store);
+        let Some(EditorCommand::Postline { .. }) = &on_tag else {
+            panic!("a press on the postline answers its command");
+        };
+        assert!(!matches!(
+            press(&view, WIDTH, WIDTH - TAG - 80.0, &store),
+            Some(EditorCommand::Postline { .. })
+        ));
+        assert!(!matches!(
+            press(&view, WIDTH, 10.0, &store),
+            Some(EditorCommand::Postline { .. })
+        ));
+
+        // The command reaches the view, and the layout stays as it is.
+        assert!(!tag_pressed(&view));
+        imba::View::perform(&mut view, &mut store, ui, on_tag.expect("matched"), fx!());
+        assert!(tag_pressed(&view));
+        assert_eq!(
+            view.document.element_heights(view.editor),
+            bare.document.element_heights(bare.editor)
+        );
+    }
+
+    #[test]
+    fn a_postline_of_a_nested_syntax_belongs_to_its_document_line() {
+        // The nested syntax covers the second line, which starts at 6.
+        let mut nested = Markup::builder();
+        nested.push_postline(0..6, Postline::new(Tag { pressed: false }));
+        let mut markup = Markup::new();
+        markup.add_syntax(
+            6..17,
+            crate::markup::Syntax::new("nested", None, nested.finish()),
+        );
+        let ranges = |line: std::ops::Range<u32>| -> Vec<std::ops::Range<u32>> {
+            OverlaidMarkup::plain(&markup)
+                .postlines_of_line(line)
+                .into_iter()
+                .map(|interval| interval.range)
+                .collect()
+        };
+        assert_eq!(ranges(6..18), vec![6..12]);
+        assert!(ranges(0..6).is_empty());
+    }
+
+    #[test]
+    fn a_line_without_room_shows_no_postline() {
+        let store = imba::store::Store::new();
+        // The text of the first line leaves less than the least room.
+        let width = 90.0;
+        let (view, _) = tagged(width, &store);
+        let anywhere = (0..9).map(|step| step as f32 * 10.0 + 5.0);
+        assert!(anywhere
+            .map(|x| press(&view, width, x, &store))
+            .all(|command| !matches!(command, Some(EditorCommand::Postline { .. }))));
+    }
+}

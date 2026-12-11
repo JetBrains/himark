@@ -64,6 +64,10 @@ pub struct Markup {
     syntaxes: rpds::HashTrieMapSync<SyntaxId, Syntax>,
 
     has_inlays: bool,
+
+    /// Whether the structure lane holds a postline. The per-line
+    /// postline query of a frame skips a markup without one.
+    has_postlines: bool,
 }
 
 impl Markup {
@@ -332,6 +336,10 @@ pub(crate) enum Decoration {
     /// paid this variant's 48 bytes to carry a 2-byte `StyleId`.
     Inlay(Box<Inlay>),
 
+    /// The twin of an inlay that takes no room in the layout
+    /// (docs/editor/postline.md). Boxed for the reason above.
+    Postline(Box<Postline>),
+
     Alignment(crate::theme::TextAlignment),
 
     Syntax(SyntaxId),
@@ -345,7 +353,7 @@ impl Decoration {
     fn reaches_past_its_bytes(&self) -> bool {
         match self {
             Self::Styled { id, .. } => id.is_block(),
-            Self::Hidden | Self::Unhide => false,
+            Self::Hidden | Self::Unhide | Self::Postline(_) => false,
             Self::Inlay(_) | Self::Alignment(_) | Self::Syntax(_) => true,
         }
     }
@@ -598,6 +606,66 @@ pub struct Inlay {
     /// the fold strip that spans the whole pane (and, hosted above a
     /// split, both panes at once) while still scrolling with its line.
     pub(crate) overlay: Option<(imba::overlay::OverlayHost, InlayProjection)>,
+}
+
+/// A view at the right of a code line, in the room that the text of
+/// the line leaves (docs/editor/postline.md). The twin of an inlay:
+/// the same view contract, and no part in the layout. It adds no
+/// height and no width, and no line is shaped again for it.
+#[derive(Clone)]
+pub struct Postline {
+    view: Arc<dyn InlayView>,
+}
+
+impl Postline {
+    pub fn new<V>(view: V) -> Self
+    where
+        V: View + Clone + Send + Sync + 'static,
+        V::Command: Send + Sync + 'static,
+    {
+        Self {
+            view: Arc::new(PlainInlayView(view)),
+        }
+    }
+
+    pub fn view_as<V: 'static>(&self) -> Option<&V> {
+        self.view.as_any().downcast_ref::<V>()
+    }
+
+    pub(crate) fn layout<'a>(
+        &'a self,
+        arena: &'a Arena,
+        store: &'a Store,
+        ui: &'a UiCtx,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, InlayCommand> {
+        self.view.layout_view(arena, store, ui, constraints)
+    }
+
+    fn performed(
+        &self,
+        store: &mut Store,
+        ui: &UiCtx,
+        range: &Range<u32>,
+        command: InlayCommand,
+        fx: &mut imba::effect::Effects<'_, InlayCommand>,
+    ) -> Self {
+        let mut view = self.view.clone_view();
+        // A postline writes no text: the edit of the contract is not
+        // its to make.
+        let _ = view.perform_view(store, ui, range, command, fx);
+        Self {
+            view: Arc::from(view),
+        }
+    }
+}
+
+/// A postline with its key and its interval. The key addresses the
+/// view for a command, as the key of an inlay does.
+pub struct PostlineInterval<'a> {
+    pub key: InlayKey,
+    pub range: Range<u32>,
+    pub postline: &'a Postline,
 }
 
 pub(crate) trait InlayView: Send + Sync {
@@ -925,6 +993,7 @@ impl Markup {
             scope: MarkupScope::View,
             syntaxes: rpds::HashTrieMapSync::new_sync(),
             has_inlays: false,
+            has_postlines: false,
         }
     }
 
@@ -1037,7 +1106,7 @@ impl Decoration {
                 3u8.hash(&mut hasher);
                 alignment.hash(&mut hasher);
             }
-            Decoration::Inlay(_) | Decoration::Syntax(_) => return None,
+            Decoration::Inlay(_) | Decoration::Postline(_) | Decoration::Syntax(_) => return None,
         }
         Some(hasher.finish())
     }
@@ -1068,7 +1137,11 @@ pub fn set_diff(old: Option<&Markup>, new: &Markup) -> Vec<Range<u32>> {
     let mut always: Vec<Range<u32>> = Vec::new();
     let empty = Markup::empty();
     for (markup, sign) in [(old.unwrap_or(empty), 1i32), (new, -1i32)] {
-        for entry in markup.query(0..u32::MAX, Order::Ascending) {
+        // A postline shapes no text: its change damages no line.
+        let shaping = markup
+            .query(0..u32::MAX, Order::Ascending)
+            .filter(|entry| !matches!(entry.value, Decoration::Postline(_)));
+        for entry in shaping {
             let fingerprint = match &entry.value {
                 Decoration::Inlay(_) => {
                     use std::hash::{Hash, Hasher};
@@ -1339,7 +1412,7 @@ fn classify_line_marks<'a, 'm>(
                         }
                     }
                 }
-                Decoration::Syntax(_) => {}
+                Decoration::Syntax(_) | Decoration::Postline(_) => {}
             }
         }
         hidden.extend(candidates.into_iter().filter_map(|(absolute, rebased)| {
@@ -1354,6 +1427,20 @@ fn classify_line_marks<'a, 'm>(
 }
 
 impl<'e, 'a> OverlaidMarkup<'e, 'a> {
+    /// The postlines of a line, in the merge order of the markups:
+    /// each one whose interval starts inside `line`. One query of
+    /// the structure lane per markup that holds a postline.
+    pub fn postlines_of_line(&self, line: Range<u32>) -> Vec<PostlineInterval<'a>> {
+        std::iter::once((MarkupLayer::Syntax, self.document))
+            .chain(
+                self.extras
+                    .iter()
+                    .map(|(id, markup)| (MarkupLayer::Markup(*id), *markup)),
+            )
+            .flat_map(|(layer, markup)| markup.postlines_of_line(0, line.clone(), layer))
+            .collect()
+    }
+
     pub(crate) fn has_inlays(&self) -> bool {
         self.document.has_inlays() || self.extras.iter().any(|(_, markup)| markup.has_inlays())
     }
@@ -1585,6 +1672,85 @@ impl Markup {
             })
     }
 
+    /// The postlines whose interval starts inside `line`, of this
+    /// markup and of the nested syntaxes that the line touches.
+    /// `base` is the document offset of this markup.
+    fn postlines_of_line(
+        &self,
+        base: u32,
+        line: Range<u32>,
+        layer: MarkupLayer,
+    ) -> Vec<PostlineInterval<'_>> {
+        match self.has_postlines && line.end > base {
+            true => {
+                let local = line.start.saturating_sub(base)..line.end - base;
+                self.shape
+                    .query(local.clone(), Order::Ascending)
+                    .flat_map(|interval| match interval.value {
+                        Decoration::Postline(postline)
+                            if local.contains(&interval.range.start) =>
+                        {
+                            vec![PostlineInterval {
+                                key: InlayKey {
+                                    layer,
+                                    key: *interval.key,
+                                },
+                                range: interval.range.start.saturating_add(base)
+                                    ..interval.range.end.saturating_add(base),
+                                postline,
+                            }]
+                        }
+                        Decoration::Syntax(id) => self
+                            .syntaxes
+                            .get(id)
+                            .map(|syntax| {
+                                syntax.markup.postlines_of_line(
+                                    base.saturating_add(interval.range.start),
+                                    line.clone(),
+                                    MarkupLayer::Syntax,
+                                )
+                            })
+                            .unwrap_or_default(),
+                        _ => Vec::new(),
+                    })
+                    .collect()
+            }
+            false => Vec::new(),
+        }
+    }
+
+    /// The postline of the key takes the command: the markup holds
+    /// the view that the command made. A key of no postline changes
+    /// nothing.
+    pub(crate) fn perform_postline(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        key: IntervalId,
+        command: InlayCommand,
+        fx: &mut imba::effect::Effects<'_, InlayCommand>,
+    ) {
+        let held = self
+            .shape
+            .find_by_id(&key)
+            .and_then(|interval| match interval.value {
+                Decoration::Postline(postline) => {
+                    Some((interval.range.clone(), (**postline).clone()))
+                }
+                _ => None,
+            });
+        if let Some((range, postline)) = held {
+            let performed = postline.performed(store, ui, &range, command, fx);
+            self.shape.insert([Interval {
+                range,
+                greedy_left: false,
+                greedy_right: false,
+                key,
+                value: Decoration::Postline(Box::new(performed)),
+            }]);
+        }
+    }
+
     pub(crate) fn push_inlay(&mut self, range: Range<u32>, inlay: Inlay) -> IntervalId {
         let key = self.mint();
         self.replace_inlay(key, range, inlay);
@@ -1653,6 +1819,7 @@ impl Markup {
         let key = self.mint();
         let state = SyntaxId(key.0 as u64);
         self.has_inlays = self.has_inlays || syntax.markup.has_inlays;
+        self.has_postlines = self.has_postlines || syntax.markup.has_postlines;
         self.syntaxes.insert_mut(state, syntax);
         self.shape.insert([intervals::Interval {
             range,
@@ -1692,6 +1859,7 @@ impl Markup {
         }
 
         self.has_inlays = self.has_inlays || syntax.markup.has_inlays;
+        self.has_postlines = self.has_postlines || syntax.markup.has_postlines;
         self.syntaxes.insert_mut(key, syntax);
         true
     }
@@ -1737,6 +1905,7 @@ impl Markup {
                 Some((state, payload)) => {
                     inherited.insert(state.0);
                     self.has_inlays = self.has_inlays || payload.markup.has_inlays;
+                    self.has_postlines = self.has_postlines || payload.markup.has_postlines;
                     self.syntaxes.insert_mut(state, payload.clone());
                     state
                 }
@@ -2053,6 +2222,8 @@ impl Markup {
             .intervals
             .into_iter()
             .map(|mut interval| {
+                self.has_postlines =
+                    self.has_postlines || matches!(interval.value, Decoration::Postline(_));
                 if let Decoration::Inlay(inlay) = &mut interval.value {
                     self.has_inlays = true;
 
@@ -2172,6 +2343,11 @@ impl MarkupBuilder {
         });
     }
 
+    /// A postline for the line that holds the start of `range`.
+    pub fn push_postline(&mut self, range: Range<u32>, postline: Postline) {
+        self.push(range, Decoration::Postline(Box::new(postline)));
+    }
+
     pub fn push_hidden(&mut self, range: Range<u32>) {
         self.push(range, Decoration::Hidden);
     }
@@ -2215,12 +2391,17 @@ impl MarkupBuilder {
             .intervals
             .iter()
             .any(|interval| matches!(interval.value, Decoration::Inlay(_)));
+        let has_postlines = self
+            .intervals
+            .iter()
+            .any(|interval| matches!(interval.value, Decoration::Postline(_)));
         let mut markup = Markup {
             styles: Intervals::keyless(),
             shape: Intervals::new(),
             next_key: self.next_key,
             scope: MarkupScope::View,
             has_inlays,
+            has_postlines,
             syntaxes: rpds::HashTrieMapSync::new_sync(),
         };
         markup.insert_split(self.intervals);

@@ -239,6 +239,19 @@ pub struct HoverView {
 }
 
 impl HoverView {
+    /// A card of plain text: no syntax, the lines wrap at the width of
+    /// the card. For a message that is not markdown, such as the text
+    /// of a diagnostic.
+    pub fn plain(store: &Store, text: &str, ui: &UiCtx, theme: &crate::theme::Theme) -> Self {
+        let document = Document::new(
+            text::text::Text::from_string_exact(text),
+            crate::markup::Markup::new(),
+        );
+        Self {
+            view: crate::editor_view::EditorView::complete(document, CARD_WIDTH, store, ui, theme),
+        }
+    }
+
     fn build(store: &Store, markdown: &str, ui: &UiCtx, theme: &crate::theme::Theme) -> Self {
         let text = text::text::Text::from_string_exact(markdown);
         let document = match crate::env::Parsers::of(store) {

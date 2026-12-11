@@ -31,8 +31,11 @@ pub struct Syntax {
 
 // The payload, in Decoration:
 Styled(StyleId) | Hidden | Unhide | Inlay(Inlay)
-| Alignment(TextAlignment) | Syntax(SyntaxId)
+| Postline(Postline) | Alignment(TextAlignment) | Syntax(SyntaxId)
 ```
+
+`Postline` is the twin of `Inlay` that takes no part in the layout:
+a view at the right of a line (docs/editor/postline.md).
 
 **Two lanes, one write door.** Every insert routes by variant
 (`insert_split`): `Styled` into `styles`, everything else into

@@ -172,6 +172,13 @@ pub enum EditorCommand {
     /// The animation clock while the hover rests toward its ask.
     Tick(imba::anim::AnimationClock),
 
+    /// A command of the view of a postline (docs/editor/postline.md).
+    /// The key addresses the postline in its markup.
+    Postline {
+        key: crate::markup::InlayKey,
+        command: InlayCommand,
+    },
+
     Find(crate::find::FindCommand),
     Completion(crate::completion::CompletionCommand),
     HoverFound(crate::hover::HoverFound),
@@ -222,6 +229,7 @@ impl std::fmt::Display for EditorCommand {
             EditorCommand::ApplyEnrichment(_) => out.write_str("enrich"),
             EditorCommand::ApplyScrollStripes(_) => out.write_str("scroll stripes"),
             EditorCommand::Inlay { command, .. } => command.fmt(out),
+            EditorCommand::Postline { command, .. } => command.fmt(out),
             EditorCommand::Dynamic { id, .. } => out.write_str(id),
             EditorCommand::InsertText { .. } => out.write_str("insert text"),
             EditorCommand::Enter { .. } => out.write_str("enter"),
@@ -803,6 +811,92 @@ impl EditorView {
     }
 }
 
+/// The horizontal frame of the postlines, in the coordinates of the
+/// editor box: where the text column starts (it moves with the pan),
+/// and the visible box of the text.
+#[derive(Clone, Copy)]
+struct PostlineBox {
+    text_left: f32,
+    left: f32,
+    right: f32,
+}
+
+/// The room between the text of a line and its postline, the least
+/// room a postline takes, and its distance from the right edge. Each
+/// is a factor of the height of the row.
+const POSTLINE_GAP: f32 = 1.0;
+const POSTLINE_LEAST: f32 = 3.0;
+const POSTLINE_MARGIN: f32 = 0.5;
+
+impl EditorView {
+    /// Places the postlines of the visible lines
+    /// (docs/editor/postline.md). A postline stands on the last row
+    /// of its line, against the right edge, in the room that the text
+    /// leaves. Several postlines of one line stand side by side from
+    /// the right, in the merge order of their markups. A postline
+    /// with too little room is not placed. Nothing here writes to the
+    /// layout: the cost is one interval query per visible line.
+    fn place_postlines<'a>(
+        &'a self,
+        editor_id: crate::editor::EditorId,
+        arena: &'a Arena,
+        store: &'a Store,
+        ui: &'a UiCtx,
+        root: &mut Container<'a, EditorCommand>,
+        data: &crate::viewport::EditorViewport,
+        frame: PostlineBox,
+    ) {
+        let theme = &crate::env::Themes::of(store);
+        let document: &'a Document = &self.document;
+        let extras = document.extras_keyed(editor_id);
+        let markups = crate::markup::OverlaidMarkup::new(document.markup(), &extras);
+        let lines = data
+            .lines
+            .iter()
+            .filter(|line| !line.inlays.instead_covered)
+            .map(|line| {
+                let range = line.byte_start..line.byte_end;
+                (line, markups.postlines_of_line(range.clone()), range)
+            })
+            .filter(|(_, postlines, _)| !postlines.is_empty());
+        for (line, postlines, range) in lines {
+            let shaped = line.shaped.clone().unwrap_or_else(|| {
+                positioner_line(document, editor_id, range.clone(), store, ui, theme)
+            });
+            let text_end = crate::caret_ops::line_end_before_newline(document.text(), range);
+            let (text_right, row_top, row_height) = shaped.caret_geometry(text_end);
+            let left = (frame.text_left + text_right + row_height * POSTLINE_GAP).max(frame.left);
+            let right = frame.right - row_height * POSTLINE_MARGIN;
+            postlines.into_iter().fold(right, |right, interval| {
+                let room = right - left;
+                match room >= row_height * POSTLINE_LEAST {
+                    true => {
+                        let key = interval.key;
+                        let widget = interval.postline.layout(
+                            arena,
+                            store,
+                            ui,
+                            Constraints {
+                                min: Size::default(),
+                                max: Size::new(room, row_height),
+                            },
+                        );
+                        let size = widget.size();
+                        let x = right - size.width;
+                        root.place(
+                            x,
+                            line.text_top + row_top + (row_height - size.height).max(0.0) * 0.5,
+                            widget.map(move |command| EditorCommand::Postline { key, command }),
+                        );
+                        x - row_height * POSTLINE_MARGIN
+                    }
+                    false => right,
+                }
+            });
+        }
+    }
+}
+
 /// The inlay positioner cache, an env slot on the warm `UiCtx`. The
 /// positioner is a line shaped ONLY to answer byte→x questions for
 /// anchored inlays, and those answers don't depend on the scroll
@@ -1154,6 +1248,30 @@ impl View for EditorView {
                             .map(EditorCommand::Find),
                     );
                 }
+
+                // The postlines stand in the VISIBLE box of the text,
+                // over the core: a horizontal pan moves the text
+                // under them and never moves them out of sight. The
+                // box of this frame bounds a wrapped core too: its
+                // wrap width follows the box one frame late.
+                self.place_postlines(
+                    editor_id,
+                    arena,
+                    store,
+                    ui,
+                    &mut root,
+                    &data,
+                    PostlineBox {
+                        text_left: gutter - scroll_x,
+                        left: gutter,
+                        right: gutter
+                            + match softwrap {
+                                true => core_size.width.min(target_width),
+                                false => target_width,
+                            }
+                            .max(0.0),
+                    },
+                );
 
                 let popup_origin = gfx::Point::new(gutter - scroll_x, 0.0);
                 let mut popups = self.assist_overlays(arena, store, ui, popup_origin);

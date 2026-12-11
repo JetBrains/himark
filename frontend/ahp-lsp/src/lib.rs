@@ -7,6 +7,7 @@
 pub use editor::completion::{Completion, CompletionEffect, CompletionItem};
 pub use editor::hover::{HoverEffect, HoverInfo};
 
+pub mod diagnostic_postline;
 pub mod diagnostics;
 pub mod enrich;
 pub mod reload;

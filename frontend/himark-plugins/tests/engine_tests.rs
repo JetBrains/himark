@@ -9016,7 +9016,65 @@ fn published_diagnostics_squiggle_the_open_document() {
     };
     let squiggled = snapshot(&mut engine, &mut surface);
     let again = snapshot(&mut engine, &mut surface);
+    if let Some(path) = std::env::var_os("HIMARK_TEST_POSTLINE_PNG") {
+        std::fs::write(path, &squiggled).expect("the frame written");
+    }
     assert_eq!(squiggled, again, "back-to-back frames are deterministic");
+
+    // The diagnostic also stands beside its line as a postline
+    // (docs/editor/postline.md). A press on the pill opens the card
+    // with the full message, and a press elsewhere closes it.
+    let postline = |engine: &HimarkEngine| -> Option<(String, bool)> {
+        let id = documents::OpenDocuments::by_location(
+            engine.store(),
+            engine.sole_documents(),
+            &file,
+        )?;
+        let document =
+            documents::OpenDocuments::document_ref(engine.store(), engine.sole_documents(), id)?;
+        let markup = document.feature_markup(ahp_lsp::diagnostics::diagnostics_markup())?;
+        editor::markup::OverlaidMarkup::plain(markup)
+            .postlines_of_line(0..u32::MAX)
+            .first()
+            .and_then(|interval| {
+                interval
+                    .postline
+                    .view_as::<ahp_lsp::diagnostic_postline::DiagnosticPostline>()
+            })
+            .map(|view| (view.brief().to_owned(), view.open()))
+    };
+    let (brief, open) = postline(&engine).expect("the postline of the diagnosed line");
+    assert!(brief.starts_with('v'), "the message of the fake server: {brief}");
+    assert!(!open);
+    let (_, y, _, h) = engine
+        .with_ime_client(
+            himark::bridge::ViewBridgeId::from_raw(engine.sole_window().raw()),
+            |client| client.first_rect(0, 1),
+        )
+        .expect("focused editor")
+        .expect("the first line is on screen");
+    // The pill stands against the right edge of the pane; its exact
+    // left edge depends on the fonts, so the press walks in from the
+    // right until the card opens.
+    let pressed_at = (0..40).map(|step| 890.0 - step as f32 * 10.0).find(|x| {
+        let _ = engine.mouse_down(window, *x, y + h * 0.5, 0, 1);
+        let _ = engine.mouse_up(window, *x, y + h * 0.5);
+        settle(&mut engine);
+        postline(&engine).is_some_and(|(_, open)| open)
+    });
+    assert!(pressed_at.is_some(), "a press on the pill opens the card");
+    if let Some(path) = std::env::var_os("HIMARK_TEST_POSTLINE_CARD_PNG") {
+        let frame = snapshot(&mut engine, &mut surface);
+        std::fs::write(path, &frame).expect("the frame written");
+    }
+    let _ = engine.mouse_down(window, 450.0, 650.0, 0, 1);
+    let _ = engine.mouse_up(window, 450.0, 650.0);
+    settle(&mut engine);
+    assert_eq!(
+        postline(&engine).map(|(_, open)| open),
+        Some(false),
+        "a press outside the card closes it"
+    );
 
     struct Clear(
         imba::store::Id<documents::OpenDocuments>,

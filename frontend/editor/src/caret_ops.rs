@@ -467,7 +467,7 @@ fn bulk_replace(
     )
 }
 
-fn line_end_before_newline(text: &Text, line: Range<u32>) -> u32 {
+pub(crate) fn line_end_before_newline(text: &Text, line: Range<u32>) -> u32 {
     if line.end == line.start {
         return line.end;
     }

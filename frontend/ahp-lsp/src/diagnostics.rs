@@ -569,42 +569,141 @@ fn apply(
     OpenDocuments::put_document(store, row.documents, document_id, document);
 }
 
-/// One resource's squiggles against the CURRENT text: a severity-
-/// styled span per diagnostic, positions converted from utf-8
-/// line/character (ahp-lsp.md §4) and clamped.
+/// One diagnostic against the CURRENT text: its bytes, and the line
+/// of its start as the server counts it.
+struct Placed<'d> {
+    range: std::ops::Range<u32>,
+    line: u32,
+    diagnostic: &'d serde_json::Value,
+}
+
+/// The marks of one resource against the CURRENT text: a severity-
+/// styled span per diagnostic, and one postline per line with a
+/// diagnostic (docs/editor/postline.md). Positions are converted from
+/// utf-8 line/character (ahp-lsp.md §4) and clamped.
 fn squiggle_markup(
     document: &editor::document::Document,
     published: Option<&PublishedDiagnostics>,
 ) -> Markup {
-    let mut builder = Markup::builder();
-    if let Some(published) = published {
-        let mut view = document.text().view();
-        let len = view.byte_count();
-        for diagnostic in &published.diagnostics {
-            let Some((start, end)) = lsp_range(diagnostic) else {
-                continue;
-            };
+    let mut view = document.text().view();
+    let len = view.byte_count();
+    let placed: Vec<Placed<'_>> = published
+        .into_iter()
+        .flat_map(|published| published.diagnostics.iter())
+        .filter_map(|diagnostic| {
+            let (start, end) = lsp_range(diagnostic)?;
+            let line = start.line;
             let start = documents::text_ext::offset_at(&mut view, start).min(len);
-            let mut end = documents::text_ext::offset_at(&mut view, end).min(len);
-            // An empty range still squiggles SOMETHING: widen to the
-            // next character, the LSP clients' convention.
-            while end <= start && end < len {
-                end += 1;
-                while end < len && !view.is_char_boundary(end) {
-                    end += 1;
-                }
-            }
-            if start >= end {
-                continue;
-            }
-            builder.push_styled(
-                start as u32..end as u32,
-                severity_style(diagnostic),
-                editor::markup::StyleWeight::OVERLAY,
-            );
-        }
+            let end = documents::text_ext::offset_at(&mut view, end).min(len);
+            let end = widened(&mut view, start, end, len);
+            (start < end).then(|| Placed {
+                range: start as u32..end as u32,
+                line,
+                diagnostic,
+            })
+        })
+        .collect();
+    let mut builder = Markup::builder();
+    for placed in &placed {
+        builder.push_styled(
+            placed.range.clone(),
+            severity_style(placed.diagnostic),
+            editor::markup::StyleWeight::OVERLAY,
+        );
+    }
+    for (range, postline) in postlines(&placed) {
+        builder.push_postline(range, editor::markup::Postline::new(postline));
     }
     builder.finish()
+}
+
+/// An empty range still squiggles SOMETHING: the end moves to the
+/// next character, the LSP clients' convention.
+fn widened(
+    view: &mut text::text_view::TextView,
+    start: usize,
+    end: usize,
+    len: usize,
+) -> usize {
+    match end <= start && end < len {
+        true => (end + 1..len)
+            .find(|at| view.is_char_boundary(*at))
+            .unwrap_or(len),
+        false => end,
+    }
+}
+
+/// One postline per line: the gravest diagnostic of the line gives
+/// the severity, the brief text and the interval. The card holds the
+/// full text of every diagnostic of the line.
+fn postlines(
+    placed: &[Placed<'_>],
+) -> Vec<(
+    std::ops::Range<u32>,
+    crate::diagnostic_postline::DiagnosticPostline,
+)> {
+    let lines = placed.iter().fold(
+        std::collections::BTreeMap::<u32, Vec<&Placed<'_>>>::new(),
+        |mut lines, placed| {
+            lines.entry(placed.line).or_default().push(placed);
+            lines
+        },
+    );
+    lines
+        .into_values()
+        .filter_map(|line| {
+            let gravest = line
+                .iter()
+                .min_by_key(|placed| severity_rank(placed.diagnostic))?;
+            let full = line
+                .iter()
+                .map(|placed| full_text(placed.diagnostic))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let brief = message(gravest.diagnostic)
+                .lines()
+                .map(str::trim)
+                .find(|text| !text.is_empty())
+                .unwrap_or_default();
+            Some((
+                gravest.range.clone(),
+                crate::diagnostic_postline::DiagnosticPostline::new(
+                    severity_style(gravest.diagnostic),
+                    brief,
+                    line.len() - 1,
+                    &full,
+                ),
+            ))
+        })
+        .collect()
+}
+
+fn message(diagnostic: &serde_json::Value) -> &str {
+    diagnostic["message"].as_str().unwrap_or_default()
+}
+
+/// The message, then the source and the code of the diagnostic on a
+/// line of their own when the server names one.
+fn full_text(diagnostic: &serde_json::Value) -> String {
+    let code = match &diagnostic["code"] {
+        serde_json::Value::String(code) => Some(code.clone()),
+        serde_json::Value::Number(code) => Some(code.to_string()),
+        _ => None,
+    };
+    let origin = [diagnostic["source"].as_str().map(str::to_owned), code]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match origin.is_empty() {
+        true => message(diagnostic).to_owned(),
+        false => format!("{}\n{origin}", message(diagnostic)),
+    }
+}
+
+/// 1 is an error and 4 a hint; the LSP default reads as an error.
+fn severity_rank(diagnostic: &serde_json::Value) -> u64 {
+    diagnostic["severity"].as_u64().unwrap_or(1)
 }
 
 fn lsp_range(diagnostic: &serde_json::Value) -> Option<(LineCol, LineCol)> {
@@ -685,6 +784,59 @@ mod tests {
                 (line1 + 8..line1 + 9, StyleId::DiagnosticHint),
             ]
         );
+    }
+
+    #[test]
+    fn a_line_gets_one_postline_of_its_gravest_diagnostic() {
+        let text = text::text::Text::from_string_exact("fn main() {}\nlet x = 1;\n");
+        let document = editor::document::Document::new(text, Markup::new());
+        let mut hint = diagnostic(((1, 4), (1, 5)), Some(4));
+        hint["message"] = "unused".into();
+        let mut error = diagnostic(((1, 8), (1, 9)), Some(1));
+        error["message"] = "\n  mismatched types\nexpected u8".into();
+        error["source"] = "rustc".into();
+        error["code"] = "E0308".into();
+        let published = PublishedDiagnostics {
+            version: None,
+            diagnostics: vec![hint, error, diagnostic(((0, 3), (0, 7)), Some(2))],
+        };
+        let markup = squiggle_markup(&document, Some(&published));
+        let overlaid = editor::markup::OverlaidMarkup::plain(&markup);
+        let of_line = |line: std::ops::Range<u32>| -> Vec<(std::ops::Range<u32>, String, usize, String)> {
+            overlaid
+                .postlines_of_line(line)
+                .into_iter()
+                .map(|interval| {
+                    let view = interval
+                        .postline
+                        .view_as::<crate::diagnostic_postline::DiagnosticPostline>()
+                        .expect("the diagnostic postline");
+                    (
+                        interval.range,
+                        view.brief().to_owned(),
+                        view.more(),
+                        view.full().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            of_line(0..13),
+            vec![(3..7, "boom".to_owned(), 0, "boom".to_owned())]
+        );
+        // The error wins over the hint that stands before it.
+        assert_eq!(
+            of_line(13..24),
+            vec![(
+                21..22,
+                "mismatched types".to_owned(),
+                1,
+                "unused\n\n\n  mismatched types\nexpected u8\nrustc E0308".to_owned()
+            )]
+        );
+        // The postlines damage no line: the squiggles alone decide.
+        let spans_only = editor::markup::set_diff(None, &markup);
+        assert_eq!(spans_only.len(), 3, "{spans_only:?}");
     }
 
     #[test]

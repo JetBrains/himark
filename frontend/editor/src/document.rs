@@ -1604,6 +1604,10 @@ impl Document {
                 }
             }
 
+            EditorCommand::Postline { key, command } => {
+                self.perform_postline(store, ui, key, command, fx)
+            }
+
             EditorCommand::ApplyRepair(repaired) => {
                 let mut moved = false;
                 for item in repaired {
@@ -2766,6 +2770,30 @@ impl Document {
                 ui,
                 theme,
                 fx,
+            );
+        }
+    }
+
+    /// The view of a postline takes a command
+    /// (docs/editor/postline.md). The markup holds the new view. No
+    /// focus moves and no line is laid again: a postline takes no
+    /// part in the layout.
+    fn perform_postline(
+        &mut self,
+        store: &mut Store,
+        ui: &imba::ui::UiCtx,
+        key: InlayKey,
+        command: InlayCommand,
+        fx: &mut EditorEffects<'_>,
+    ) {
+        if self.markup_of(key.layer).is_some() {
+            fx.scope(
+                move |command| EditorCommand::Postline { key, command },
+                |fx| {
+                    self.with_markup_mut(key.layer, |markup| {
+                        markup.perform_postline(store, ui, key.key, command, fx)
+                    })
+                },
             );
         }
     }
