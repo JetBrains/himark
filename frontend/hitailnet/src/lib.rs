@@ -49,6 +49,11 @@ struct SavedHost {
     /// add it again, never registered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     retired: bool,
+    /// The identity the row had answered when it was retired —
+    /// what a revival checks before seating it again. Absent on
+    /// rows retired unheard (a dead enrollment) or by older builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<String>,
 }
 
 /// The data root: the shell's choice, threaded from `himark_create`;
@@ -125,17 +130,18 @@ pub fn install(
     let (connect, connect_requests) = tokio::sync::mpsc::unbounded_channel::<()>();
     // A row the catalog retired (one identity, two roads) is marked
     // in the saved list so the next boot does not dial it.
-    let (retire, retirements) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (retire, retirements) = tokio::sync::mpsc::unbounded_channel::<(String, Option<String>)>();
     app.with_store(|store| {
         ahp_session::session::state::HostRetiredHooks::install(
             store,
-            Arc::new(move |store, id| {
+            Arc::new(move |store, id, identity| {
                 if let Some(url) = hiahp::higent::flows::HostUrls::url_of(store, id) {
-                    let _ = retire.send(url);
+                    let _ = retire.send((url, identity.map(str::to_owned)));
                 }
             }),
         );
     });
+    let (revive, revivals) = tokio::sync::mpsc::unbounded_channel::<String>();
     let resume = {
         let connector = Arc::clone(&tailnet_connector);
         let runtime = app.runtime();
@@ -173,6 +179,8 @@ pub fn install(
         connect_requests,
         connect_requested: false,
         retirements,
+        revive,
+        revivals,
     };
     app.runtime().spawn(scanner.run());
 }
@@ -190,7 +198,11 @@ struct Scanner {
     published: TailnetState,
     connect_requests: tokio::sync::mpsc::UnboundedReceiver<()>,
     connect_requested: bool,
-    retirements: tokio::sync::mpsc::UnboundedReceiver<String>,
+    retirements: tokio::sync::mpsc::UnboundedReceiver<(String, Option<String>)>,
+    /// A retired row seated again (`HostRevived`) answers here, so
+    /// the saved list stops calling it retired.
+    revive: tokio::sync::mpsc::UnboundedSender<String>,
+    revivals: tokio::sync::mpsc::UnboundedReceiver<String>,
 }
 
 impl Scanner {
@@ -280,19 +292,28 @@ impl Scanner {
     /// scans nor the next boot seat them again.
     fn mark_retired(&mut self) {
         let mut changed = false;
-        while let Ok(url) = self.retirements.try_recv() {
+        while let Ok(url) = self.revivals.try_recv() {
+            if let Some(host) = self.saved.iter_mut().find(|host| host.url == url) {
+                changed |= host.retired;
+                host.retired = false;
+            }
+        }
+        while let Ok((url, identity)) = self.retirements.try_recv() {
             self.known.insert(url.clone());
             match self.saved.iter_mut().find(|host| host.url == url) {
-                Some(host) if !host.retired => {
+                Some(host) => {
+                    changed |= !host.retired || (identity.is_some() && host.identity != identity);
                     host.retired = true;
-                    changed = true;
+                    if identity.is_some() {
+                        host.identity = identity;
+                    }
                 }
-                Some(_) => {}
                 None => {
                     self.saved.push(SavedHost {
                         name: url.clone(),
                         url,
                         retired: true,
+                        identity,
                     });
                     changed = true;
                 }
@@ -315,6 +336,7 @@ impl Scanner {
                     name: label.clone(),
                     url: url.clone(),
                     retired: false,
+                    identity: None,
                 });
                 save(&self.root, &self.saved);
                 tracing::info!(target: "tailnet_hosts", %label, %url, "discovered");
@@ -332,8 +354,46 @@ impl Scanner {
                 // A known host came back — nudge the Failed rows,
                 // which never retry on their own.
                 wake_failed_rows = true;
+                // …and a RETIRED one gets a second hearing: the row
+                // it lost to may be the road that died since (the
+                // host re-enrolled, the old device lingers offline).
+                if let Some(host) = self
+                    .saved
+                    .iter()
+                    .find(|host| host.url == url && host.retired)
+                {
+                    self.poster
+                        .post(AppCommand::Verb(imba::command::Verb::Dynamic(Arc::new(
+                            HostRevived {
+                                seat: HostDiscovered {
+                                    name: host.name.clone(),
+                                    url: url.clone(),
+                                    runtime: self.runtime.clone(),
+                                    connector: Arc::clone(&self.connector),
+                                    clients: Arc::clone(&self.clients),
+                                },
+                                identity: host.identity.clone(),
+                                revived: self.revive.clone(),
+                            },
+                        ))));
+                }
             }
             self.online.insert(url, peer.online);
+        }
+        // The rows the tailnet itself calls dead leave: they would
+        // sit "offline" forever beside the live row of the very same
+        // machine. Retired, not forgotten — online again, they get
+        // the hearing above.
+        for url in dead_rows(status, &self.saved) {
+            tracing::info!(target: "tailnet_hosts", %url, "dead enrollment: retiring the row");
+            if let Some(host) = self.saved.iter_mut().find(|host| host.url == url) {
+                host.retired = true;
+            }
+            save(&self.root, &self.saved);
+            self.poster
+                .post(AppCommand::Verb(imba::command::Verb::Dynamic(Arc::new(
+                    HostGone { url },
+                ))));
         }
         if wake_failed_rows {
             self.poster
@@ -360,6 +420,126 @@ fn candidate(peer: &tailnet::NodeStatus) -> Option<(String, String)> {
         .unwrap_or(&peer.host_name)
         .to_owned();
     Some((label, url))
+}
+
+/// The live saved rows whose device is dead by the tailnet's own
+/// account: GONE from the netmap (removed in the console, expired
+/// away), or offline under a hostname an ONLINE peer now carries — a
+/// superseded enrollment (the host lost its node state and joined
+/// again; the control plane names the newcomer `…-1`). Only names
+/// inside this tailnet are judged, and only against a netmap that
+/// lists somebody.
+fn dead_rows(status: &tailnet::Status, saved: &[SavedHost]) -> Vec<String> {
+    let Some(suffix) = status
+        .self_node
+        .as_ref()
+        .and_then(|own| own.dns_name.trim_end_matches('.').split_once('.'))
+        .map(|(_, tailnet)| format!(".{tailnet}:7297/"))
+    else {
+        return Vec::new();
+    };
+    if status.peers.is_empty() {
+        return Vec::new();
+    }
+    let peers: HashMap<String, &tailnet::NodeStatus> = status
+        .agent_host_peers()
+        .filter_map(|peer| Some((candidate(peer)?.1, peer)))
+        .collect();
+    saved
+        .iter()
+        .filter(|host| !host.retired && host.url.ends_with(&suffix))
+        .filter(|host| match peers.get(&host.url) {
+            None => true,
+            Some(peer) => {
+                !peer.online
+                    && peers
+                        .values()
+                        .any(|other| other.online && other.host_name == peer.host_name)
+            }
+        })
+        .map(|host| host.url.clone())
+        .collect()
+}
+
+/// A dead enrollment's row leaves the catalog (the retire hook
+/// reports back, which is harmless: the scanner marked it already).
+struct HostGone {
+    url: String,
+}
+
+impl imba::command::DynamicCommand for HostGone {
+    fn id(&self) -> &'static str {
+        "tailnet.host-gone"
+    }
+
+    fn name(&self) -> String {
+        format!("Tailnet host gone: {}", self.url)
+    }
+
+    fn perform(
+        &self,
+        store: &mut imba::store::Store,
+        _ui: &imba::ui::UiCtx,
+        _fx: &mut imba::command::Fx<'_>,
+    ) {
+        if let Some(id) = hiahp::higent::flows::HostUrls::host_at(store, &self.url) {
+            ahp_session::session::state::Hosts::retire(store, id);
+        }
+    }
+}
+
+/// A retired row whose device is online again asks for its seat
+/// back. It stays retired while the identity it lost over is held
+/// by a row that still stands for the host — the local one (the
+/// socket road), or a connected one. Otherwise it is seated and
+/// dialed; should it answer a live twin after all, the catalog
+/// retires it once more.
+struct HostRevived {
+    seat: HostDiscovered,
+    identity: Option<String>,
+    revived: tokio::sync::mpsc::UnboundedSender<String>,
+}
+
+impl imba::command::DynamicCommand for HostRevived {
+    fn id(&self) -> &'static str {
+        "tailnet.host-revived"
+    }
+
+    fn name(&self) -> String {
+        format!("Tailnet host back: {}", self.seat.name)
+    }
+
+    fn perform(
+        &self,
+        store: &mut imba::store::Store,
+        ui: &imba::ui::UiCtx,
+        fx: &mut imba::command::Fx<'_>,
+    ) {
+        use ahp_session::session::state::{HostStatus, Hosts};
+        let local = store
+            .get::<ahp_wire::client::LocalHost>()
+            .and_then(|local| local.0);
+        let held = self.identity.is_some()
+            && Hosts::list(store).into_iter().any(|(id, host)| {
+                host.identity == self.identity
+                    && (Some(id) == local || matches!(host.status, HostStatus::Connected))
+            });
+        if held {
+            return;
+        }
+        match hiahp::higent::flows::HostUrls::host_at(store, &self.seat.url) {
+            // Retired in THIS run: the seat is still minted, only
+            // the row left.
+            Some(id) if Hosts::host(store, id).is_none() => {
+                ahp_session::session::agents::Agents::seed(store, id, self.seat.name.clone());
+                Hosts::install_uris(store, id, Arc::new(ahp_wire::uris::FileUris));
+            }
+            Some(_) => return,
+            None => imba::command::DynamicCommand::perform(&self.seat, store, ui, fx),
+        }
+        tracing::info!(target: "tailnet_hosts", url = %self.seat.url, "retired row revived");
+        let _ = self.revived.send(self.seat.url.clone());
+    }
 }
 
 /// The scanner's state landing: writes the component the faces read
@@ -481,6 +661,46 @@ mod tests {
             back.matches("retired").count(),
             1,
             "the flag prints only when set"
+        );
+    }
+
+    /// The 2026-12-11 shape: a host re-enrolled, so its old device
+    /// lingers offline under the hostname the live `-1` device
+    /// carries; a third device left the tailnet outright. Both dead
+    /// rows go; the live one, a merely-offline one, a retired one
+    /// and a name outside this tailnet stay.
+    #[test]
+    fn dead_enrollments_are_told_from_hosts_that_are_merely_off() {
+        let status: tailnet::Status = serde_json::from_value(serde_json::json!({
+            "BackendState": "Running",
+            "Self": {"HostName": "himark-client-desk", "DNSName": "himark-client-desk.tail1.ts.net.", "UserID": 1, "Online": true},
+            "Peer": {
+                "old": {"HostName": "himark-mbp", "DNSName": "himark-mbp.tail1.ts.net.", "UserID": 1, "Online": false},
+                "new": {"HostName": "himark-mbp", "DNSName": "himark-mbp-1.tail1.ts.net.", "UserID": 1, "Online": true},
+                "nap": {"HostName": "himark-mini", "DNSName": "himark-mini.tail1.ts.net.", "UserID": 1, "Online": false}
+            }
+        }))
+        .expect("a status parses");
+        let row = |name: &str, retired: bool| super::SavedHost {
+            name: name.to_owned(),
+            url: format!("ws://{name}:7297/"),
+            retired,
+            identity: None,
+        };
+        let saved = [
+            row("himark-mbp.tail1.ts.net", false),
+            row("himark-mbp-1.tail1.ts.net", false),
+            row("himark-mini.tail1.ts.net", false),
+            row("himark-left.tail1.ts.net", false),
+            row("himark-gone-but-retired.tail1.ts.net", true),
+            row("himark-elsewhere.tail9.ts.net", false),
+        ];
+        assert_eq!(
+            super::dead_rows(&status, &saved),
+            [
+                "ws://himark-mbp.tail1.ts.net:7297/",
+                "ws://himark-left.tail1.ts.net:7297/"
+            ]
         );
     }
 

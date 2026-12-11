@@ -366,7 +366,7 @@ impl AgentsPanel {
                 HostStatus::Idle | HostStatus::Connecting => {
                     (HostState::Connecting, "connecting…".to_owned(), "", None)
                 }
-                HostStatus::Failed(_) => {
+                HostStatus::Failed(_) | HostStatus::Reconnecting => {
                     (HostState::Failed, "offline".to_owned(), "Reconnect", None)
                 }
             };
@@ -507,7 +507,9 @@ impl AgentsPanel {
                             store, *server,
                         )));
                     }
-                    Some(HostStatus::Failed(_)) | Some(HostStatus::Idle) => {
+                    Some(HostStatus::Failed(_))
+                    | Some(HostStatus::Reconnecting)
+                    | Some(HostStatus::Idle) => {
                         // The nudge rides the verb drain: connecting is the
                         // resident subscription's job, not the drawer's.
                         self.request = Some(ModalRequest::Perform(imba::command::Verb::Dynamic(

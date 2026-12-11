@@ -1339,6 +1339,10 @@ impl SessionClient for WireHost {
         }))
     }
 
+    fn is_live(&self) -> bool {
+        self.try_active().is_some()
+    }
+
     fn poll_root(&self) -> ClientFuture<Vec<ServerEvent>> {
         let found = self.try_active().and_then(|active| {
             let feed = active.root.lock().expect("wire root").clone()?;
