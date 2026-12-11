@@ -4325,7 +4325,10 @@ mod before_inlay_presentation {
         (0..64).for_each(|step| tick(&mut view, key, f64::from(step) * 40.0));
         assert!(!card(&view).is_appearing(), "the growth settles");
         let (mark, card_rows) = extent(&view);
-        assert!(card_rows.end - card_rows.start > 10.0, "the card takes rows");
+        assert!(
+            card_rows.end - card_rows.start > 10.0,
+            "the card takes rows"
+        );
         assert_eq!(mark, Some(card_rows), "the mark covers the card");
     }
 
@@ -6157,7 +6160,12 @@ mod postline {
     }
 
     /// The command of a press at `x` on the middle of the first line.
-    fn press(view: &EditorView, width: f32, x: f32, store: &imba::store::Store) -> Option<EditorCommand> {
+    fn press(
+        view: &EditorView,
+        width: f32,
+        x: f32,
+        store: &imba::store::Store,
+    ) -> Option<EditorCommand> {
         let ui = crate::test_document::test_ui();
         let arena = imba::arena::Arena::default();
         let frame = gfx::Rect::from_wh(width, 600.0);

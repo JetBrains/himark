@@ -79,8 +79,8 @@ fn state_dir() -> Option<PathBuf> {
 /// The endpoint is a pure function of the state directory
 /// (`code-engine/ceh/docs/paths.md`).
 fn endpoint_of(state_dir: &Path) -> PathBuf {
-    let explicit = non_empty("CEH_ENDPOINT")
-        .and_then(|value| value.strip_prefix("unix:").map(PathBuf::from));
+    let explicit =
+        non_empty("CEH_ENDPOINT").and_then(|value| value.strip_prefix("unix:").map(PathBuf::from));
     explicit.unwrap_or_else(|| {
         let direct = state_dir.join("ceh.sock");
         if direct.as_os_str().len() <= 100 {
@@ -520,8 +520,12 @@ impl Client {
                     }
                     428 => Some(Opened::Refused(format!(
                         "the EULA of {} {} is not accepted. Run `ide login` in the project directory.",
-                        answer.body["details"]["serviceId"].as_str().unwrap_or("the server"),
-                        answer.body["details"]["version"].as_str().unwrap_or_default(),
+                        answer.body["details"]["serviceId"]
+                            .as_str()
+                            .unwrap_or("the server"),
+                        answer.body["details"]["version"]
+                            .as_str()
+                            .unwrap_or_default(),
                     ))),
                     _ => Some(Opened::Refused(answer.message())),
                 },
@@ -563,7 +567,10 @@ impl Client {
                 let step = if total > 0 { bytes * 10 / total } else { 0 };
                 if step != tenth {
                     tenth = step;
-                    eprintln!("[ceh] installing {service} {version}: {state} {}%", step * 10);
+                    eprintln!(
+                        "[ceh] installing {service} {version}: {state} {}%",
+                        step * 10
+                    );
                     tracing::info!(target: "ahp_host", %service, %version, %state, percent = step * 10, "ceh install");
                 }
                 done = match (answer.status, state.as_str()) {
@@ -573,7 +580,7 @@ impl Client {
                             "the install of {service} {version} failed: {} {}",
                             answer.body["error"]["code"].as_str().unwrap_or_default(),
                             answer.body["error"]["message"].as_str().unwrap_or_default()
-                        ))
+                        ));
                     }
                     (200, _) if Instant::now() < deadline => {
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -582,7 +589,7 @@ impl Client {
                     (200, _) => {
                         return Err(format!(
                             "the install of {service} {version} did not finish within {OPEN_BUDGET:?}"
-                        ))
+                        ));
                     }
                     _ => return Err(answer.message()),
                 };
@@ -708,9 +715,12 @@ pub(crate) struct LaunchSetView {
 }
 
 fn stat(path: &Path) -> Option<(SystemTime, u64)> {
-    std::fs::metadata(path)
-        .ok()
-        .map(|meta| (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len()))
+    std::fs::metadata(path).ok().map(|meta| {
+        (
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        )
+    })
 }
 
 fn directory_of(path: &Path) -> PathBuf {
@@ -802,7 +812,8 @@ impl Sets {
         held.refused.remove(directory);
         match opened {
             Opened::NotConfigured => {
-                held.negative.insert(directory.to_path_buf(), Instant::now());
+                held.negative
+                    .insert(directory.to_path_buf(), Instant::now());
                 Loaded { set: None }
             }
             Opened::Refused(message) => {
@@ -985,7 +996,13 @@ fn route(set: &LaunchSet, root: &str, path: &Path) -> Lookup {
         .servers
         .iter()
         .filter(|entry| entry.root == root)
-        .map(|entry| (entry.order, entry.language_globs.as_slice(), Candidate::Entry(entry)))
+        .map(|entry| {
+            (
+                entry.order,
+                entry.language_globs.as_slice(),
+                Candidate::Entry(entry),
+            )
+        })
         .chain(
             set.unavailable
                 .iter()
@@ -1062,9 +1079,7 @@ fn glob_matches(glob: &str, name: &str) -> bool {
             None => name.is_empty(),
             Some(('*', rest)) => (0..=name.len()).any(|skip| matches(rest, &name[skip..])),
             Some(('?', rest)) => !name.is_empty() && matches(rest, &name[1..]),
-            Some((literal, rest)) => {
-                name.first() == Some(literal) && matches(rest, &name[1..])
-            }
+            Some((literal, rest)) => name.first() == Some(literal) && matches(rest, &name[1..]),
         }
     }
     let extension_form = glob
@@ -1169,7 +1184,11 @@ mod tests {
             Lookup::NotCovered
         ));
         assert!(matches!(
-            route(&set(), "/ws/tools/go-app", Path::new("/ws/tools/go-app/Main.kt")),
+            route(
+                &set(),
+                "/ws/tools/go-app",
+                Path::new("/ws/tools/go-app/Main.kt")
+            ),
             Lookup::NotCovered
         ));
     }

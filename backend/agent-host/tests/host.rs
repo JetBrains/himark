@@ -4252,9 +4252,7 @@ async fn a_refresh_announces_itself_and_keeps_the_content() {
     client
         .actions_until(&changes, "changeset/statusChanged")
         .await;
-    let _ = log
-        .request("subscribe", json!({"channel": history}))
-        .await;
+    let _ = log.request("subscribe", json!({"channel": history})).await;
     log.actions_until(&history, "history/reset").await;
 
     // A commit from outside starts a refresh of the two channels.

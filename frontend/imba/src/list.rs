@@ -1789,9 +1789,8 @@ where
                     }
                 }
                 if self.panned.load(std::sync::atomic::Ordering::Relaxed) {
-                    element.width = intrinsic_width(
-                        laid_row_size(element.view.as_ref(), store, ui).width,
-                    );
+                    element.width =
+                        intrinsic_width(laid_row_size(element.view.as_ref(), store, ui).width);
                     self.widths = self.widths.set(index, RowWidth(element.width));
                 }
                 cursor.insert(Rope::from_iter([element]));

@@ -4836,12 +4836,7 @@ impl Host {
                 revision: entry.revision.clone(),
                 report: entry.report_target(),
                 license_codes: entry.license_codes(),
-                log: Some(
-                    self.config
-                        .data_dir
-                        .join("logs/lsp")
-                        .join(&entry.server_id),
-                ),
+                log: Some(self.config.data_dir.join("logs/lsp").join(&entry.server_id)),
             },
         };
         let (server, fresh) = self.lsp.ensure(key, launch)?;

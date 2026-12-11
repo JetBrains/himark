@@ -134,7 +134,8 @@ pub fn sync_folders(
     folders: Vec<ResourceLocation>,
     fx: &mut Fx<'_>,
 ) {
-    if let Some((changes, history_wire)) = of(store, wire).map(|row| (row.changes, row.history_wire))
+    if let Some((changes, history_wire)) =
+        of(store, wire).map(|row| (row.changes, row.history_wire))
     {
         update(store, wire, |row| {
             row.folders = row

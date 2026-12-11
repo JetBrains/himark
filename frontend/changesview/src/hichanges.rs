@@ -491,8 +491,8 @@ impl Changes {
         changes: imba::store::Id<ChangeSets>,
         folders: &[ResourceLocation],
     ) {
-        let same = Self::of(store, changes)
-            .is_none_or(|held| held.folders.iter().eq(folders.iter()));
+        let same =
+            Self::of(store, changes).is_none_or(|held| held.folders.iter().eq(folders.iter()));
         if !same {
             Self::update(store, changes, |held| {
                 held.folders = folders.iter().cloned().collect();
