@@ -459,6 +459,7 @@ mod app {
                     state.perform_batch(vec![himark::app::AppCommand::Register(
                         std::sync::Arc::new(crate::tailnet::ConnectTailnet),
                     )]);
+                    state.with_store(crate::tailnet::install_flows);
                     crate::tailnet::spawn_discovery(
                         handle.clone(),
                         posted.clone(),

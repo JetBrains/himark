@@ -306,6 +306,58 @@ impl himark::commands::HimarkCommand for ConnectTailnet {
     }
 }
 
+/// Install the connect flow of the drawer and the state that its
+/// status line reads. The page has no suspension, so the resume flow
+/// does nothing.
+pub fn install_flows(store: &mut imba::store::Store) {
+    store.put(ahp_session::tailnet::TailnetFaceState::default());
+    store.put(ahp_session::tailnet::TailnetFlows {
+        connect: Arc::new(|| unsafe { himark_tailnet_start() }),
+        resume: Arc::new(|| {}),
+    });
+}
+
+/// The state of the node in the words of the drawer.
+fn face_state(snapshot: &Snapshot) -> ahp_session::tailnet::TailnetState {
+    use ahp_session::tailnet::TailnetState;
+    match snapshot.state.as_str() {
+        "Running" => TailnetState::Running,
+        "NeedsLogin" => TailnetState::NeedsLogin {
+            auth_url: snapshot.auth_url.clone(),
+        },
+        "NeedsMachineAuth" => TailnetState::WaitingApproval,
+        "Loading" | "NoState" | "Starting" => TailnetState::Starting,
+        _ => TailnetState::Off,
+    }
+}
+
+/// The posted state of the node. The boot script opens the login
+/// page, so this command only writes the state.
+struct TailnetChanged {
+    state: ahp_session::tailnet::TailnetState,
+}
+
+impl imba::command::DynamicCommand for TailnetChanged {
+    fn id(&self) -> &'static str {
+        "tailnet.state-changed"
+    }
+
+    fn name(&self) -> String {
+        format!("Tailnet: {:?}", self.state)
+    }
+
+    fn perform(
+        &self,
+        store: &mut imba::store::Store,
+        _ui: &imba::ui::UiCtx,
+        _fx: &mut imba::command::Fx<'_>,
+    ) {
+        store.update::<ahp_session::tailnet::TailnetFaceState>(|held| {
+            held.state = self.state.clone()
+        });
+    }
+}
+
 /// The posted mint — the frontend-host discovery command, the web
 /// edition: dial strings are `tailnet://`, which the browser
 /// connector routes through the in-page node.
@@ -355,6 +407,7 @@ pub fn spawn_discovery(
     handle.clone().spawn(async move {
         let mut known: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut last_state = String::new();
+        let mut published = ahp_session::tailnet::TailnetState::Off;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             let Some(snapshot) = poll_snapshot() else {
@@ -369,6 +422,13 @@ pub fn spawn_discovery(
                     ),
                     true => format!("[tailnet] {}", snapshot.state),
                 });
+            }
+            let state = face_state(&snapshot);
+            if state != published {
+                published = state.clone();
+                let _ = posted.send(himark::app::AppCommand::Verb(imba::command::Verb::Dynamic(
+                    Arc::new(TailnetChanged { state }),
+                )));
             }
             for host in &snapshot.hosts {
                 let dns = host.dns.trim_end_matches('.');
