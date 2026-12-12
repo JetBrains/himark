@@ -1687,9 +1687,7 @@ impl Markup {
                 self.shape
                     .query(local.clone(), Order::Ascending)
                     .flat_map(|interval| match interval.value {
-                        Decoration::Postline(postline)
-                            if local.contains(&interval.range.start) =>
-                        {
+                        Decoration::Postline(postline) if local.contains(&interval.range.start) => {
                             vec![PostlineInterval {
                                 key: InlayKey {
                                     layer,

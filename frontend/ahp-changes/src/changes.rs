@@ -134,7 +134,8 @@ pub fn sync_folders(
     folders: Vec<ResourceLocation>,
     fx: &mut Fx<'_>,
 ) {
-    if let Some((changes, history_wire)) = of(store, wire).map(|row| (row.changes, row.history_wire))
+    if let Some((changes, history_wire)) =
+        of(store, wire).map(|row| (row.changes, row.history_wire))
     {
         update(store, wire, |row| {
             row.folders = row
@@ -643,13 +644,13 @@ impl imba::command::DynamicCommand for SessionPolled {
         "Changes Catalog Update".to_owned()
     }
     fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        // The catalog actions apply against windows — the installed
-        // shell road carries them; the poll re-arms here either way.
+        // The installed shell road applies the batch now; the poll
+        // re-arms here either way.
         if let Some(road) = store
             .get::<ahp_wire::ChannelActionsRoad>()
             .map(|road| road.0.clone())
         {
-            road(store, &self.home, self.actions.clone());
+            road(store, &self.home, &self.actions, fx);
         }
         relaunch_session_poll(store, &self.home, self.wire, fx);
     }

@@ -200,10 +200,7 @@ impl Pool {
                         Some((server, true))
                     }
                     None => {
-                        eprintln!(
-                            "[lsp] {command} failed to spawn for {}",
-                            key.root.display()
-                        );
+                        eprintln!("[lsp] {command} failed to spawn for {}", key.root.display());
                         self.failed(key, 1);
                         None
                     }
@@ -426,14 +423,17 @@ impl Server {
             judgment: Mutex::new(None),
         });
         let root_uri = crate::uris::file_uri(&root);
-        let mut params = launch.initialize.filter(Value::is_object).unwrap_or_else(|| {
-            json!({
-                "rootUri": root_uri.clone(),
-                "workspaceFolders": [ { "uri": root_uri, "name": root.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "root".to_owned()) } ],
-            })
-        });
+        let mut params = launch
+            .initialize
+            .filter(Value::is_object)
+            .unwrap_or_else(|| {
+                json!({
+                    "rootUri": root_uri.clone(),
+                    "workspaceFolders": [ { "uri": root_uri, "name": root.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "root".to_owned()) } ],
+                })
+            });
         // The host owns these members; the options are the entry's.
         params["processId"] = json!(std::process::id());
         params["clientInfo"] = json!({ "name": "himark", "version": crate::SERVER_VERSION });
@@ -553,7 +553,10 @@ impl Server {
             })
             .collect();
         let offset = |line: u64, character: u64| {
-            let start = starts.get(line as usize).copied().unwrap_or(document.text.len());
+            let start = starts
+                .get(line as usize)
+                .copied()
+                .unwrap_or(document.text.len());
             let mut at = (start + character as usize).min(document.text.len());
             while !document.text.is_char_boundary(at) {
                 at -= 1;
@@ -617,7 +620,12 @@ impl Server {
     pub(crate) fn outgoing(&self, mut params: Value) -> Value {
         if self.utf16.load(Ordering::Relaxed) {
             let source = |uri: &str| self.text_of(uri);
-            lsp_positions::convert(&mut params, None, Direction::ToServer, &mut Texts::new(&source));
+            lsp_positions::convert(
+                &mut params,
+                None,
+                Direction::ToServer,
+                &mut Texts::new(&source),
+            );
         }
         params
     }
@@ -627,7 +635,11 @@ impl Server {
     pub(crate) fn incoming(&self, method: &str, uri: Option<&str>, mut result: Value) -> Value {
         if self.utf16.load(Ordering::Relaxed) {
             let tokens = method.starts_with("textDocument/semanticTokens");
-            match (tokens, uri, result.get_mut("data").and_then(Value::as_array_mut)) {
+            match (
+                tokens,
+                uri,
+                result.get_mut("data").and_then(Value::as_array_mut),
+            ) {
                 (true, Some(uri), Some(data)) => {
                     if let Some(text) = self.text_of(uri).filter(|text| !text.is_ascii()) {
                         lsp_positions::convert_semantic_tokens(data, &text);
@@ -693,7 +705,13 @@ impl Server {
         let deadline = std::time::Instant::now() + STOP_GRACE;
         let mut status = None;
         while status.is_none() {
-            status = self.child.lock().expect("lsp child").try_wait().ok().flatten();
+            status = self
+                .child
+                .lock()
+                .expect("lsp child")
+                .try_wait()
+                .ok()
+                .flatten();
             if status.is_none() {
                 if std::time::Instant::now() > deadline {
                     self.signal(libc::SIGKILL);
@@ -713,8 +731,7 @@ impl Server {
     fn fire_ready(self: &Arc<Self>, events: &Arc<dyn Fn(&Arc<Server>, LsEvent) + Send + Sync>) {
         let fire = {
             let mut readiness = self.readiness.lock().expect("lsp readiness");
-            let ready =
-                readiness.initialized && (!readiness.announced || readiness.notified);
+            let ready = readiness.initialized && (!readiness.announced || readiness.notified);
             let fire = ready && !readiness.fired;
             readiness.fired |= fire;
             fire
@@ -821,7 +838,9 @@ impl Server {
             readiness.initialized = true;
             readiness.announced = experimental["workspaceReady"].is_object()
                 || experimental["readyForTest"] == true
-                || response.pointer("/result/serverInfo/name").and_then(Value::as_str)
+                || response
+                    .pointer("/result/serverInfo/name")
+                    .and_then(Value::as_str)
                     == Some("IntelliJ Language Server by JetBrains");
         }
         *self.capabilities.lock().expect("lsp capabilities") = capabilities;
@@ -990,8 +1009,11 @@ fn reader_loop(
                 Some("textDocument/publishDiagnostics") => {
                     let params = &message["params"];
                     let uri = params["uri"].as_str().unwrap_or_default().to_owned();
-                    let diagnostics =
-                        server.incoming(method.as_str().unwrap_or_default(), Some(&uri), params["diagnostics"].clone());
+                    let diagnostics = server.incoming(
+                        method.as_str().unwrap_or_default(),
+                        Some(&uri),
+                        params["diagnostics"].clone(),
+                    );
                     events(
                         &server,
                         LsEvent::Diagnostics {

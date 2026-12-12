@@ -42,12 +42,10 @@ impl<'a> Texts<'a> {
         self.cache
             .entry(uri.to_owned())
             .or_insert_with(|| {
-                source(uri)
-                    .filter(|text| !text.is_ascii())
-                    .map(|text| {
-                        let starts = line_starts(&text);
-                        (text, starts)
-                    })
+                source(uri).filter(|text| !text.is_ascii()).map(|text| {
+                    let starts = line_starts(&text);
+                    (text, starts)
+                })
             })
             .as_ref()
             .and_then(|(text, starts)| line_of(text, starts, line))
@@ -64,7 +62,9 @@ pub(crate) fn line_starts(text: &str) -> Vec<usize> {
 pub(crate) fn line_of<'t>(text: &'t str, starts: &[usize], line: usize) -> Option<&'t str> {
     starts.get(line).map(|start| {
         let end = starts.get(line + 1).map_or(text.len(), |next| next - 1);
-        text[*start..end].strip_suffix('\r').unwrap_or(&text[*start..end])
+        text[*start..end]
+            .strip_suffix('\r')
+            .unwrap_or(&text[*start..end])
     })
 }
 
@@ -112,7 +112,12 @@ fn position_of(map: &serde_json::Map<String, Value>) -> Option<(usize, usize)> {
 /// `textDocument.uri`, the key of a `changes` map, or `targetUri` for
 /// the `target*` members of a `LocationLink`. `uri` is the document of
 /// the request, which a position with no nearer name belongs to.
-pub(crate) fn convert(value: &mut Value, uri: Option<&str>, direction: Direction, texts: &mut Texts) {
+pub(crate) fn convert(
+    value: &mut Value,
+    uri: Option<&str>,
+    direction: Direction,
+    texts: &mut Texts,
+) {
     match value {
         Value::Array(items) => items
             .iter_mut()
@@ -133,7 +138,10 @@ pub(crate) fn convert(value: &mut Value, uri: Option<&str>, direction: Direction
                     .and_then(Value::as_str)
                     .or_else(|| map.pointer_str("textDocument", "uri"))
                     .map(str::to_owned);
-                let target = map.get("targetUri").and_then(Value::as_str).map(str::to_owned);
+                let target = map
+                    .get("targetUri")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 let inherited = own.as_deref().or(uri);
                 map.iter_mut().for_each(|(key, member)| {
                     match (key.as_str(), member, target.as_deref()) {
@@ -179,7 +187,11 @@ pub(crate) fn convert_semantic_tokens(data: &mut [Value], text: &str) {
         let same_line = delta_line == 0;
         line += delta_line;
         let previous8 = if same_line { start8 } else { 0 };
-        start16 = if same_line { start16 + delta_start } else { delta_start };
+        start16 = if same_line {
+            start16 + delta_start
+        } else {
+            delta_start
+        };
         let content = line_of(text, &starts, line).unwrap_or_default();
         start8 = utf16_to_utf8(content, start16);
         let end8 = utf16_to_utf8(content, start16 + length);
@@ -219,7 +231,12 @@ mod tests {
             "textDocument": {"uri": "file:///a"},
             "position": {"line": 1, "character": 17},
         });
-        convert(&mut params, None, Direction::ToServer, &mut Texts::new(&source));
+        convert(
+            &mut params,
+            None,
+            Direction::ToServer,
+            &mut Texts::new(&source),
+        );
         assert_eq!(params["position"]["character"], 14);
     }
 
@@ -234,7 +251,12 @@ mod tests {
              "originSelectionRange": {"start": {"line": 1, "character": 14}, "end": {"line": 1, "character": 14}},
              "targetSelectionRange": {"start": {"line": 1, "character": 14}, "end": {"line": 1, "character": 14}}},
         ]);
-        convert(&mut result, Some("file:///other"), Direction::ToClient, &mut Texts::new(&source));
+        convert(
+            &mut result,
+            Some("file:///other"),
+            Direction::ToClient,
+            &mut Texts::new(&source),
+        );
         assert_eq!(result[0]["range"]["start"]["character"], 17);
         assert_eq!(result[0]["range"]["end"]["character"], 18);
         assert_eq!(result[1]["range"]["start"]["character"], 14);
@@ -247,7 +269,12 @@ mod tests {
         let mut edit = json!({"changes": {"file:///a": [
             {"range": {"start": {"line": 1, "character": 14}, "end": {"line": 1, "character": 15}},
              "newText": "y"}]}});
-        convert(&mut edit, None, Direction::ToClient, &mut Texts::new(&source));
+        convert(
+            &mut edit,
+            None,
+            Direction::ToClient,
+            &mut Texts::new(&source),
+        );
         assert_eq!(
             edit["changes"]["file:///a"][0]["range"]["start"]["character"],
             17

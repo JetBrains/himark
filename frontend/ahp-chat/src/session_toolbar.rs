@@ -248,7 +248,10 @@ impl SessionToolbar {
             ui,
             std::iter::once(face)
                 .chain(offers)
-                .chain(std::iter::once(ComboOption::plain(ADD_FOLDER, "Add folder…")))
+                .chain(std::iter::once(ComboOption::plain(
+                    ADD_FOLDER,
+                    "Add folder…",
+                )))
                 .collect(),
         );
         self.dir.pick_id(&face_id);

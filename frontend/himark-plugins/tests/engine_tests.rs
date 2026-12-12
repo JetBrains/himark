@@ -980,7 +980,10 @@ fn keymap_backspace_edits_the_dock_speed_search() {
 fn the_tree_pans_to_a_name_wider_than_the_dock() {
     let (_host, mut engine, window, fs) = hosted_engine();
     let long = format!("{}.md", "a_long_name_".repeat(12));
-    fs.write(&["project", "src", "main", "java", "App.java"], "class App {}");
+    fs.write(
+        &["project", "src", "main", "java", "App.java"],
+        "class App {}",
+    );
     fs.write(&["project", "src", "main", "java", &long], "# long");
 
     assert!(engine.perform_command_at(Some(window), "file.open"));
@@ -8415,9 +8418,11 @@ fn the_changes_hold_exactly_the_folders_of_the_session() {
             locations: vec![fs.dir(&["other"])],
         }))
     )]));
-    settle_until(&mut engine, "the session holds the new folder only", |engine| {
-        session_names(engine) == ["other"]
-    });
+    settle_until(
+        &mut engine,
+        "the session holds the new folder only",
+        |engine| session_names(engine) == ["other"],
+    );
     settle(&mut engine);
     assert_eq!(
         changes_names(&engine),
@@ -9025,11 +9030,8 @@ fn published_diagnostics_squiggle_the_open_document() {
     // (docs/editor/postline.md). A press on the pill opens the card
     // with the full message, and a press elsewhere closes it.
     let postline = |engine: &HimarkEngine| -> Option<(String, bool)> {
-        let id = documents::OpenDocuments::by_location(
-            engine.store(),
-            engine.sole_documents(),
-            &file,
-        )?;
+        let id =
+            documents::OpenDocuments::by_location(engine.store(), engine.sole_documents(), &file)?;
         let document =
             documents::OpenDocuments::document_ref(engine.store(), engine.sole_documents(), id)?;
         let markup = document.feature_markup(ahp_lsp::diagnostics::diagnostics_markup())?;
@@ -9044,7 +9046,10 @@ fn published_diagnostics_squiggle_the_open_document() {
             .map(|view| (view.brief().to_owned(), view.open()))
     };
     let (brief, open) = postline(&engine).expect("the postline of the diagnosed line");
-    assert!(brief.starts_with('v'), "the message of the fake server: {brief}");
+    assert!(
+        brief.starts_with('v'),
+        "the message of the fake server: {brief}"
+    );
     assert!(!open);
     let (_, y, _, h) = engine
         .with_ime_client(

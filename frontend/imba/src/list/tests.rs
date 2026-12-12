@@ -720,7 +720,11 @@ fn a_panning_scroll_moves_sideways_by_the_extent_of_the_list() {
     let list = || -> ListView<Wide> { ListView::from_slice(wide_slice(&[80.0, 300.0])) };
 
     let mut panning = ScrollView::panning(list());
-    assert_eq!(pan(&panning, 1_000.0, 0.0), Some(200.0), "clamped to the extent");
+    assert_eq!(
+        pan(&panning, 1_000.0, 0.0),
+        Some(200.0),
+        "clamped to the extent"
+    );
     assert_eq!(pan(&panning, 40.0, 90.0), None, "the larger delta decides");
 
     let store = &mut crate::store::Store::new();

@@ -619,12 +619,7 @@ fn squiggle_markup(
 
 /// An empty range still squiggles SOMETHING: the end moves to the
 /// next character, the LSP clients' convention.
-fn widened(
-    view: &mut text::text_view::TextView,
-    start: usize,
-    end: usize,
-    len: usize,
-) -> usize {
+fn widened(view: &mut text::text_view::TextView, start: usize, end: usize, len: usize) -> usize {
     match end <= start && end < len {
         true => (end + 1..len)
             .find(|at| view.is_char_boundary(*at))
@@ -802,24 +797,25 @@ mod tests {
         };
         let markup = squiggle_markup(&document, Some(&published));
         let overlaid = editor::markup::OverlaidMarkup::plain(&markup);
-        let of_line = |line: std::ops::Range<u32>| -> Vec<(std::ops::Range<u32>, String, usize, String)> {
-            overlaid
-                .postlines_of_line(line)
-                .into_iter()
-                .map(|interval| {
-                    let view = interval
-                        .postline
-                        .view_as::<crate::diagnostic_postline::DiagnosticPostline>()
-                        .expect("the diagnostic postline");
-                    (
-                        interval.range,
-                        view.brief().to_owned(),
-                        view.more(),
-                        view.full().to_owned(),
-                    )
-                })
-                .collect()
-        };
+        let of_line =
+            |line: std::ops::Range<u32>| -> Vec<(std::ops::Range<u32>, String, usize, String)> {
+                overlaid
+                    .postlines_of_line(line)
+                    .into_iter()
+                    .map(|interval| {
+                        let view = interval
+                            .postline
+                            .view_as::<crate::diagnostic_postline::DiagnosticPostline>()
+                            .expect("the diagnostic postline");
+                        (
+                            interval.range,
+                            view.brief().to_owned(),
+                            view.more(),
+                            view.full().to_owned(),
+                        )
+                    })
+                    .collect()
+            };
         assert_eq!(
             of_line(0..13),
             vec![(3..7, "boom".to_owned(), 0, "boom".to_owned())]

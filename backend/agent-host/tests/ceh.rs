@@ -123,52 +123,73 @@ impl StubCeh {
             let set = answered;
             while let Ok((stream, _)) = listener.accept().await {
                 let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
-                let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
-                    let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
-                    async move {
-                        let method = request.method().as_str().to_owned();
-                        let path = request.uri().path().to_owned();
-                        let bytes = request.into_body().collect().await.expect("body").to_bytes();
-                        let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                        let (status, answer) = match (method.as_str(), path.as_str()) {
-                            ("GET", "/v1/status") => (200, json!({"version": "stub"})),
-                            ("POST", "/v1/sessions") => (201, json!({
+                let service = hyper::service::service_fn(
+                    move |request: hyper::Request<hyper::body::Incoming>| {
+                        let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
+                        async move {
+                            let method = request.method().as_str().to_owned();
+                            let path = request.uri().path().to_owned();
+                            let bytes = request
+                                .into_body()
+                                .collect()
+                                .await
+                                .expect("body")
+                                .to_bytes();
+                            let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                            let (status, answer) = match (method.as_str(), path.as_str()) {
+                                ("GET", "/v1/status") => (200, json!({"version": "stub"})),
+                                ("POST", "/v1/sessions") => (
+                                    201,
+                                    json!({
                                 "sessionId": "s1", "token": "t", "protocolVersion": 2,
-                                "apiLevel": 11, "hostVersion": "stub", "leaseSeconds": 30})),
-                            ("POST", "/v2/workspaces/open")
-                                if body["path"].as_str().is_some_and(|path| path.starts_with(&root)) =>
-                            {
-                                (200, set.lock().expect("set").clone())
-                            }
-                            ("POST", "/v2/workspaces/open") => (404, json!({
+                                "apiLevel": 11, "hostVersion": "stub", "leaseSeconds": 30}),
+                                ),
+                                ("POST", "/v2/workspaces/open")
+                                    if body["path"]
+                                        .as_str()
+                                        .is_some_and(|path| path.starts_with(&root)) =>
+                                {
+                                    (200, set.lock().expect("set").clone())
+                                }
+                                ("POST", "/v2/workspaces/open") => (
+                                    404,
+                                    json!({
                                 "code": "not-found", "message": "no .idecli project configuration governs it",
-                                "details": {"reason": "not-configured", "path": body["path"]}})),
-                            ("POST", path) if path.ends_with("/reports") => {
-                                kept.lock().expect("reports").push(body);
-                                (200, Value::Null)
-                            }
-                            _ => (204, Value::Null),
-                        };
-                        let payload = match answer {
-                            Value::Null => String::new(),
-                            answer => answer.to_string(),
-                        };
-                        Ok::<_, std::convert::Infallible>(
-                            hyper::Response::builder()
-                                .status(status)
-                                .body(Full::new(Bytes::from(payload)))
-                                .expect("response"),
-                        )
-                    }
-                });
+                                "details": {"reason": "not-configured", "path": body["path"]}}),
+                                ),
+                                ("POST", path) if path.ends_with("/reports") => {
+                                    kept.lock().expect("reports").push(body);
+                                    (200, Value::Null)
+                                }
+                                _ => (204, Value::Null),
+                            };
+                            let payload = match answer {
+                                Value::Null => String::new(),
+                                answer => answer.to_string(),
+                            };
+                            Ok::<_, std::convert::Infallible>(
+                                hyper::Response::builder()
+                                    .status(status)
+                                    .body(Full::new(Bytes::from(payload)))
+                                    .expect("response"),
+                            )
+                        }
+                    },
+                );
                 tokio::spawn(async move {
-                    let _ = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new())
-                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
-                        .await;
+                    let _ = hyper::server::conn::http2::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                    .await;
                 });
             }
         });
-        StubCeh { endpoint, set, reports }
+        StubCeh {
+            endpoint,
+            set,
+            reports,
+        }
     }
 
     fn config(&self, dir: &std::path::Path) -> agent_host::ceh::CehConfig {
@@ -233,7 +254,10 @@ fn python3() -> String {
         .into_owned()
 }
 
-fn host_config(dir: &std::path::Path, ceh: agent_host::ceh::CehConfig) -> agent_host::server::HostConfig {
+fn host_config(
+    dir: &std::path::Path,
+    ceh: agent_host::ceh::CehConfig,
+) -> agent_host::server::HostConfig {
     agent_host::server::HostConfig {
         agents: Vec::new(),
         data_dir: dir.join("data"),
@@ -260,7 +284,9 @@ async fn open_session(client: &mut Client, root: &std::path::Path) -> &'static s
         )
         .await;
     let session = "hihost-fs:/local";
-    client.request("subscribe", json!({"channel": session})).await;
+    client
+        .request("subscribe", json!({"channel": session}))
+        .await;
     client
         .send(json!({
             "jsonrpc": "2.0", "method": "dispatchAction",
@@ -327,7 +353,9 @@ async fn a_launch_entry_starts_the_server_with_converted_positions() {
         .as_str()
         .expect("a channel")
         .to_owned();
-    client.request("subscribe", json!({"channel": diagnostics})).await;
+    client
+        .request("subscribe", json!({"channel": diagnostics}))
+        .await;
     client
         .request("openDocument", json!({"channel": session, "uri": uri}))
         .await;
@@ -339,14 +367,20 @@ async fn a_launch_entry_starts_the_server_with_converted_positions() {
                 "textDocument": {"uri": uri}, "position": {"line": 0, "character": 17}}}),
         )
         .await;
-    assert_eq!(hover["contents"], "0:14:from-the-entry:from-the-plan", "{hover}");
+    assert_eq!(
+        hover["contents"], "0:14:from-the-entry:from-the-plan",
+        "{hover}"
+    );
     assert_eq!(hover["range"]["start"]["character"], 17, "{hover}");
     assert_eq!(hover["range"]["end"]["character"], 18, "{hover}");
 
     // The open reached the server after the launch set arrived, under
     // the language of the glob, and its diagnostic came back in utf-8.
     let published = client.next_action(&diagnostics).await;
-    assert_eq!(published["diagnostics"][0]["message"], "kotlin", "{published}");
+    assert_eq!(
+        published["diagnostics"][0]["message"], "kotlin",
+        "{published}"
+    );
     assert_eq!(
         published["diagnostics"][0]["range"]["start"]["character"], 17,
         "{published}"
@@ -379,7 +413,11 @@ async fn a_reload_restarts_the_server_from_a_new_answer() {
     let script = dir.join("utf16-ls.py");
     std::fs::write(&script, UTF16_LS).expect("script");
     let root_text = root.to_string_lossy().into_owned();
-    let stub = StubCeh::start(&dir, root_text.clone(), kotlin_set(&root_text, &script, "first"));
+    let stub = StubCeh::start(
+        &dir,
+        root_text.clone(),
+        kotlin_set(&root_text, &script, "first"),
+    );
     let host = agent_host::server::Host::new(host_config(&dir, stub.config(&dir)));
     let mut client = Client::connect(host.clone()).await;
     let session = open_session(&mut client, &root).await;
@@ -390,7 +428,9 @@ async fn a_reload_restarts_the_server_from_a_new_answer() {
         .as_str()
         .expect("a channel")
         .to_owned();
-    client.request("subscribe", json!({"channel": diagnostics})).await;
+    client
+        .request("subscribe", json!({"channel": diagnostics}))
+        .await;
     client
         .request("openDocument", json!({"channel": session, "uri": uri}))
         .await;
@@ -399,11 +439,16 @@ async fn a_reload_restarts_the_server_from_a_new_answer() {
     let first = client.ask("lsp/textDocument/hover", hover.clone()).await;
     assert_eq!(first["contents"], "0:4:first:from-the-plan", "{first}");
     let published = client.next_action(&diagnostics).await;
-    assert_eq!(published["diagnostics"][0]["message"], "kotlin", "{published}");
+    assert_eq!(
+        published["diagnostics"][0]["message"], "kotlin",
+        "{published}"
+    );
 
     // The same revision: no check of the configuration restarts it.
     *stub.set.lock().expect("set") = kotlin_set(&root_text, &script, "second");
-    let reloaded = client.request("lsp/reload", json!({"channel": session})).await;
+    let reloaded = client
+        .request("lsp/reload", json!({"channel": session}))
+        .await;
     assert_eq!(
         reloaded["result"]["stopped"],
         json!([{"root": root_text, "serverId": "kotlin"}]),
@@ -424,7 +469,9 @@ async fn a_reload_restarts_the_server_from_a_new_answer() {
     .expect("the open document reached the new server");
     assert_eq!(replayed["uri"], uri.as_str(), "{replayed}");
 
-    let unknown = client.request("lsp/reload", json!({"channel": "ahp-session:/none"})).await;
+    let unknown = client
+        .request("lsp/reload", json!({"channel": "ahp-session:/none"}))
+        .await;
     assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
 }
 
@@ -496,7 +543,9 @@ async fn the_intellij_server_of_a_configured_root_answers() {
         )
         .await;
     let session = "hihost-fs:/local";
-    client.request("subscribe", json!({"channel": session})).await;
+    client
+        .request("subscribe", json!({"channel": session}))
+        .await;
     client
         .send(json!({
             "jsonrpc": "2.0", "method": "dispatchAction",
@@ -529,7 +578,10 @@ async fn the_intellij_server_of_a_configured_root_answers() {
                 "textDocument": {"uri": uri}, "position": position}}),
         )
         .await;
-    eprintln!("hover: {}", hover.to_string().chars().take(300).collect::<String>());
+    eprintln!(
+        "hover: {}",
+        hover.to_string().chars().take(300).collect::<String>()
+    );
     assert!(hover.to_string().contains(&symbol), "{hover}");
 
     let references = client

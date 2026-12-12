@@ -36,14 +36,8 @@ pub(crate) fn install_shell_roads(store: &mut Store) {
         |store, scope| crate::workspace::any_window_holds(store, scope),
     )));
     store.put(ahp_wire::ChannelActionsRoad(Arc::new(
-        |store, home, actions| {
-            himark::commands::AppRequests::push(
-                store,
-                Arc::new(ApplyChannelActions {
-                    home: home.clone(),
-                    actions,
-                }),
-            );
+        |store, home, actions, fx| {
+            ahp_session::session::channel::apply_channel_actions(store, home, actions, fx);
         },
     )));
     OpenEditedRoad::install(
@@ -115,42 +109,6 @@ impl himark::commands::HimarkCommand for OpenEditedFile {
                     target: None,
                     focus: true,
                 },
-                fx,
-            )
-        });
-    }
-}
-
-/// The catalog batch, applied in whichever window the drain runs —
-/// the session channel's actions open and close against windows.
-struct ApplyChannelActions {
-    home: ahp_wire::SessionId,
-    actions: Vec<ahp_types::actions::StateAction>,
-}
-
-impl himark::commands::HimarkCommand for ApplyChannelActions {
-    fn id(&self) -> &'static str {
-        "higent.apply-channel-actions"
-    }
-    fn name(&self) -> String {
-        "Apply Session Catalog".to_owned()
-    }
-    fn perform(
-        &self,
-        store: &mut Store,
-        _ui: &imba::ui::UiCtx,
-        bound: &imba::focus::Bindings,
-        fx: &mut crate::app::AppFx<'_>,
-    ) {
-        let Some(window) = crate::app::bound_window(self.id(), bound) else {
-            return;
-        };
-        let _ = window;
-        fx.scope(crate::app::AppCommand::Verb, |fx| {
-            ahp_session::session::channel::apply_channel_actions(
-                store,
-                &self.home,
-                &self.actions,
                 fx,
             )
         });
