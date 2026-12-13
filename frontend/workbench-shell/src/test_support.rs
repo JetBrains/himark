@@ -66,10 +66,8 @@ pub fn seed_session_folders(
         &id,
         ahp_wire::client::SessionChannel {
             provider: "test".to_owned(),
-            chats: rpds::VectorSync::new_sync(),
-            default_chat: None,
             working_directories: working_directories.iter().cloned().collect(),
-            config: None,
+            ..Default::default()
         },
     );
 

@@ -12,3 +12,4 @@ pub mod chrome;
 pub mod dock_rows;
 pub mod hichanges;
 pub mod hihistory;
+pub mod nodes;

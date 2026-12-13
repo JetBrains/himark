@@ -778,6 +778,31 @@ impl Windows {
         id
     }
 
+    /// What a reader can tell of every window, in id order. Walks
+    /// each window's pane tree: for a reader off the UI thread.
+    pub fn summaries(store: &imba::store::Store) -> Vec<crate::summary::Summary> {
+        let Some(windows) = store.get::<Windows>() else {
+            return Vec::new();
+        };
+        (0..windows.count())
+            .filter_map(|index| windows.nth(index))
+            .map(|(_, window)| crate::summary::Summary::of(store, window))
+            .collect()
+    }
+
+    /// How many windows there are. O(1).
+    pub fn count(&self) -> usize {
+        self.entries.size()
+    }
+
+    /// The window listed at `index`, in id order: ids are minted
+    /// densely from 0 and no window is ever retired, so the index IS
+    /// the id.
+    pub fn nth(&self, index: usize) -> Option<(WindowId, &Window)> {
+        let id = WindowId(index as u64);
+        Some((id, self.entries.get(&id)?))
+    }
+
     pub fn window(store: &imba::store::Store, id: WindowId) -> Option<Window> {
         Self::window_ref(store, id).cloned()
     }
@@ -1290,6 +1315,11 @@ impl Window {
         if self.content.focus == LayerFocus::Dock {
             self.content.focus = LayerFocus::Content;
         }
+    }
+
+    /// Which layer below a modal or a drawer holds the keyboard.
+    pub fn layer_focus(&self) -> LayerFocus {
+        self.content.focus
     }
 
     /// The keyboard goes to the dock — a re-invoked dock command

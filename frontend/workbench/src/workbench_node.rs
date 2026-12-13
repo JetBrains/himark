@@ -221,7 +221,7 @@ impl Panel {
         }
     }
 
-    pub(crate) fn navigation_location(
+    pub fn navigation_location(
         &self,
         store: &Store,
     ) -> Option<hikit::navigation::NavigationLocation> {
@@ -451,6 +451,12 @@ impl PanelId {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
+
+    /// The id's raw face for boundaries that cannot carry the type
+    /// (the scripting snapshot).
+    pub fn raw(self) -> u64 {
+        self.0
+    }
 }
 
 /// A panel bundled with its workbench identity, so the two are always
@@ -529,7 +535,7 @@ impl PaneSlot {
         }
     }
 
-    pub(crate) fn panel_id(&self) -> PanelId {
+    pub fn panel_id(&self) -> PanelId {
         self.panel.id
     }
 
@@ -540,8 +546,7 @@ impl PaneSlot {
         std::mem::replace(&mut self.panel, PanelWithId::new(panel)).panel
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn history_depths(&self) -> (usize, usize) {
+    pub fn history_depths(&self) -> (usize, usize) {
         (self.back.len(), self.forward.len())
     }
 }

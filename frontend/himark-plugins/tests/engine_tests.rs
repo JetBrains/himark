@@ -2590,11 +2590,12 @@ fn a_script_runs_reads_and_writes_over_the_real_host() {
         &fs,
         &["walk.js"],
         "export default async function (himark) {\n\
-         const plan = await himark.docs.read(\"plan.md\");\n\
-         await himark.docs.write(\"plan.md\", plan + \"-MORE\");\n\
+         const plan = await himark.docs.model(\"plan.md\");\n\
+         const end = plan.getFullModelRange();\n\
+         await plan.applyEdits([{ range: { ...end, startLineNumber: end.endLineNumber, startColumn: end.endColumn }, text: \"-MORE\" }]);\n\
          await himark.docs.write(\"out.md\", \"made by script\");\n\
          await himark.docs.show(\"out.md\");\n\
-         himark.log(\"ran\");\n}\n",
+         himark.log(\"ran\", plan.getLineContent(1));\n}\n",
     );
     assert!(
         engine.perform_command_at(Some(window), "script.run"),
@@ -2606,10 +2607,15 @@ fn a_script_runs_reads_and_writes_over_the_real_host() {
             && std::fs::read_to_string(fs.root.join("out.md"))
                 .is_ok_and(|text| text == "made by script")
     });
-    let runs = hiscript::plugin::ScriptRuns::of(engine.store());
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].error, None, "log: {:?}", runs[0].log);
-    assert_eq!(runs[0].log, vec!["ran"]);
+    // `script.run` names a run by its document's whole path.
+    let name = fs.doc(&["walk.js"]).path().join("/");
+    let record = hiscript::plugin::ScriptRuns::of(engine.store(), &name).expect("the run's record");
+    assert_eq!(record.error, None, "log: {:?}", record.log);
+    assert_eq!(
+        record.log.iter().map(|line| &**line).collect::<Vec<_>>(),
+        ["ran alpha"],
+        "the model is the text as it stood when it was read"
+    );
 
     settle_until(&mut engine, "the generated file opened", |engine| {
         engine

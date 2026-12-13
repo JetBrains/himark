@@ -10,6 +10,7 @@ pub mod dynamic;
 pub mod entity_view;
 pub mod lanes;
 pub mod lifecycle;
+pub mod read;
 pub mod reveal;
 pub mod save;
 pub mod scroll_stripes;
@@ -113,7 +114,7 @@ impl OpenDocuments {
         document: DocumentId,
         location: editor::location::ResourceLocation,
     ) {
-        store.update_entity(documents, |documents| {
+        Self::write(store, documents, |documents| {
             let Some(entity) = documents.entries.get(&document) else {
                 return;
             };
@@ -130,6 +131,7 @@ impl OpenDocuments {
             entity.watch_requested = false;
             documents.entries.insert_mut(document, entity);
             documents.note_write(document);
+            documents.read.count();
         });
     }
 }
@@ -230,6 +232,27 @@ impl imba::store::Entity for OpenDocuments {
     type Command = DocumentsCommand;
 
     fn perform(
+        &mut self,
+        id: imba::store::Id<Self>,
+        command: DocumentsCommand,
+        store: &mut Store,
+        ui: &imba::ui::UiCtx,
+        fx: &mut imba::effect::Effects<'_, DocumentsCommand>,
+    ) {
+        let before = self.readable_writes();
+        self.perform_row(id, command, store, ui, fx);
+        self.count_since(store, before);
+    }
+
+    fn destroy(&mut self, _store: &mut Store) {
+        // The records are the collection's PRIVATE schema, not table
+        // entities — nothing to retract; watches and editors die with
+        // the drop.
+    }
+}
+
+impl OpenDocuments {
+    fn perform_row(
         &mut self,
         id: imba::store::Id<Self>,
         command: DocumentsCommand,
@@ -411,12 +434,6 @@ impl imba::store::Entity for OpenDocuments {
             }
         }
     }
-
-    fn destroy(&mut self, _store: &mut Store) {
-        // The records are the collection's PRIVATE schema, not table
-        // entities — nothing to retract; watches and editors die with
-        // the drop.
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -550,6 +567,9 @@ pub struct OpenDocuments {
     pub(crate) diffs: crate::diffs::Diffs,
 
     pub(crate) pending: PendingSweeps,
+
+    /// The listing and the count a reader goes by (`read`).
+    pub(crate) read: crate::read::ReadIndex,
 }
 
 /// The batch-tail lanes' work queues: every entry write enqueues the
@@ -632,7 +652,9 @@ impl OpenDocuments {
         // The outside door mints the row lazily, as it always has; a
         // leased perform calls `register_row` on the row it holds.
         let mut rows = store.entity(documents).cloned().unwrap_or_default();
+        let before = rows.readable_writes();
         let id = rows.register_row(store, documents, document, location, title, saved_revision);
+        rows.count_since(store, before);
         store.put_entity(documents, rows);
         id
     }
@@ -830,6 +852,7 @@ impl OpenDocuments {
         self.pending.diff_lanes.insert_mut(id);
         self.pending.stripes.insert_mut(id);
         self.pending.dressing.insert_mut(id);
+        self.read.note(id, self.entries.get(&id));
     }
 
     pub(crate) fn take_diff_lane_pending(&mut self) -> rpds::HashTrieSetSync<DocumentId> {
@@ -1037,7 +1060,7 @@ impl OpenDocuments {
         document: DocumentId,
         watch: Option<crate::watch::Subscription>,
     ) {
-        store.update_entity(documents, |documents| {
+        Self::write(store, documents, |documents| {
             documents.set_watch_row(document, watch)
         });
     }
@@ -1319,7 +1342,7 @@ impl OpenDocuments {
                 &entity.document,
             );
         }
-        store.update_entity(documents, |documents| {
+        Self::write(store, documents, |documents| {
             let (watch, location) = match documents.entries.get(&document) {
                 Some(entity) => (entity.watch, entity.location.clone()),
                 None => (None, None),
@@ -1343,7 +1366,7 @@ impl OpenDocuments {
         document: DocumentId,
         mutate: impl FnOnce(&mut OpenDocument),
     ) {
-        store.update_entity(documents, |documents| {
+        Self::write(store, documents, |documents| {
             documents.update_row(document, mutate);
         });
     }

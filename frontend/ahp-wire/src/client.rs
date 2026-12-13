@@ -511,12 +511,43 @@ pub trait LspClient: Send + Sync + 'static {
 #[derive(Clone, Default)]
 pub struct SessionChannel {
     pub provider: String,
+    /// Written through [`SessionChannel::set_chats`], which keeps
+    /// `chat_slots` beside it.
     pub chats: rpds::VectorSync<ahp_types::state::ChatSummary>,
+    /// Chat → its place in `chats`: "which summary is this chat's"
+    /// is a key, never a scan.
+    pub chat_slots: rpds::HashTrieMapSync<ChatUri, usize>,
     pub default_chat: Option<ChatUri>,
 
     pub working_directories: rpds::VectorSync<String>,
 
     pub config: Option<Arc<ahp_types::state::SessionConfigState>>,
+
+    /// The catalog's stamp of the write that put this value
+    /// (`Hosts::generation` at that write): two channels of one
+    /// catalog with one revision are one value. The catalog writes
+    /// it; `0` outside one.
+    pub revision: u64,
+}
+
+impl SessionChannel {
+    /// The chats become exactly `chats`: the one place the list and
+    /// its index are written.
+    pub fn set_chats(&mut self, chats: rpds::VectorSync<ahp_types::state::ChatSummary>) {
+        self.chat_slots = chats
+            .iter()
+            .enumerate()
+            .map(|(slot, summary)| (ChatUri::new(summary.resource.clone()), slot))
+            .collect();
+        self.chats = chats;
+    }
+
+    /// The summary of one chat, by key.
+    pub fn chat(&self, chat: &ChatUri) -> Option<&ahp_types::state::ChatSummary> {
+        self.chats
+            .get(*self.chat_slots.get(chat)?)
+            .filter(|summary| summary.resource == chat.as_str())
+    }
 }
 
 /// One host's client, faceted: every protocol domain holds only its

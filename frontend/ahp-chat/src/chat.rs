@@ -48,12 +48,85 @@ use crate::turn::{CellSpec, TurnCommand, TurnView};
 
 use crate::transcript::{ChatRow, RowCommand, TranscriptView};
 
-#[derive(Clone)]
-enum Link {
+/// Where the chat's feed stands: not asked for, asked, landed, or
+/// refused with the host's word.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Link {
     Idle,
     Subscribing,
     Ready,
     Failed(String),
+}
+
+impl Link {
+    fn word(&self) -> &'static str {
+        match self {
+            Link::Idle => "idle",
+            Link::Subscribing => "subscribing",
+            Link::Ready => "ready",
+            Link::Failed(_) => "failed",
+        }
+    }
+}
+
+/// A chat as a script reads it: `uri, title, link, live?, older,
+/// ask?, turns, queue`. `turns` are turn records, oldest first, read
+/// through the conversation's own order; nothing is walked or copied
+/// until it is read.
+#[derive(Clone)]
+pub struct ChatNode {
+    uri: ahp_wire::client::ChatUri,
+    title: String,
+    link: &'static str,
+    revision: u64,
+    conversation: std::sync::Arc<model::Conversation>,
+    stack: WidgetStack,
+}
+
+impl ChatNode {
+    /// Whether the two read the same: the stamps of the last folds
+    /// into the panel's own fields, its conversation, its ask and
+    /// queue. O(1).
+    pub fn same(&self, other: &ChatNode) -> bool {
+        let evidence = |node: &ChatNode| {
+            (
+                node.revision,
+                node.conversation.revision(),
+                node.stack.revision(),
+            )
+        };
+        self.uri == other.uri && evidence(self) == evidence(other)
+    }
+}
+
+impl hisnapshot::Node for ChatNode {
+    fn keys(&self) -> Vec<&'static str> {
+        ["uri", "title", "link"]
+            .into_iter()
+            .chain(self.conversation.live().map(|_| "live"))
+            .chain(["older"])
+            .chain(self.stack.ask_node().map(|_| "ask"))
+            .chain(["turns", "queue"])
+            .collect()
+    }
+
+    fn get(&self, key: &str) -> Option<hisnapshot::Value> {
+        use hisnapshot::Value;
+        match key {
+            "uri" => Some(Value::json(self.uri.as_str())),
+            "title" => Some(Value::json(self.title.as_str())),
+            "link" => Some(Value::json(self.link)),
+            "live" => self
+                .conversation
+                .live()
+                .map(|turn| Value::json(turn.as_str())),
+            "older" => Some(Value::json(self.conversation.older().is_some())),
+            "ask" => self.stack.ask_node().map(Value::node),
+            "turns" => Some(Value::node(self.conversation.turns_node())),
+            "queue" => Some(Value::node(self.stack.queue_node())),
+            _ => None,
+        }
+    }
 }
 
 type Rows = ScrollView<TranscriptView>;
@@ -102,7 +175,18 @@ pub enum ChatPanelCommand {
     Actions(Vec<StateAction>),
     Send,
 
+    /// Send a GIVEN text — the composer's send without a composer:
+    /// the same model pick, the same `send_text`.
+    SendText(String),
+
     Answer(usize),
+
+    /// The page behind the cursor, asked for without a loader row to
+    /// activate.
+    LoadOlder,
+
+    /// Tell the host the session was read.
+    MarkRead,
 
     Dispatched {
         undo_queue: Option<String>,
@@ -134,6 +218,9 @@ impl std::fmt::Display for ChatPanelCommand {
             ChatPanelCommand::SendFailed { .. } => out.write_str("chat send failed"),
             ChatPanelCommand::Actions(_) => out.write_str("chat actions"),
             ChatPanelCommand::Send => out.write_str("chat send"),
+            ChatPanelCommand::SendText(_) => out.write_str("chat send text"),
+            ChatPanelCommand::LoadOlder => out.write_str("chat load older"),
+            ChatPanelCommand::MarkRead => out.write_str("chat mark read"),
             ChatPanelCommand::Answer(_) => out.write_str("chat answer"),
             ChatPanelCommand::Dispatched { .. } => out.write_str("chat dispatched"),
             ChatPanelCommand::Blurred(_) => out.write_str("chat blurred"),
@@ -215,6 +302,10 @@ pub struct ChatPanel {
     catalog: crate::chats::Catalog,
     state: Link,
     title: String,
+    /// The stamp of the last change of the link or the title
+    /// (`model::stamp`); `0` for a panel nothing touched. The
+    /// conversation and the stack carry their own.
+    revision: u64,
 
     /// The running turn's start (unix millis; 0 = idle), armed on
     /// the first busy paint — the composer's elapsed clock. Shared
@@ -236,6 +327,10 @@ pub struct ChatPanel {
     /// cancelled and this fires the moment the turn ends — the
     /// Claude Code Esc-with-prompt shape. An explicit STOP drops it.
     steering: Option<String>,
+
+    /// The last turn this client minted here — what a send answers
+    /// with.
+    sent: Option<ahp_wire::client::TurnId>,
 
     initial_prompt: Option<String>,
 
@@ -262,11 +357,13 @@ impl Clone for ChatPanel {
             catalog: self.catalog.clone(),
             state: self.state.clone(),
             title: self.title.clone(),
+            revision: self.revision,
             conversation: self.conversation.clone(),
             stack: self.stack.clone(),
             fetch_token: self.fetch_token,
             poll_token: self.poll_token,
             steering: self.steering.clone(),
+            sent: self.sent.clone(),
             initial_prompt: self.initial_prompt.clone(),
             minted: self.minted,
             views: self.views.clone(),
@@ -359,11 +456,13 @@ impl ChatPanel {
             catalog,
             state: Link::Idle,
             title: "Agent Chat".to_owned(),
+            revision: 0,
             conversation: model::Conversation::default(),
             stack: WidgetStack::new(),
             fetch_token: None,
             poll_token: None,
             steering: None,
+            sent: None,
             initial_prompt: None,
             minted: 0,
             views: rpds::HashTrieMapSync::new_sync(),
@@ -387,8 +486,93 @@ impl ChatPanel {
         }
     }
 
+    /// THE conversation, as the views read it: a persistent value, so
+    /// a clone is a snapshot.
+    pub fn conversation(&self) -> &model::Conversation {
+        &self.conversation
+    }
+
+    pub fn link(&self) -> &Link {
+        &self.state
+    }
+
+    /// The last turn this client minted here.
+    pub fn sent(&self) -> Option<&ahp_wire::client::TurnId> {
+        self.sent.as_ref()
+    }
+
+    /// A prompt waits for the running turn to end.
+    pub fn steers(&self) -> bool {
+        self.steering.is_some()
+    }
+
+    /// A page of older turns is on its way.
+    pub fn loading_older(&self) -> bool {
+        self.fetch_token.is_some()
+    }
+
+    /// Which answer of the pending permission ask carries this
+    /// `ConfirmationOption` id — what `ChatPanelCommand::Answer`
+    /// takes.
+    pub fn ask_index(&self, option: &str) -> Option<usize> {
+        self.stack.option_index(option)
+    }
+
+    /// The chat as a script reads it (docs/scripting-api.md, "Data
+    /// model"): clones of the persistent values and the two small
+    /// strings. O(1) — nothing is walked until the script reads.
+    pub fn node(&self) -> ChatNode {
+        ChatNode {
+            uri: self.chat.clone(),
+            title: self.title.clone(),
+            link: self.state.word(),
+            revision: self.revision,
+            conversation: std::sync::Arc::new(self.conversation.clone()),
+            stack: self.stack.clone(),
+        }
+    }
+
+    /// One held turn as a script reads it.
+    pub fn turn_node(&self, turn: &ahp_wire::client::TurnId) -> Option<model::TurnNode> {
+        self.conversation
+            .turn(turn)
+            .is_some()
+            .then(|| std::sync::Arc::new(self.conversation.clone()))
+            .and_then(|conversation| conversation.turn_node(turn))
+    }
+
+    /// The link moved: the one place it is written.
+    fn set_link(&mut self, link: Link) {
+        if self.state != link {
+            self.state = link;
+            self.revision = model::next_revision();
+        }
+    }
+
+    /// The model a send carries: the pick of a mounted toolbar, else
+    /// what a fresh toolbar seeds from the session.
+    fn model_selection(
+        &self,
+        store: &Store,
+        ui: &UiCtx,
+    ) -> Option<ahp_types::state::ModelSelection> {
+        match self.first_view() {
+            Some(view) => view.band.toolbar.model_selection(),
+            None => {
+                let session = self.session_id();
+                let mut toolbar = super::session_toolbar::SessionToolbar::new(store, ui);
+                if let Some(channel) = (self.catalog.channel)(store, &session) {
+                    let agents = (self.catalog.agents)(store, self.server);
+                    let picks = (self.catalog.folder_picks)(store, &session);
+                    toolbar.sync(store, ui, &agents, &channel, &picks);
+                }
+                toolbar.model_selection()
+            }
+        }
+    }
+
     pub(crate) fn mark_failed(&mut self, error: String) {
-        self.state = Link::Failed(error);
+        self.set_link(Link::Failed(error));
     }
 
     pub(crate) fn title_text(&self) -> String {
@@ -538,7 +722,7 @@ impl ChatPanel {
     pub(crate) fn boot_feed(&mut self) -> bool {
         match self.state {
             Link::Idle => {
-                self.state = Link::Subscribing;
+                self.set_link(Link::Subscribing);
                 true
             }
             _ => false,
@@ -817,7 +1001,7 @@ impl ChatPanel {
         let state = match result {
             Ok(state) => state,
             Err(error) => {
-                self.state = Link::Failed(error);
+                self.set_link(Link::Failed(error));
                 return;
             }
         };
@@ -827,8 +1011,11 @@ impl ChatPanel {
             state.turns.len(),
             self.conversation.len()
         );
-        self.state = Link::Ready;
-        self.title = state.title.clone();
+        self.set_link(Link::Ready);
+        if self.title != state.title {
+            self.title = state.title.clone();
+            self.revision = model::next_revision();
+        }
         if let Some(turn) = state
             .turns
             .iter()
@@ -1198,6 +1385,7 @@ impl ChatPanel {
                 .unwrap_or_default(),
             self.minted
         ));
+        self.sent = Some(turn.clone());
         let action = StateAction::ChatTurnStarted(model::Conversation::opening(
             &turn,
             &text,
@@ -1303,6 +1491,12 @@ impl ChatPanel {
                 self.apply_actions(store, ui, actions, fx);
                 self.relaunch_poll(store, fx);
             }
+            ChatPanelCommand::SendText(text) => {
+                let model = self.model_selection(store, ui);
+                let _ = self.send_text(store, ui, text, None, model, fx);
+            }
+            ChatPanelCommand::LoadOlder => self.load_older(store, ui, fx),
+            ChatPanelCommand::MarkRead => self.mark_read(store, fx),
             ChatPanelCommand::Answer(index) => self.answer(store, index, fx),
             ChatPanelCommand::Dispatched { undo_queue, result } => {
                 if let Err(error) = result {

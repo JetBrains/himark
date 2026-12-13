@@ -33,6 +33,8 @@ changesview = { path = "../changesview" }
 comments = { path = "../comments", features = ["test-support"] }
 hicode = { path = "../plugins/hicode" }
 himarkdown = { path = "../plugins/himarkdown" }
+hiscript = { path = "../hiscript" }
+hisnapshot = { path = "../hisnapshot" }
 humantime = "2"
 demo = { path = "../plugins/demo" }
 himark-ahp-ext-types = { path = "../../protocol/ahp-ext-types" }

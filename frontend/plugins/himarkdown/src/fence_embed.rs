@@ -35,6 +35,10 @@ struct FenceRef {
 
 const EMBED_WIDTH: f32 = 720.0;
 
+/// A second word with this scheme names a script
+/// (docs/scripting-api.md), not a file: such a fence embeds nothing.
+const SCRIPT_SCHEME: &str = "himark:";
+
 struct Prepared {
     document: Document,
     layout: editor::document_layout::DocumentLayout,
@@ -453,7 +457,7 @@ fn fence_refs(input: &EnrichInput) -> Vec<FenceRef> {
                     let mut words = info.split_whitespace();
                     if let (Some(language), Some(spec)) = (words.next(), words.next()) {
                         let (path, lines) = split_fragment(spec);
-                        if !path.is_empty() {
+                        if !path.is_empty() && !spec.starts_with(SCRIPT_SCHEME) {
                             refs.push(FenceRef {
                                 block,
                                 language: language.to_owned(),

@@ -106,7 +106,7 @@ fn origin_folder(store: &Store, origin: himark::bridge::ViewBridgeId) -> Option<
 
 /// A path against a folder: `/`-rooted from the folder's root,
 /// otherwise walked from the folder itself.
-fn placed(folder: &ResourceLocation, path: &str) -> Option<ResourceLocation> {
+pub(crate) fn placed(folder: &ResourceLocation, path: &str) -> Option<ResourceLocation> {
     let mut segments: Vec<String> = match path.starts_with('/') {
         true => Vec::new(),
         false => folder.path().to_vec(),

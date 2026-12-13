@@ -372,6 +372,17 @@ pub struct ChangeSets {
 
     sets: rpds::HashTrieMapSync<ChangeSetId, ChangeSet>,
 
+    /// The sets in the order they were minted — the collection's own
+    /// order, what an ordered reader (a script) indexes. Sets are
+    /// never unminted, so this only grows; written by `mint_set`.
+    order: rpds::VectorSync<ChangeSetId>,
+
+    /// Bumped by every mint of a set and every mutation of a set's
+    /// content (`mint_set`, `update_set_by_source`) — never by
+    /// canvases, views or folders. With the collection's id, the O(1)
+    /// answer to "do the sets read the same".
+    revision: u64,
+
     /// The session folders this collection serves, in attach order —
     /// stamped by the wire driver as the catalog grants them. The
     /// views derive their root rows from HERE, never from a session
@@ -460,6 +471,8 @@ impl Changes {
             documents,
             history,
             sets: rpds::HashTrieMapSync::new_sync(),
+            order: rpds::VectorSync::new_sync(),
+            revision: 0,
             folders: rpds::VectorSync::new_sync(),
             by_source: rpds::HashTrieMapSync::new_sync(),
             rearms: Vec::new(),
@@ -543,6 +556,44 @@ impl Changes {
         self.sets.get(self.by_source.get(&source)?)
     }
 
+    /// The sets and their mint order, for the node a script reads
+    /// (`crate::nodes`): clones are pointer bumps.
+    pub(crate) fn sets_map(&self) -> &rpds::HashTrieMapSync<ChangeSetId, ChangeSet> {
+        &self.sets
+    }
+
+    pub(crate) fn set_order(&self) -> &rpds::VectorSync<ChangeSetId> {
+        &self.order
+    }
+
+    /// Bumped by every mint of a set and every mutation of a set's
+    /// content: two values of ONE collection with one revision hold
+    /// the same sets.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Mint the set for a source nobody minted yet: empty, computing,
+    /// last in the order. The one place a set is born.
+    fn mint_set(&mut self, source: ChangeSetSource) -> ChangeSetId {
+        let id = ChangeSetId::mint();
+        self.sets.insert_mut(
+            id,
+            ChangeSet {
+                source: source.clone(),
+                status: ChangesStatus::Computing,
+                files: rpds::VectorSync::new_sync(),
+                generation: 0,
+                bases: rpds::HashTrieMapSync::new_sync(),
+                canvases: rpds::HashTrieMapSync::new_sync(),
+            },
+        );
+        self.by_source.insert_mut(source, id);
+        self.order.push_back_mut(id);
+        self.revision += 1;
+        id
+    }
+
     /// Every working-copy set with its folder, iteration order
     /// unspecified.
     fn working_copies(&self) -> impl Iterator<Item = (&ResourceLocation, &ChangeSet)> {
@@ -582,6 +633,7 @@ impl Changes {
         mutate(&mut set);
         set.generation += 1;
         self.sets.insert_mut(id, set);
+        self.revision += 1;
         true
     }
 
@@ -603,22 +655,11 @@ impl Changes {
         {
             return id;
         }
-        let id = ChangeSetId::mint();
+        let mut id = None;
         Self::update(store, changes, |changes| {
-            changes.sets.insert_mut(
-                id,
-                ChangeSet {
-                    source: source.clone(),
-                    status: ChangesStatus::Computing,
-                    files: rpds::VectorSync::new_sync(),
-                    generation: 0,
-                    bases: rpds::HashTrieMapSync::new_sync(),
-                    canvases: rpds::HashTrieMapSync::new_sync(),
-                },
-            );
-            changes.by_source.insert_mut(source, id);
+            id = Some(changes.mint_set(source))
         });
-        id
+        id.unwrap_or_else(ChangeSetId::mint)
     }
 
     pub fn commit_set(
@@ -660,23 +701,11 @@ impl Changes {
         {
             return id;
         }
-        let id = ChangeSetId::mint();
-        let source = source.clone();
+        let mut id = None;
         Self::update(store, changes, |changes| {
-            changes.sets.insert_mut(
-                id,
-                ChangeSet {
-                    source: source.clone(),
-                    status: ChangesStatus::Computing,
-                    files: rpds::VectorSync::new_sync(),
-                    generation: 0,
-                    bases: rpds::HashTrieMapSync::new_sync(),
-                    canvases: rpds::HashTrieMapSync::new_sync(),
-                },
-            );
-            changes.by_source.insert_mut(source, id);
+            id = Some(changes.mint_set(source.clone()))
         });
-        id
+        id.unwrap_or_else(ChangeSetId::mint)
     }
 
     pub fn id_for_source(
@@ -897,19 +926,7 @@ impl Changes {
             return;
         }
         Self::update(store, changes, |changes| {
-            let id = ChangeSetId::mint();
-            changes.sets.insert_mut(
-                id,
-                ChangeSet {
-                    source: source.clone(),
-                    status: ChangesStatus::Computing,
-                    files: rpds::VectorSync::new_sync(),
-                    generation: 0,
-                    bases: rpds::HashTrieMapSync::new_sync(),
-                    canvases: rpds::HashTrieMapSync::new_sync(),
-                },
-            );
-            changes.by_source.insert_mut(source, id);
+            changes.mint_set(source);
         });
     }
 
@@ -1132,23 +1149,9 @@ impl Changes {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn seed_working_set_for_tests(&mut self, folder: &ResourceLocation) -> ChangeSetId {
-        let id = ChangeSetId::mint();
-        let source = ChangeSetSource::WorkingCopy {
+        self.mint_set(ChangeSetSource::WorkingCopy {
             folder: folder.clone(),
-        };
-        self.sets.insert_mut(
-            id,
-            ChangeSet {
-                source: source.clone(),
-                status: ChangesStatus::Computing,
-                files: rpds::VectorSync::new_sync(),
-                generation: 0,
-                bases: rpds::HashTrieMapSync::new_sync(),
-                canvases: rpds::HashTrieMapSync::new_sync(),
-            },
-        );
-        self.by_source.insert_mut(source, id);
-        id
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]

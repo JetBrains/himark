@@ -182,6 +182,44 @@ fn an_addressed_fence_embeds_the_registered_file() {
     );
 }
 
+/// A fetch that answers every location: whatever asks, embeds.
+fn any_file_caller(content: &'static str) -> imba::effect::EffectCaller {
+    imba::effect::EffectCaller::new(std::sync::Arc::new(move |type_id, _payload| {
+        (type_id == std::any::TypeId::of::<FetchDocumentEffect>()).then(|| {
+            Box::pin(std::future::ready(
+                Box::new(Some(content.to_owned())) as Box<dyn std::any::Any + Send + Sync>
+            )) as _
+        })
+    }))
+}
+
+#[test]
+fn a_script_fence_is_not_a_file_embed() {
+    let script = "```js himark:demo\nexport default async () => {};\n```\n";
+    let (mut store, document) = host(script);
+    let entry = run(
+        &mut store,
+        &enrich_input(&document, script),
+        any_file_caller("fetched"),
+    );
+    assert!(
+        entry.all_inlays_in(0..script.len() as u32).is_empty(),
+        "the second word names a script, not a file"
+    );
+
+    let file = "```js demo.js\nplaceholder\n```\n";
+    let (mut store, document) = host(file);
+    let entry = run(
+        &mut store,
+        &enrich_input(&document, file),
+        any_file_caller("fetched"),
+    );
+    assert!(
+        embedded(&entry, file.len() as u32).is_some(),
+        "the same fetch embeds a fence that names a file"
+    );
+}
+
 #[test]
 fn the_prepared_layout_attaches_equal_to_a_fresh_build() {
     let ui = ::editor::test_document::test_ui();

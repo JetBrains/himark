@@ -291,8 +291,7 @@ fn the_sessions_subscription_runs_without_any_view() {
     );
     assert_eq!(
         record
-            .sessions
-            .iter()
+            .sessions()
             .map(|summary| summary.title.as_str())
             .collect::<Vec<_>>(),
         vec!["found by nobody looking"],

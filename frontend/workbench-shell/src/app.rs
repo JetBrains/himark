@@ -203,6 +203,7 @@ pub(crate) fn install_shell_furniture(app: &mut Himark) -> bool {
         store.put(ShellInstalled);
         store.put_entity(crate::shell::shell_id(), crate::shell::WorkbenchShell);
         crate::builtins::register_builtins(store);
+        crate::place_codecs::register(store);
         ::workbench::navigation::Navigators::register_windowed(
             store,
             crate::workspace::EditorNavigator,

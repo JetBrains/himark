@@ -59,7 +59,7 @@ pub fn catalog(app: &Himark) -> Catalog {
                 _ => None,
             },
         });
-        for summary in record.sessions.iter() {
+        for summary in record.sessions() {
             sessions.push(SessionRow {
                 host,
                 uri: summary.resource.clone(),

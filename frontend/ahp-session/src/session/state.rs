@@ -48,9 +48,26 @@ pub struct Host {
     /// (`RootInfo.default_directory`); the folder picker opens here.
     pub home: Option<String>,
 
-    pub sessions: rpds::VectorSync<SessionSummary>,
+    /// The sessions the host listed, most recent first: the order,
+    /// and the summary behind each uri. Two structures over one key
+    /// set, written only by the `session_*` folds below.
+    listed: rpds::VectorSync<SessionUri>,
+    summaries: rpds::HashTrieMapSync<SessionUri, SessionSummary>,
 
+    /// Written through [`Host::put_channel`], which stamps the
+    /// channel's revision.
     pub states: rpds::HashTrieMapSync<SessionUri, SessionChannel>,
+
+    /// The catalog's generation at the write in progress
+    /// (`Hosts::update` sets it before it hands the row out) — what
+    /// the stamps below are taken from, so a stamp is never shared by
+    /// two values of one catalog.
+    written: u64,
+    /// The stamp of the last write of the record's own fields: name,
+    /// status, agents, machine, os, identity, home.
+    revision: u64,
+    /// The stamp of the last write of the sessions list.
+    sessions_revision: u64,
 
     rows: rpds::HashTrieMapSync<SessionUri, SessionState>,
 
@@ -269,8 +286,12 @@ impl Host {
             os: None,
             identity: None,
             home: None,
-            sessions: rpds::VectorSync::new_sync(),
+            listed: rpds::VectorSync::new_sync(),
+            summaries: rpds::HashTrieMapSync::new_sync(),
             states: rpds::HashTrieMapSync::new_sync(),
+            written: 0,
+            revision: 0,
+            sessions_revision: 0,
             rows: rpds::HashTrieMapSync::new_sync(),
             filled: rpds::HashTrieSetSync::new_sync(),
             uris: None,
@@ -286,10 +307,112 @@ impl Host {
             .unwrap_or(&self.name)
     }
 
+    /// The summary of one session, by key.
     pub fn summary(&self, session: &SessionUri) -> Option<&SessionSummary> {
-        self.sessions
-            .iter()
-            .find(|summary| summary.resource == session.as_str())
+        self.summaries.get(session)
+    }
+
+    /// The listed sessions, most recent first.
+    pub fn sessions(&self) -> impl Iterator<Item = &SessionSummary> + '_ {
+        self.listed.iter().filter_map(|uri| self.summaries.get(uri))
+    }
+
+    pub fn session_count(&self) -> usize {
+        self.listed.len()
+    }
+
+    /// The listed session at a place, most recent first.
+    pub fn session_at(&self, index: usize) -> Option<&SessionSummary> {
+        self.summaries.get(self.listed.get(index)?)
+    }
+
+    /// The stamp of the last write of the record's own fields: two
+    /// rows of one catalog with one revision show the same host.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The stamp of the last write of the sessions list.
+    pub fn sessions_revision(&self) -> u64 {
+        self.sessions_revision
+    }
+
+    /// One of the record's own fields was written.
+    pub(super) fn touched(&mut self) {
+        self.revision = self.written;
+    }
+
+    /// A page of the sessions list: the first replaces the list, the
+    /// next ones join its end. A session listed twice keeps its
+    /// place and takes the later summary.
+    pub(super) fn sessions_listed(&mut self, page: Vec<SessionSummary>, first: bool) {
+        if first {
+            self.listed = rpds::VectorSync::new_sync();
+            self.summaries = rpds::HashTrieMapSync::new_sync();
+        }
+        for summary in page {
+            let uri = SessionUri::new(summary.resource.clone());
+            if !self.summaries.contains_key(&uri) {
+                self.listed.push_back_mut(uri.clone());
+            }
+            self.summaries.insert_mut(uri, summary);
+        }
+        self.sessions_revision = self.written;
+    }
+
+    /// A session joins the head of the list, leaving the place it
+    /// had.
+    pub(super) fn session_added(&mut self, summary: SessionSummary) {
+        let uri = SessionUri::new(summary.resource.clone());
+        self.lead_with(&uri);
+        self.summaries.insert_mut(uri, summary);
+        self.sessions_revision = self.written;
+    }
+
+    pub(super) fn session_removed(&mut self, session: &SessionUri) {
+        if self.summaries.remove_mut(session) {
+            self.listed = self
+                .listed
+                .iter()
+                .filter(|held| *held != session)
+                .cloned()
+                .collect();
+            self.sessions_revision = self.written;
+        }
+    }
+
+    /// A listed session's summary changes where it stands, or — when
+    /// `moved` — at the head of the list.
+    pub(super) fn session_changed(
+        &mut self,
+        session: &SessionUri,
+        moved: bool,
+        merge: impl FnOnce(&mut SessionSummary),
+    ) {
+        let Some(mut summary) = self.summaries.get(session).cloned() else {
+            return;
+        };
+        merge(&mut summary);
+        if moved {
+            self.lead_with(session);
+        }
+        self.summaries.insert_mut(session.clone(), summary);
+        self.sessions_revision = self.written;
+    }
+
+    /// The order with `session` at its head.
+    fn lead_with(&mut self, session: &SessionUri) {
+        self.listed = std::iter::once(session)
+            .chain(self.listed.iter().filter(|held| *held != session))
+            .cloned()
+            .collect();
+    }
+
+    /// The session's channel mirror becomes `channel`, stamped with
+    /// this write: the one place a channel is put.
+    pub(super) fn put_channel(&mut self, session: SessionUri, mut channel: SessionChannel) {
+        channel.revision = self.written;
+        self.states.insert_mut(session, channel);
     }
 }
 
@@ -322,6 +445,12 @@ pub struct Hosts {
     order: rpds::VectorSync<HostId>,
 
     generation: u64,
+
+    /// The generation of the last write that changed what the hosts
+    /// LIST shows: a row born or retired, a record's own fields
+    /// (`Host::revision`). Session lists and channels move the
+    /// generation and leave this alone.
+    revision: u64,
 }
 
 impl Hosts {
@@ -334,6 +463,45 @@ impl Hosts {
             .iter()
             .filter_map(|id| hosts.entries.get(id).map(|host| (*id, host.clone())))
             .collect()
+    }
+
+    /// Every host in catalog order — for a reader that holds the
+    /// catalog itself (a clone of it is a snapshot).
+    pub fn iter(&self) -> impl Iterator<Item = (HostId, &Host)> + '_ {
+        self.order
+            .iter()
+            .filter_map(|id| self.entries.get(id).map(|host| (*id, host)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// The host at a place in catalog order.
+    pub fn host_at(&self, index: usize) -> Option<&Host> {
+        self.entries.get(self.order.get(index)?)
+    }
+
+    /// The generation of the last write that changed what the hosts
+    /// list shows.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// A row for a host the catalog does not hold yet: it joins the
+    /// order, and the caller files it. The one place a row is born.
+    fn born(&mut self, id: HostId, name: String) -> Host {
+        self.generation += 1;
+        self.revision = self.generation;
+        self.order.push_back_mut(id);
+        let mut host = Host::new(name);
+        host.written = self.generation;
+        host.revision = self.generation;
+        host
     }
 
     pub fn host(store: &Store, id: HostId) -> Option<Host> {
@@ -389,9 +557,14 @@ impl Hosts {
             let Some(mut host) = hosts.entries.get(&id).cloned() else {
                 return;
             };
-            mutate(&mut host);
-            hosts.entries.insert_mut(id, host);
             hosts.generation += 1;
+            host.written = hosts.generation;
+            let shown = host.revision;
+            mutate(&mut host);
+            if host.revision != shown {
+                hosts.revision = hosts.generation;
+            }
+            hosts.entries.insert_mut(id, host);
         });
     }
 
@@ -404,9 +577,8 @@ impl Hosts {
             if hosts.entries.contains_key(&id) {
                 return;
             }
-            hosts.order.push_back_mut(id);
-            hosts.entries.insert_mut(id, Host::new(name));
-            hosts.generation += 1;
+            let host = hosts.born(id, name);
+            hosts.entries.insert_mut(id, host);
         });
     }
 
@@ -441,6 +613,7 @@ impl Hosts {
                     .filter(|held| *held != id)
                     .collect();
                 hosts.generation += 1;
+                hosts.revision = hosts.generation;
             }
         });
         for hook in HostRetiredHooks::list(store) {
@@ -816,10 +989,7 @@ impl Hosts {
         store.update::<Hosts>(|hosts| {
             let mut host = match hosts.entries.get(&session.host) {
                 Some(host) => host.clone(),
-                None => {
-                    hosts.order.push_back_mut(session.host);
-                    Host::new("Local".to_owned())
-                }
+                None => hosts.born(session.host, "Local".to_owned()),
             };
             host.rows.insert_mut(session.session.clone(), state.clone());
             hosts.entries.insert_mut(session.host, host);
@@ -883,10 +1053,7 @@ impl Hosts {
             hosts.entries.insert_mut(from.host, source);
             let mut target = match hosts.entries.get(&to.host) {
                 Some(host) => host.clone(),
-                None => {
-                    hosts.order.push_back_mut(to.host);
-                    Host::new("Local".to_owned())
-                }
+                None => hosts.born(to.host, "Local".to_owned()),
             };
             target.rows.insert_mut(to.session.clone(), state.clone());
             hosts.entries.insert_mut(to.host, target);

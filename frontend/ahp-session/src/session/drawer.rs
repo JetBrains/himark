@@ -393,8 +393,7 @@ impl AgentsPanel {
             }
 
             let mut sessions: Vec<&SessionSummary> = record
-                .sessions
-                .iter()
+                .sessions()
                 .filter(|summary| {
                     let key = AgentKey::Session(*server, SessionUri::new(summary.resource.clone()));
                     !summary::is_placeholder(summary) || here.as_ref() == Some(&key)

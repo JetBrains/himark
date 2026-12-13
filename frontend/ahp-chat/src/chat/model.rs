@@ -30,7 +30,9 @@ use ahp_types::state::{
     ActiveTurn, ChatState, Message, MessageKind, ResponsePart, ToolCallResult, ToolCallState,
     ToolInput, Turn as WireTurn, TurnState, UsageInfo,
 };
+use hisnapshot::{Node, StringText, Value};
 use rpds::{HashTrieMapSync, VectorSync};
+use std::sync::Arc;
 
 use crate::cell::CellKind;
 use ahp_wire::client::TurnId;
@@ -125,6 +127,19 @@ pub struct Turn {
     parts: HashTrieMapSync<PartId, Part>,
     pub life: Life,
     pub usage: Option<String>,
+    /// The stamp of the fold that last wrote this turn — the
+    /// conversation's revision at that fold ([`next_revision`]). Two turns
+    /// with one revision are one value.
+    revision: u64,
+}
+
+/// A revision no other value shares: every fold that changes a
+/// conversation takes the next one, so equal revisions mean the very
+/// same fold produced both values — whichever panel, conversation or
+/// turn holds them. `0` is the value nothing was folded into.
+pub(crate) fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Turn {
@@ -136,6 +151,7 @@ impl Turn {
             parts: HashTrieMapSync::new_sync(),
             life: Life::Live,
             usage: None,
+            revision: 0,
         }
     }
 
@@ -144,6 +160,7 @@ impl Turn {
         self.order
             .iter()
             .filter_map(move |id| self.parts.get(id).map(|part| (id, part)))
+            .inspect(|_| reads::tick())
     }
 
     pub fn part_count(&self) -> usize {
@@ -151,7 +168,20 @@ impl Turn {
     }
 
     pub fn part(&self, id: &PartId) -> Option<&Part> {
+        reads::tick();
         self.parts.get(id)
+    }
+
+    /// The part at a place in the order they were said.
+    pub fn part_at(&self, index: usize) -> Option<(&PartId, &Part)> {
+        reads::tick();
+        let id = self.order.get(index)?;
+        Some((id, self.parts.get(id)?))
+    }
+
+    /// The stamp of the fold that last wrote this turn.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Put a part at its place: a new one joins the end, a known one is
@@ -212,6 +242,7 @@ impl Turn {
             parts: HashTrieMapSync::new_sync(),
             life,
             usage: usage.and_then(spent),
+            revision: 0,
         };
         for part in parts {
             for (id, laid) in read_part(part).iter().cloned() {
@@ -264,6 +295,316 @@ impl Turn {
     }
 }
 
+// ----------------------------------------------------------------------
+// A turn as a script reads it (docs/scripting-api.md, "Data model"):
+// nodes over the persistent conversation. A node keeps the
+// conversation (a pointer bump) and the ids of what it stands for;
+// every member is looked up when it is read, and a text is read in
+// place — nothing here walks a turn, and no string is copied before a
+// script asks for it.
+
+/// The model's reads, counted under test: the laziness of the nodes
+/// is pinned as a bound on these (`panel_tests`).
+mod reads {
+    #[cfg(test)]
+    thread_local! {
+        pub(crate) static COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// One turn or one part was reached.
+    #[inline]
+    pub(super) fn tick() {
+        #[cfg(test)]
+        COUNT.with(|count| count.set(count.get() + 1));
+    }
+}
+
+/// Run `read` and answer how many turns and parts it reached.
+#[cfg(test)]
+pub(crate) fn reads_of<T>(read: impl FnOnce() -> T) -> (T, usize) {
+    let before = reads::COUNT.with(std::cell::Cell::get);
+    let value = read();
+    (value, reads::COUNT.with(std::cell::Cell::get) - before)
+}
+
+impl Life {
+    fn json(&self) -> serde_json::Value {
+        match self {
+            Life::Live => serde_json::json!("live"),
+            Life::Complete => serde_json::json!("complete"),
+            Life::Cancelled => serde_json::json!("cancelled"),
+            Life::Failed(error) => serde_json::json!({ "failed": error }),
+        }
+    }
+}
+
+impl ToolStatus {
+    /// The word of a status that carries nothing; `None` for `Done`.
+    fn word(&self) -> Option<&'static str> {
+        match self {
+            ToolStatus::Streaming => Some("streaming"),
+            ToolStatus::Waiting => Some("waiting"),
+            ToolStatus::Running => Some("running"),
+            ToolStatus::Denied => Some("denied"),
+            ToolStatus::Done { .. } => None,
+        }
+    }
+}
+
+/// A file edit: two uris and two counts, copied.
+fn edit_json(edit: &crate::file_edit::FileEditRefs) -> serde_json::Value {
+    let side = |name: &str, side: &Option<crate::file_edit::FileSnapshotRef>| {
+        side.as_ref()
+            .map(|side| (name.to_owned(), serde_json::json!(side.uri)))
+    };
+    [
+        Some(("kind".to_owned(), serde_json::json!("edit"))),
+        side("before", &edit.before),
+        side("after", &edit.after),
+        Some((
+            "counts".to_owned(),
+            serde_json::json!({
+                "additions": edit.counts.added.unwrap_or(0),
+                "deletions": edit.counts.removed.unwrap_or(0),
+            }),
+        )),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<serde_json::Map<String, serde_json::Value>>()
+    .into()
+}
+
+impl Conversation {
+    /// The turns as a script reads them: a list of turn records,
+    /// oldest first.
+    pub fn turns_node(self: &Arc<Self>) -> TurnsNode {
+        TurnsNode(Arc::clone(self))
+    }
+
+    /// One held turn as a script reads it.
+    pub fn turn_node(self: &Arc<Self>, id: &TurnId) -> Option<TurnNode> {
+        self.turns.contains_key(id).then(|| TurnNode {
+            conversation: Arc::clone(self),
+            id: id.clone(),
+        })
+    }
+}
+
+/// The turns of a conversation, oldest first: `at` is one read of
+/// the order and one of the map.
+pub struct TurnsNode(Arc<Conversation>);
+
+impl Node for TurnsNode {
+    fn len(&self) -> Option<usize> {
+        Some(self.0.said.len())
+    }
+
+    fn at(&self, index: usize) -> Option<Value> {
+        let turn = self.0.turn_at(index)?;
+        Some(Value::node(TurnNode {
+            conversation: Arc::clone(&self.0),
+            id: turn.id.clone(),
+        }))
+    }
+}
+
+/// One turn: `id, prompt, parts, life, usage?`.
+#[derive(Clone)]
+pub struct TurnNode {
+    conversation: Arc<Conversation>,
+    id: TurnId,
+}
+
+impl TurnNode {
+    fn turn(&self) -> Option<&Turn> {
+        self.conversation.turn(&self.id)
+    }
+
+    fn prompt(&self) -> &str {
+        self.turn().map_or("", |turn| turn.prompt.1.as_str())
+    }
+
+    /// Whether the two read the same: the stamps of the folds that
+    /// last wrote them. O(log n), no walk.
+    pub fn same(&self, other: &TurnNode) -> bool {
+        let revision = |node: &TurnNode| node.turn().map(Turn::revision);
+        self.id == other.id && revision(self) == revision(other)
+    }
+}
+
+impl Node for TurnNode {
+    fn keys(&self) -> Vec<&'static str> {
+        let usage = self.turn().is_some_and(|turn| turn.usage.is_some());
+        ["id", "prompt", "parts", "life"]
+            .into_iter()
+            .chain(usage.then_some("usage"))
+            .collect()
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        let turn = self.turn()?;
+        match key {
+            "id" => Some(Value::json(turn.id.as_str())),
+            "prompt" => Some(Value::text(StringText::new(self.clone(), TurnNode::prompt))),
+            "parts" => Some(Value::node(PartsNode(self.clone()))),
+            "life" => Some(Value::Json(turn.life.json())),
+            "usage" => turn.usage.as_deref().map(Value::json),
+            _ => None,
+        }
+    }
+}
+
+/// The parts of a turn, in the order they were said.
+struct PartsNode(TurnNode);
+
+impl Node for PartsNode {
+    fn len(&self) -> Option<usize> {
+        Some(self.0.turn()?.part_count())
+    }
+
+    fn at(&self, index: usize) -> Option<Value> {
+        let (id, part) = self.0.turn()?.part_at(index)?;
+        Some(match part {
+            Part::Edit(edit) => Value::Json(edit_json(edit)),
+            Part::Said { .. } | Part::Tool(_) => Value::node(PartNode {
+                turn: self.0.clone(),
+                part: id.clone(),
+            }),
+        })
+    }
+}
+
+/// One part that carries text — something said, or a tool call —
+/// and the owner its texts are read from.
+#[derive(Clone)]
+struct PartNode {
+    turn: TurnNode,
+    part: PartId,
+}
+
+impl PartNode {
+    fn part(&self) -> Option<&Part> {
+        self.turn.turn()?.part(&self.part)
+    }
+
+    fn tool(&self) -> Option<&ToolCall> {
+        match self.part()? {
+            Part::Tool(call) => Some(call),
+            _ => None,
+        }
+    }
+
+    fn said(&self) -> &str {
+        match self.part() {
+            Some(Part::Said { text, .. }) => text,
+            _ => "",
+        }
+    }
+
+    fn input(&self) -> &str {
+        self.tool()
+            .and_then(|call| call.input.as_deref())
+            .unwrap_or("")
+    }
+
+    fn done_said(&self) -> &str {
+        match self.tool().map(|call| &call.status) {
+            Some(ToolStatus::Done { said, .. }) => said,
+            _ => "",
+        }
+    }
+
+    fn done_output(&self) -> &str {
+        match self.tool().map(|call| &call.status) {
+            Some(ToolStatus::Done { output, .. }) => output,
+            _ => "",
+        }
+    }
+
+    fn text(&self, read: fn(&PartNode) -> &str) -> Value {
+        Value::text(StringText::new(self.clone(), read))
+    }
+}
+
+impl Node for PartNode {
+    fn keys(&self) -> Vec<&'static str> {
+        match self.part() {
+            Some(Part::Said { .. }) => vec!["kind", "voice", "text"],
+            Some(Part::Tool(call)) => ["kind", "id", "display", "invocation"]
+                .into_iter()
+                .chain(call.input.is_some().then_some("input"))
+                .chain(["status"])
+                .collect(),
+            Some(Part::Edit(_)) | None => Vec::new(),
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        match (self.part()?, key) {
+            (Part::Said { .. }, "kind") => Some(Value::json("said")),
+            (Part::Said { voice, .. }, "voice") => Some(Value::json(voice_word(*voice))),
+            (Part::Said { .. }, "text") => Some(self.text(PartNode::said)),
+            (Part::Tool(_), "kind") => Some(Value::json("tool")),
+            (Part::Tool(call), "id") => Some(Value::json(call.id.as_str())),
+            (Part::Tool(call), "display") => Some(Value::json(call.display.as_str())),
+            (Part::Tool(call), "invocation") => Some(Value::json(call.invocation.as_str())),
+            (Part::Tool(call), "input") => call.input.as_ref().map(|_| self.text(PartNode::input)),
+            (Part::Tool(call), "status") => Some(match call.status.word() {
+                Some(word) => Value::json(word),
+                None => Value::node(DoneStatus(self.clone())),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// A finished tool call's status: `{ done: { ok, said, output? } }`.
+struct DoneStatus(PartNode);
+
+impl Node for DoneStatus {
+    fn keys(&self) -> Vec<&'static str> {
+        vec!["done"]
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        (key == "done").then(|| Value::node(Done(self.0.clone())))
+    }
+}
+
+struct Done(PartNode);
+
+impl Node for Done {
+    fn keys(&self) -> Vec<&'static str> {
+        ["ok", "said"]
+            .into_iter()
+            .chain((!self.0.done_output().is_empty()).then_some("output"))
+            .collect()
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        match (self.0.tool().map(|call| &call.status)?, key) {
+            (ToolStatus::Done { ok, .. }, "ok") => Some(Value::json(*ok)),
+            (ToolStatus::Done { .. }, "said") => Some(self.0.text(PartNode::done_said)),
+            (ToolStatus::Done { output, .. }, "output") => {
+                (!output.is_empty()).then(|| self.0.text(PartNode::done_output))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn voice_word(voice: CellKind) -> &'static str {
+    match voice {
+        CellKind::User => "user",
+        CellKind::Agent => "agent",
+        CellKind::Reasoning => "reasoning",
+        CellKind::Tool => "tool",
+        CellKind::Notice => "notice",
+        CellKind::Error => "error",
+    }
+}
+
 /// What a fold moved, so a view can update exactly that much.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Change {
@@ -298,6 +639,9 @@ pub struct Conversation {
     turns: HashTrieMapSync<TurnId, Turn>,
     live: Option<TurnId>,
     older: Option<String>,
+    /// The stamp of the last fold that changed anything here
+    /// ([`next_revision`]); `0` for the conversation nothing landed in.
+    revision: u64,
 }
 
 impl Conversation {
@@ -305,17 +649,33 @@ impl Conversation {
         self.said.len()
     }
 
+    /// The stamp of the last fold that changed anything here: two
+    /// conversations with one revision read the same.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn is_empty(&self) -> bool {
         self.said.is_empty()
     }
 
     pub fn turn(&self, id: &TurnId) -> Option<&Turn> {
+        reads::tick();
         self.turns.get(id)
+    }
+
+    /// The turn at a place in the order they were said.
+    pub fn turn_at(&self, index: usize) -> Option<&Turn> {
+        reads::tick();
+        self.turns.get(self.said.get(index)?)
     }
 
     /// The turns in the order they were said, the live one last.
     pub fn turns(&self) -> impl Iterator<Item = &Turn> + '_ {
-        self.said.iter().filter_map(|id| self.turns.get(id))
+        self.said
+            .iter()
+            .filter_map(|id| self.turns.get(id))
+            .inspect(|_| reads::tick())
     }
 
     pub fn tail(&self) -> Option<&Turn> {
@@ -337,8 +697,13 @@ impl Conversation {
         self.older.as_ref()
     }
 
-    fn with_turn(&self, turn: Turn) -> Self {
+    /// Every write of a turn goes through here or [`Self::update`]:
+    /// the conversation takes a fresh revision and the turn written
+    /// carries it.
+    fn with_turn(&self, mut turn: Turn) -> Self {
         let mut next = self.clone();
+        next.revision = next_revision();
+        turn.revision = next.revision;
         if !next.turns.contains_key(&turn.id) {
             next.said.push_back_mut(turn.id.clone());
         }
@@ -361,13 +726,16 @@ impl Conversation {
             turns,
             live: self.live.clone().filter(|live| live != id),
             older: self.older.clone(),
+            revision: next_revision(),
         }
     }
 
     fn update(&self, id: &TurnId, mutate: impl FnOnce(&Turn) -> Option<Turn>) -> Option<Self> {
         let held = self.turns.get(id)?;
-        let next = mutate(held)?;
+        let mut next = mutate(held)?;
         let mut conversation = self.clone();
+        conversation.revision = next_revision();
+        next.revision = conversation.revision;
         conversation.turns.insert_mut(id.clone(), next);
         Some(conversation)
     }
@@ -419,6 +787,9 @@ impl Conversation {
     /// and history we hold beyond it is ours to keep.
     pub fn landed(&self, state: &ChatState) -> (Self, Change) {
         let mut next = self.clone();
+        // The cursor and the live turn move below without a turn
+        // being written: the page itself is the change.
+        next.revision = next_revision();
         next.older = match self.is_empty() {
             true => state.turns_next_cursor.clone(),
             false => self.older.clone().or(state.turns_next_cursor.clone()),
@@ -456,10 +827,12 @@ impl Conversation {
     /// already hold keeps its place — the wire may serve its cursor
     /// inclusively, and a turn is its id.
     pub fn prepended(&self, page: &[WireTurn], cursor: Option<String>) -> (Self, Change) {
+        let revision = next_revision();
         let mut said = VectorSync::new_sync();
         let mut turns = self.turns.clone();
         for wire in page {
-            let turn = Turn::of_settled(wire);
+            let mut turn = Turn::of_settled(wire);
+            turn.revision = revision;
             if !self.turns.contains_key(&turn.id) {
                 said.push_back_mut(turn.id.clone());
             }
@@ -474,6 +847,7 @@ impl Conversation {
                 turns,
                 live: self.live.clone(),
                 older: cursor,
+                revision,
             },
             Change::Page,
         )
@@ -698,6 +1072,7 @@ impl Conversation {
                         turns,
                         live: None,
                         older: None,
+                        revision: next_revision(),
                     },
                     Change::Page,
                 )

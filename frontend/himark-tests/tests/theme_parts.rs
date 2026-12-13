@@ -47,6 +47,7 @@ fn force_every_part(theme: &Theme) {
     let _ = theme.part(::toc::contents_chrome::ContentsChrome::KEY);
     let _ = theme.part(::himarkdown::chrome::TableChrome::KEY);
     let _ = theme.part(::himarkdown::chrome::CheckboxChrome::KEY);
+    let _ = theme.part(::hiscript::fence::ScriptChrome::KEY);
 }
 
 #[test]

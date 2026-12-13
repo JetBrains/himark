@@ -6,7 +6,7 @@ license = "Apache-2.0"
 
 [features]
 default = ["plugin"]
-plugin = ["dep:himark", "dep:operation", "dep:imba", "dep:myersdiff"]
+plugin = ["dep:himark", "dep:hiahp", "dep:operation", "dep:imba", "dep:myersdiff", "dep:tokio", "dep:serde", "dep:rpds"]
 
 [dependencies]
 workbench = { path = "../workbench" }
@@ -17,10 +17,20 @@ ahp-session = { path = "../ahp-session" }
 ahp-types = "0.9"
 ahp-chat = { path = "../ahp-chat" }
 rquickjs = { version = "0.14", features = ["bindgen"] }
+serde_json = "1"
+hisnapshot = { path = "../hisnapshot" }
 text = { path = "../text" }
 himark = { path = "../himark", optional = true }
+hiahp = { path = "../hiahp", optional = true }
+tokio = { version = "1", features = ["sync"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+rpds = { version = "1", optional = true }
 workbench-shell = { path = "../workbench-shell" }
 editor = { path = "../editor" }
+gfx = { path = "../gfx" }
+hikit = { path = "../hikit" }
+hisitter = { path = "../hisitter" }
+tree-sitter = "0.26.8"
 imba = { path = "../imba", optional = true }
 operation = { path = "../operation", optional = true }
 myersdiff = { path = "../myersdiff", optional = true }
@@ -28,7 +38,6 @@ myersdiff = { path = "../myersdiff", optional = true }
 [dev-dependencies]
 himark = { path = "../himark", features = ["test-support"] }
 editor = { path = "../editor" }
-serde_json = "1"
 
 [[bin]]
 name = "hiscript-spike"

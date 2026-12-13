@@ -31,7 +31,10 @@ ahp-locations = { path = "../ahp-locations" }
 ahp-docsync = { path = "../ahp-docsync" }
 ahp-lsp = { path = "../ahp-lsp" }
 ahp-session = { path = "../ahp-session" }
+hisnapshot = { path = "../hisnapshot" }
 rpds = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 recents = { path = "../recents" }
 himark-ffi = { path = "../himark-ffi", optional = true }
 tokio = { version = "1", features = ["time"], optional = true }
@@ -43,4 +46,6 @@ cbindgen = "0.29.4"
 capi = ["dep:himark-ffi", "dep:tokio"]
 
 [dev-dependencies]
-serde_json = "1"
+ahp-wire = { path = "../ahp-wire", features = ["test-support"] }
+changesview = { path = "../changesview", features = ["test-support"] }
+ahp-changes = { path = "../ahp-changes", features = ["test-support"] }

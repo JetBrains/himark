@@ -15,15 +15,21 @@ agent turns, UI-thread discipline, cancellation) is one the effect
 system already solved for enrichment (docs/editor/editor-enrichment.md) and
 the host boundary (docs/ahp/host.md).
 
-```js
-export default async function walkthrough(himark) {
-  const diff  = await himark.vcs.changes();
-  const prose = await himark.agent.ask(
-    `Narrate these changes as a walkthrough:\n${diff}`);
-  await himark.docs.write("docs/session.md", prose);
+```js himark:walkthrough
+export default async (himark) => {
+  const here = await himark.here();
+  const changes = await here.changes();
+  const chat = await here.newChat();
+  const turn = await chat.ask(
+    `Narrate these changes as a walkthrough:\n${JSON.stringify(changes)}`);
+  await himark.docs.write("docs/session.md", text(turn));
   await himark.docs.show("docs/session.md");
-}
+};
 ```
+
+The object a script receives is specified in docs/scripting-api.md
+and typed in `frontend/hiscript/himark.d.ts`. This document covers
+the engine, the sandbox and how a run works.
 
 ## Requirements
 
@@ -108,114 +114,105 @@ promises drain through the job queue; no ambient authority exists).
 
 ## How a run works
 
+**A script is data until a user runs it.** An agent writes a script
+as a fenced block (` ```js himark:<name> `) in an answer or a
+document, or as a `.js` file. A client runs it when its user asks:
+the Run button in the fence's header, or `script.run` on a focused
+`.js` document. No road from a host starts a run.
+
+**A run is an effect on a lane.** `StartScript` starts `RunScriptEffect`
+on the effect worker; a script never executes on the UI thread. One
+lane per script name (`RunningScripts`): launching a name that is
+running supersedes it, and `Stop` ends it. The engine's interrupt
+handler polls the lane's flag and the compute deadline, so a stopped
+or spinning script dies at the next instruction boundary without its
+cooperation.
+
 **The runner is a trampoline over the sync engine**
-(`hiscript::run_script`): a fresh VM per run evaluates the module,
-calls `default(himark)`, pumps the job queue to quiescence, reads
-the root promise, and answers the parked asks — capability READS
-park on injected world closures awaited between context scopes;
-WRITES are intents resolved instantly and carried in the outcome. A
-FAILED run commits nothing. The compute deadline re-arms at every
-park: compute-between-awaits is what the budget bounds, so a script
-may wait on an agent for an hour while a spinning one dies.
+(`hiscript::run_script`). A fresh VM per run evaluates the prelude
+and the module, calls `default(himark)`, and pumps the job queue.
+Calls in flight are awaited together between context scopes, so a
+script may wait on several things at once. The compute deadline
+re-arms whenever an answer lands: the budget bounds compute between
+awaits, so a script may wait on an agent for an hour while a spinning
+one dies.
 
-**A run is a value; state lives in documents.** The VM is created
-per run and dropped at the end. No script-global state survives
-between runs — nothing for one run to leak into the next, and the
-sandbox resets to zero every time. A workflow that needs memory
-writes it where himark keeps everything else: in a document.
+**A run is a value; state lives in documents.** The VM is dropped at
+the end of the run and nothing survives between runs. A workflow that
+needs memory writes it to a document.
 
-**A script run is an effect on a lane.** A script never executes on
-the UI thread. `RunScriptEffect`'s handler owns the QuickJS runtime
-and drives the script on the serial effect worker (QuickJS contexts
-are `!Send`; so are our effect futures — the same model). One lane
-per script identity (`ScriptLanes`), the relaunch idiom: launching a
-script that is already running supersedes it, and the interrupt
-handler polls the lane's token — a cancelled script dies at the next
-instruction boundary, no cooperation required.
+**One native call, no ambient authority.** The engine gives the prelude
+(`hiscript/src/prelude.js`) one native function to call the client,
+`call(name, json, valueId?)`, and synchronous accessor functions
+for the values a call returned. All of them are removed from the globals before the
+script's module loads. The `himark` object is JavaScript built
+on them, and it is all a script can reach.
 
-**Capabilities are effects; no ambient authority.** The script's
-world is ONE injected object; every method that touches the outside
-parks on an effect (`EffectCaller` — the same seam enrichment's
-fence embed uses). This is the actual sandbox: the engine's caps
-stop runaway compute, and the capability object is the entire
-reachable world.
+**Every call is the client's own.** A call crosses to the UI thread
+as one command (docs/scripting-api.md, "The API is the client"):
 
-**Writes land through the doors.** A script never mutates a document
-from the worker. Writes are captured as intents, diffed against the
-launch snapshot ON THE WORKER, and the landing commits them through
-`Document::edit` on the UI thread — undo grouping, change-sink
-notifications, reparse scheduling and markup transforms all come
-free BECAUSE the script cannot bypass them. An open target takes the
-operation revision-guarded — typing mid-run discards that write,
-logged (the watch-merge discipline); an unopened target stores
-through the host. A show whose target is a store-through defers to
-the store's own landing — never open what the disk does not hold
-yet.
+- A read captures the client's state there, which is O(1) because
+  the store is persistent, and returns the capture by reference
+  (`Reply::Reference`). The script reads it on the worker: a
+  record, a list or a text is a JavaScript object over a
+  `hisnapshot::Node` or `TextModel`, and reading a member is one
+  synchronous accessor call. The engine keeps the Rust value until
+  the script's object is garbage-collected (`FinalizationRegistry`).
+  A read's command is marked quiet.
+- An operation runs the client's command (`hiahp::api::perform`,
+  `workbench_shell::api::perform`) and completes when the client
+  has accepted it.
+- `next()` waits on the worker. A batch lane counts the batches that
+  changed something; after each, the waiter captures again and
+  returns when the capture's revisions differ from the snapshot its
+  handle last returned.
 
-## The surface
+**Effects are immediate.** A send is sent, and a failed run does not
+undo it.
 
-Invocation is `script.run` — a `DynamicEditorCommand` offered on the
-focused `.js` document (the two-phase payload road, the file-save
-pattern). The launch captures the source plus O(1) snapshots of
-every open located document; the worker resolves relative paths
-against the SCRIPT's directory (the fence-embed convention) and
-answers reads from snapshots first, host fetch second. `ScriptRuns`
-records each outcome (the log, the error, what committed).
+**Writes go through `Document::edit`.** A document is read as a model
+of its rope (`docs.model`). `applyEdits` turns the model's edits into
+one operation on the worker and applies it as an edit on the UI thread:
+undo grouping, change sinks and reparse come with it. The edit is
+guarded by the revision the model was read at, so typing in between
+rejects it. `docs.write` replaces a whole text the same way, diffed
+first. An unopened document stores through its host. Relative paths
+resolve against the script's own location.
 
-The capability object:
+**The run record.** `ScriptRuns` holds one record per script name:
+whether it runs, the last lines it logged (arriving while it runs),
+the value its default export answered, and its error. The record is
+bounded whatever the script does. The fence shows the
+record under itself.
 
-- `himark.log(...)` — collected into the run record.
-- `himark.docs.read(path)` — the text, `null` for absence.
-- `himark.docs.write(path, text)` — whole-text write intent (append
-  is read-concat-write).
-- `himark.docs.show(path)` — an open-in-pane intent, committed at
-  the landing through the standard open road with its dedup.
-- `himark.agent.ask(prompt)` — the agent capability, captured AT
-  LAUNCH: the focused window's current session, when it names a real
-  one. The run creates a FRESH chat there (the user's own chat stays
-  clean), sends the turn, and folds the stream (markdown parts +
-  deltas → the completed answer). A rejected ask is CATCHABLE
-  (try/catch); an agentless run's ask rejects naming the missing
-  session; an uncaught rejection fails the run — which commits
-  nothing.
-- `himark.vcs.changes()` — the Changes panel's launch-time snapshot
-  (status letter, folder-relative path, counts per file), `null`
-  when no vcs state stands. The heavy diffing stays with the AGENT,
-  which can read files itself.
-
-The trust model needs no consent dialog: the command names its
-source file, and invoking it on that file IS the consent — the
-capability object is constructed only for a run the user (or an
-agent acting with the user's standing) asked for by name.
+A run starts from a user's command on a script they can read, and
+that is the consent. The run keeps the window it was asked in:
+`himark.here()` and the workbench calls default to it.
 
 ## Limits
 
 - **Memory**: per-run allocation cap (64 MB default).
-- **Deadline**: a wall-clock budget on COMPUTE between awaits (2 s
-  default) — a parked script costs nothing; a spinning one dies.
-- **Cancellation**: the interrupt handler polls the lane token.
+- **Deadline**: a wall-clock budget on compute between awaits (2 s
+  default). A waiting script costs nothing.
+- **Cancellation**: the interrupt handler polls the lane's flag.
 
 ## Layering
 
 Everything above the engine is hiscript's `plugin` half (feature
-`plugin`, default-on): hiscript sits ABOVE himark like every plugin,
-registering its command and effect handler through `frontend-host`;
-himark carries no scripting code. The bare engine
-(`--no-default-features`) is what a web shell would side-load.
+`plugin`, default-on). hiscript sits above himark like every plugin
+and registers its commands, effect handler and fence enricher through
+`himark::plugin::Plugin`; himark carries no scripting code. The bare
+engine (`--no-default-features`) is what a web shell would side-load.
 
 ## What deliberately does not exist
 
-- **No script registry or discovery.** There is no
-  `.himark/scripts` scan and no script-exported commands; the one
-  entry point is `script.run` on a focused script file. Automatic
-  hooks (change sinks, script enrichment passes) fire WITHOUT an
-  invocation, so the call-is-consent gate does not cover them — they
-  need their own consent story before they exist.
-- **No error markup on the script document** — a failed run lands in
-  `ScriptRuns` and the log.
-- **No chat disposal** — the chats a run creates accumulate in the
-  session's chat list; no model/effort pick and no attachments on
-  `agent.ask`.
-- **No web side-loading** — the engine builds under emscripten and
-  the recipe is pinned by `tools/spike-web.sh`, but the web shell
-  does not ship it as a fetched side module.
+- **No script registry or discovery.** There is no `.himark/scripts`
+  scan and no script-exported commands. Automatic hooks fire without
+  an invocation, so the consent above does not cover them.
+- **No raw AHP.** A script calls the client; it never sees a request,
+  an action or a channel.
+- **No error markup on the script's source.** A failed run shows in
+  its record.
+- **No web side-loading.** The engine builds under emscripten and the
+  recipe is pinned by `tools/spike-web.sh`, but the web shell does
+  not ship it as a fetched side module.

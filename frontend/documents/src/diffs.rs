@@ -367,7 +367,7 @@ impl OpenDocuments {
         stripes: bool,
     ) -> Option<DiffId> {
         let mut result = None;
-        store.update_entity(documents, |docs| {
+        Self::write(store, documents, |docs| {
             result = docs.track_diff_row(base, target, stripes);
         });
         result
@@ -558,7 +558,7 @@ impl OpenDocuments {
         else {
             return false;
         };
-        store.update_entity(documents, |docs| {
+        Self::write(store, documents, |docs| {
             if let Some(mut record) = docs.diffs.record(id).cloned() {
                 record.stripes = false;
                 docs.diffs.put(id, record);
@@ -604,7 +604,7 @@ pub fn sync_diff_lanes<R: 'static>(
         return;
     }
     let policy = editor::env::Differ::of(store);
-    store.update_entity(documents, |docs| {
+    OpenDocuments::write(store, documents, |docs| {
         // O(touched): only a diff whose SIDE document was written since
         // the last sweep can owe a rebase or a normalize — the write
         // doors queue exactly those (docs/perf-issue.md §1a). Everything
@@ -710,7 +710,7 @@ pub fn land_normalized(
     target_revision: u64,
 ) -> bool {
     let mut landed = false;
-    store.update_entity(documents, |docs| {
+    OpenDocuments::write(store, documents, |docs| {
         landed = docs.land_normalized_row(id, minimal.clone(), base_revision, target_revision);
     });
     landed

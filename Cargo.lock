@@ -213,6 +213,7 @@ dependencies = [
  "gfx",
  "gfx-raster",
  "hikit",
+ "hisnapshot",
  "humantime",
  "imba",
  "myersdiff",
@@ -1336,9 +1337,11 @@ dependencies = [
  "editor",
  "gfx",
  "hikit",
+ "hisnapshot",
  "imba",
  "rpds",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1492,9 +1495,11 @@ dependencies = [
  "editor",
  "gfx",
  "hikit",
+ "hisnapshot",
  "imba",
  "rpds",
  "serde",
+ "serde_json",
  "text",
 ]
 
@@ -3648,11 +3653,13 @@ dependencies = [
  "hikit",
  "himark",
  "himark-ffi",
+ "hisnapshot",
  "imba",
  "locations",
  "myersdiff",
  "recents",
  "rpds",
+ "serde",
  "serde_json",
  "text",
  "tokio",
@@ -4256,6 +4263,8 @@ dependencies = [
  "himark",
  "himark-ahp-ext-types",
  "himarkdown",
+ "hiscript",
+ "hisnapshot",
  "humantime",
  "imba",
  "locations",
@@ -4461,13 +4470,22 @@ dependencies = [
  "changesview",
  "documents",
  "editor",
+ "gfx",
+ "hiahp",
+ "hikit",
  "himark",
+ "hisitter",
+ "hisnapshot",
  "imba",
  "myersdiff",
  "operation",
+ "rpds",
  "rquickjs",
+ "serde",
  "serde_json",
  "text",
+ "tokio",
+ "tree-sitter",
  "workbench",
  "workbench-shell",
 ]
@@ -4486,6 +4504,13 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-language",
  "tree-sitter-rust",
+]
+
+[[package]]
+name = "hisnapshot"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -10986,6 +11011,7 @@ dependencies = [
  "himark-ahp-ext-types",
  "himark-ffi",
  "himarkdown",
+ "hisnapshot",
  "hiterminal",
  "host-discovery",
  "imba",
@@ -10995,6 +11021,7 @@ dependencies = [
  "rebase",
  "recents",
  "rpds",
+ "serde",
  "serde_json",
  "terminals",
  "text",

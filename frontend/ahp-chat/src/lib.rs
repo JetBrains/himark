@@ -13,6 +13,7 @@ pub mod chats;
 pub mod composer;
 pub(crate) mod file_completion;
 pub mod file_edit;
+pub mod nodes;
 pub mod open;
 pub mod session_toolbar;
 pub mod stack;

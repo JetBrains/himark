@@ -259,3 +259,189 @@ fn a_second_row_with_the_same_identity_is_retired() {
     Agents::seed(&mut store, mute, "VS Code Agent Host");
     assert_eq!(Hosts::retire_duplicate(&mut store, mute), None);
 }
+
+/// A session's change notification carries any part of its summary:
+/// the provider, the origin and the meta merge like the rest.
+#[test]
+fn a_changed_session_merges_its_provider_origin_and_meta() {
+    use super::agents::Agents;
+    let mut store = store();
+    let host = HostId::from_raw(3);
+    Agents::seed(&mut store, host, "studio");
+    let summary: ahp_types::state::SessionSummary = serde_json::from_value(serde_json::json!({
+        "provider": "claude",
+        "title": "a session",
+        "status": 1,
+        "resource": "ahp-session:/s1",
+        "createdAt": "2026-12-12T00:00:00Z",
+        "modifiedAt": "2026-12-12T00:00:00Z",
+    }))
+    .expect("a summary");
+    Agents::add_sessions(&mut store, host, vec![summary], true);
+
+    let origin = ahp_types::state::SessionOrigin::Unknown(serde_json::json!({ "kind": "fork" }));
+    let meta: serde_json::Map<String, serde_json::Value> =
+        std::iter::once(("pinned".to_owned(), serde_json::json!(true))).collect();
+    Agents::apply_event(
+        &mut store,
+        host,
+        ahp_wire::client::ServerEvent::SessionChanged {
+            session: SessionUri::new("ahp-session:/s1"),
+            changes: ahp_types::notifications::PartialSessionSummary {
+                provider: Some("codex".to_owned()),
+                origin: Some(origin.clone()),
+                meta: Some(meta.clone()),
+                ..Default::default()
+            },
+        },
+    );
+
+    let held = Hosts::host(&store, host).expect("the host");
+    let merged = held
+        .summary(&SessionUri::new("ahp-session:/s1"))
+        .expect("the summary");
+    assert_eq!(merged.provider, "codex");
+    assert_eq!(merged.origin, Some(origin));
+    assert_eq!(merged.meta, Some(meta));
+    assert_eq!(
+        merged.title, "a session",
+        "what the change did not name stays"
+    );
+}
+
+#[test]
+fn the_sessions_list_is_ordered_and_keyed_and_stamped_by_its_writes() {
+    use super::agents::Agents;
+    let mut store = store();
+    let host = HostId::from_raw(4);
+    Agents::seed(&mut store, host, "studio");
+    let summary = |uri: &str, title: &str| -> ahp_types::state::SessionSummary {
+        serde_json::from_value(serde_json::json!({
+            "provider": "claude",
+            "title": title,
+            "status": 1,
+            "resource": uri,
+            "createdAt": "2026-12-12T00:00:00Z",
+            "modifiedAt": "2026-12-12T00:00:00Z",
+        }))
+        .expect("a summary")
+    };
+    let held = |store: &Store| Hosts::host(store, host).expect("the host");
+    let titles = |store: &Store| -> Vec<String> {
+        held(store)
+            .sessions()
+            .map(|summary| summary.title.clone())
+            .collect()
+    };
+    let uri = |raw: &str| SessionUri::new(raw);
+
+    Agents::add_sessions(
+        &mut store,
+        host,
+        vec![summary("s:/1", "one"), summary("s:/2", "two")],
+        true,
+    );
+    Agents::add_sessions(&mut store, host, vec![summary("s:/3", "three")], false);
+    assert_eq!(titles(&store), ["one", "two", "three"]);
+    assert_eq!(held(&store).session_count(), 3);
+    assert_eq!(
+        held(&store)
+            .session_at(2)
+            .map(|summary| summary.title.as_str()),
+        Some("three")
+    );
+    assert_eq!(
+        held(&store)
+            .summary(&uri("s:/2"))
+            .map(|summary| summary.title.as_str()),
+        Some("two"),
+        "a summary is found by its key"
+    );
+
+    // A change that carries no new stamp merges where the session
+    // stands; one that does moves it to the head.
+    let listed = held(&store).sessions_revision();
+    let shown = (held(&store).revision(), Hosts::generation(&store));
+    let changed = |store: &mut Store, session: &str, changes| {
+        Agents::apply_event(
+            store,
+            host,
+            ahp_wire::client::ServerEvent::SessionChanged {
+                session: SessionUri::new(session),
+                changes,
+            },
+        )
+    };
+    changed(
+        &mut store,
+        "s:/2",
+        ahp_types::notifications::PartialSessionSummary {
+            title: Some("two!".to_owned()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(titles(&store), ["one", "two!", "three"]);
+    changed(
+        &mut store,
+        "s:/3",
+        ahp_types::notifications::PartialSessionSummary {
+            modified_at: Some("2026-12-13T00:00:00Z".to_owned()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(titles(&store), ["three", "one", "two!"]);
+    Agents::apply_event(
+        &mut store,
+        host,
+        ahp_wire::client::ServerEvent::SessionAdded(summary("s:/1", "one again")),
+    );
+    assert_eq!(
+        titles(&store),
+        ["one again", "three", "two!"],
+        "added leads, once"
+    );
+    Agents::apply_event(
+        &mut store,
+        host,
+        ahp_wire::client::ServerEvent::SessionRemoved(uri("s:/3")),
+    );
+    assert_eq!(titles(&store), ["one again", "two!"]);
+    assert!(held(&store).summary(&uri("s:/3")).is_none());
+    assert_eq!(held(&store).session_count(), 2);
+
+    // The list's stamp moved with its writes; the record's own did
+    // not, though the catalog's generation did.
+    assert_ne!(held(&store).sessions_revision(), listed);
+    assert_eq!(held(&store).revision(), shown.0);
+    assert_ne!(Hosts::generation(&store), shown.1);
+    let hosts_shown = store.get::<Hosts>().expect("the catalog").revision();
+
+    // A channel is stamped by the write that put it, and leaves both
+    // of the host's stamps alone.
+    let key = ahp_wire::SessionId {
+        host,
+        session: uri("s:/1"),
+    };
+    let listed = held(&store).sessions_revision();
+    Agents::set_channel(&mut store, &key, Default::default());
+    let first = Agents::channel(&store, &key).expect("the channel").revision;
+    Agents::set_channel(&mut store, &key, Default::default());
+    let second = Agents::channel(&store, &key).expect("the channel").revision;
+    assert_ne!(first, second, "each put is its own stamp");
+    assert_eq!(held(&store).sessions_revision(), listed);
+    assert_eq!(held(&store).revision(), shown.0);
+    assert_eq!(
+        store.get::<Hosts>().expect("the catalog").revision(),
+        hosts_shown,
+        "the hosts list shows nothing new"
+    );
+
+    // The record's own fields move its stamp and the catalog's.
+    Agents::set_status(&mut store, host, super::state::HostStatus::Connected);
+    assert_ne!(held(&store).revision(), shown.0);
+    assert_ne!(
+        store.get::<Hosts>().expect("the catalog").revision(),
+        hosts_shown
+    );
+    assert_eq!(held(&store).sessions_revision(), listed);
+}

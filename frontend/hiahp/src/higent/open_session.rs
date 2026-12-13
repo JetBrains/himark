@@ -28,36 +28,66 @@ impl imba::command::DynamicOnceCommand for CreateHeadless {
         _ui: &imba::ui::UiCtx,
         fx: &mut imba::command::Fx<'_>,
     ) {
-        let Some(host) = self.host.or_else(|| {
-            store
-                .get::<ahp_wire::client::LocalHost>()
-                .and_then(|local| local.0)
-        }) else {
-            eprintln!("[new-session] no host to create on");
-            return;
-        };
-        let Some(client) = ahp_wire::client::Servers::client(store, host) else {
-            eprintln!("[new-session] unregistered host {host:?}");
-            return;
-        };
-        fx.push(
-            AnyEffect::new(ahp_wire::effects::CreateSessionEffect {
-                client: client.session.clone(),
-                working_directories: Vec::new(),
-                options: ahp_wire::client::SessionOptions {
-                    provider: None,
-                    config: None,
-                    model: None,
-                },
-            })
-            .map(move |result| match result {
-                Ok(session) => imba::command::Verb::once(EnterHeadless {
-                    server: host,
-                    session,
+        create(store, self.host, None, Vec::new(), None, fx);
+    }
+}
+
+/// What a headless entry answers whoever asked for it, once: the
+/// session it entered, or why it entered none.
+pub type Entered = Box<dyn FnOnce(&mut Store, Result<SessionId, String>) + Send + Sync>;
+
+fn answer(store: &mut Store, entered: Option<Entered>, result: Result<SessionId, String>) {
+    if let Some(entered) = entered {
+        entered(store, result);
+    }
+}
+
+/// Create a session on `host` (or the local default) for `provider`
+/// over `folders` (the host's directory uris), then enter it.
+pub fn create(
+    store: &mut Store,
+    host: Option<HostId>,
+    provider: Option<String>,
+    folders: Vec<String>,
+    entered: Option<Entered>,
+    fx: &mut imba::command::Fx<'_>,
+) {
+    let host = host.or_else(|| {
+        store
+            .get::<ahp_wire::client::LocalHost>()
+            .and_then(|local| local.0)
+    });
+    let seat = host.and_then(|host| Some((host, ahp_wire::client::Servers::client(store, host)?)));
+    match seat {
+        Some((host, client)) => {
+            fx.push(
+                AnyEffect::new(ahp_wire::effects::CreateSessionEffect {
+                    client: client.session.clone(),
+                    working_directories: folders,
+                    options: ahp_wire::client::SessionOptions {
+                        provider,
+                        config: None,
+                        model: None,
+                    },
+                })
+                .map(move |result| match result {
+                    Ok(session) => imba::command::Verb::once(Enter {
+                        server: host,
+                        session,
+                        entered,
+                    }),
+                    Err(error) => imba::command::Verb::once(HeadlessFailed { error, entered }),
                 }),
-                Err(error) => imba::command::Verb::once(HeadlessFailed { error }),
-            }),
-        );
+            );
+        }
+        None => {
+            eprintln!("[new-session] no registered host to create on: {host:?}");
+            answer(
+                store,
+                entered,
+                Err("there is no registered host to create a session on".to_owned()),
+            );
+        }
     }
 }
 
@@ -76,28 +106,57 @@ impl imba::command::DynamicOnceCommand for EnterHeadless {
         _ui: &imba::ui::UiCtx,
         fx: &mut imba::command::Fx<'_>,
     ) {
-        let Some(client) = ahp_wire::client::Servers::client(store, self.server) else {
-            eprintln!(
-                "[higent] enter-session: unregistered server {:?}",
-                self.server
-            );
-            return;
-        };
-        let server = self.server;
-        let session = self.session.clone();
-        fx.push(
-            AnyEffect::new(SubscribeSessionEffect {
-                client: client.session.clone(),
-                session: self.session,
-            })
-            .map(move |result| {
-                imba::command::Verb::once(EnteredHeadless {
-                    server,
+        enter(store, self.server, self.session, None, fx);
+    }
+}
+
+/// `EnterHeadless` with someone waiting for the answer.
+struct Enter {
+    server: HostId,
+    session: SessionUri,
+    entered: Option<Entered>,
+}
+
+impl imba::command::DynamicOnceCommand for Enter {
+    fn perform(
+        self: Box<Self>,
+        store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut imba::command::Fx<'_>,
+    ) {
+        enter(store, self.server, self.session, self.entered, fx);
+    }
+}
+
+/// Enter a session headlessly; `entered` hears the landing.
+pub fn enter(
+    store: &mut Store,
+    server: HostId,
+    session: SessionUri,
+    entered: Option<Entered>,
+    fx: &mut imba::command::Fx<'_>,
+) {
+    match ahp_wire::client::Servers::client(store, server) {
+        Some(client) => {
+            fx.push(
+                AnyEffect::new(SubscribeSessionEffect {
+                    client: client.session.clone(),
                     session: session.clone(),
-                    result,
                 })
-            }),
-        );
+                .map(move |result| {
+                    imba::command::Verb::once(EnteredHeadless {
+                        server,
+                        session,
+                        result,
+                        entered,
+                    })
+                }),
+            );
+        }
+        None => {
+            eprintln!("[higent] enter-session: unregistered server {server:?}");
+            answer(store, entered, Err("the host is not registered".to_owned()));
+        }
     }
 }
 
@@ -105,6 +164,7 @@ struct EnteredHeadless {
     server: HostId,
     session: SessionUri,
     result: Result<ahp_types::state::SessionState, String>,
+    entered: Option<Entered>,
 }
 
 impl imba::command::DynamicOnceCommand for EnteredHeadless {
@@ -114,41 +174,56 @@ impl imba::command::DynamicOnceCommand for EnteredHeadless {
         _ui: &imba::ui::UiCtx,
         fx: &mut imba::command::Fx<'_>,
     ) {
-        let state = match &self.result {
-            Ok(state) => state,
-            Err(error) => {
-                eprintln!("[higent] subscribe session failed: {error}");
-                return;
-            }
-        };
         let key = SessionId {
             host: self.server,
-            session: self.session.clone(),
+            session: self.session,
         };
-        ahp_session::session::channel::adopt_subscribed(store, &key, state);
-        let row = ahp_session::session::state::Hosts::ensure_state(store, &key);
-        let folders = ahp_session::session::folders::session_folders(store, &key);
-        ahp_changes::changes::sync_folders(store, row.changes_wire(), folders.clone(), fx);
-        for folder in folders {
-            ahp_comments::ensure(store, row.comments_wire(), &folder, fx);
-            ahp_lsp::diagnostics::ensure(store, row.diagnostics_wire(), &folder, fx);
+        match self.result {
+            Ok(state) => {
+                adopt(store, &key, &state, fx);
+                answer(store, self.entered, Ok(key));
+            }
+            Err(error) => {
+                eprintln!("[higent] subscribe session failed: {error}");
+                answer(store, self.entered, Err(error));
+            }
         }
-        ahp_session::session::driver::relaunch_session_poll(store, key, fx);
     }
+}
+
+/// The subscribe answer becomes the session's channel mirror, and
+/// the session's wires and poll stand over it.
+fn adopt(
+    store: &mut Store,
+    key: &SessionId,
+    state: &ahp_types::state::SessionState,
+    fx: &mut imba::command::Fx<'_>,
+) {
+    ahp_session::session::channel::adopt_subscribed(store, key, state);
+    let row = ahp_session::session::state::Hosts::ensure_state(store, key);
+    let folders = ahp_session::session::folders::session_folders(store, key);
+    ahp_changes::changes::sync_folders(store, row.changes_wire(), folders.clone(), fx);
+    for folder in folders {
+        ahp_comments::ensure(store, row.comments_wire(), &folder, fx);
+        ahp_lsp::diagnostics::ensure(store, row.diagnostics_wire(), &folder, fx);
+    }
+    ahp_session::session::driver::relaunch_session_poll(store, key.clone(), fx);
 }
 
 struct HeadlessFailed {
     error: String,
+    entered: Option<Entered>,
 }
 
 impl imba::command::DynamicOnceCommand for HeadlessFailed {
     fn perform(
         self: Box<Self>,
-        _store: &mut Store,
+        store: &mut Store,
         _ui: &imba::ui::UiCtx,
         _fx: &mut imba::command::Fx<'_>,
     ) {
         eprintln!("[higent] createSession failed: {}", self.error);
+        answer(store, self.entered, Err(self.error));
     }
 }
 

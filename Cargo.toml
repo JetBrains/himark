@@ -22,6 +22,7 @@ members = [
     "frontend/editor",
     "frontend/hisitter",
     "frontend/hiscript",
+    "frontend/hisnapshot",
     "frontend/hikit",
     "frontend/changesview",
     "frontend/canvas",

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(feature = "plugin")]
+pub mod fence;
+#[cfg(feature = "plugin")]
 pub mod plugin;
 pub mod run;
 

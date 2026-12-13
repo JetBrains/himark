@@ -33,8 +33,7 @@ pub fn all_session_folders(store: &Store) -> Vec<editor::location::ResourceLocat
     let mut folders = Vec::new();
     for (id, host) in Hosts::list(store) {
         let mut sessions: Vec<ahp_wire::client::SessionUri> = host
-            .sessions
-            .iter()
+            .sessions()
             .map(|s| ahp_wire::client::SessionUri::new(s.resource.clone()))
             .collect();
         for (session, _) in host.states.iter() {
@@ -74,7 +73,7 @@ pub fn host_recent_folders(store: &Store, host: ahp_wire::client::HostId) -> Vec
     let Some(record) = Hosts::host_ref(store, host) else {
         return Vec::new();
     };
-    let mut sessions: Vec<&ahp_types::state::SessionSummary> = record.sessions.iter().collect();
+    let mut sessions: Vec<&ahp_types::state::SessionSummary> = record.sessions().collect();
     sessions.sort_by_key(|summary| std::cmp::Reverse(super::summary::modified_stamp(summary)));
     let mut seen = std::collections::HashSet::new();
     let mut folders = Vec::new();

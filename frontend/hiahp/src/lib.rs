@@ -8,6 +8,7 @@
 //! dependency; this crate owns the half.
 
 pub mod agent_fs;
+pub mod api;
 pub mod arms;
 #[cfg(feature = "capi")]
 pub mod capi;
@@ -552,6 +553,7 @@ pub fn install_session_half(app: &mut himark::app::Himark) {
     }
     app.with_store(|store| store.put(SessionHalfSeated));
     app.register_batch_lane(session_lanes());
+    app.register_batch_lane(crate::api::pending_operations_lane());
     app.register_sweep_hook(session_sweep());
     app.register_unmount_hook(Arc::new(crate::sessions::forget_session));
     install_session_binding(app);

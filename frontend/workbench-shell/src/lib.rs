@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+pub mod api;
 pub mod app;
 pub mod app_ext;
 pub mod builtins;
@@ -28,6 +29,7 @@ pub mod modal;
 pub mod pane_rows;
 #[cfg(feature = "capi")]
 pub mod pickers;
+pub mod place_codecs;
 pub mod shell;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_driver;

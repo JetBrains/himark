@@ -17,6 +17,7 @@ use text::text::Text;
 
 pub mod cards;
 pub mod chrome;
+pub mod nodes;
 pub mod panel;
 pub mod rows;
 pub mod view;
@@ -134,6 +135,14 @@ pub struct Comments {
 
     records: rpds::HashTrieMapSync<AnnotationId, CommentRecord>,
 
+    /// The records' order, for a reader that indexes them (a script):
+    /// the order they arrived in, except that a removal moves the
+    /// LAST record into the freed place — so neither a landing nor a
+    /// removal walks the list. `slots` is each record's place.
+    /// Written by `put_record` and `drop_record` only.
+    order: rpds::VectorSync<AnnotationId>,
+    slots: rpds::HashTrieMapSync<AnnotationId, usize>,
+
     /// The session folders the dock groups by — stamped by the wire
     /// driver as it attaches them; the panel never consults a
     /// session.
@@ -187,6 +196,8 @@ impl Comments {
         Self {
             documents,
             records: rpds::HashTrieMapSync::new_sync(),
+            order: rpds::VectorSync::new_sync(),
+            slots: rpds::HashTrieMapSync::new_sync(),
             folders: rpds::VectorSync::new_sync(),
             send_asks: Vec::new(),
             cards: rpds::HashTrieMapSync::new_sync(),
@@ -231,6 +242,35 @@ impl Comments {
         Self::of(store, comments)
             .map(|comments| comments.generation)
             .unwrap_or(0)
+    }
+
+    /// File a record under its id: a new one takes the last place of
+    /// the order, a known one is replaced where it stands. The one
+    /// place a record is written.
+    fn put_record(&mut self, id: AnnotationId, record: CommentRecord) {
+        if !self.records.contains_key(&id) {
+            self.slots.insert_mut(id.clone(), self.order.len());
+            self.order.push_back_mut(id.clone());
+        }
+        self.records.insert_mut(id, record);
+    }
+
+    /// Drop a record: the last record of the order takes its place.
+    /// The one place a record leaves.
+    fn drop_record(&mut self, id: &AnnotationId) {
+        if !self.records.remove_mut(id) {
+            return;
+        }
+        let Some(freed) = self.slots.get(id).copied() else {
+            return;
+        };
+        self.slots.remove_mut(id);
+        let moved = self.order.last().cloned();
+        self.order.drop_last_mut();
+        if let Some(moved) = moved.filter(|moved| moved != id) {
+            self.order.set_mut(freed, moved.clone());
+            self.slots.insert_mut(moved, freed);
+        }
     }
 
     pub fn record(
@@ -320,7 +360,7 @@ impl Comments {
                 return;
             };
             change(&mut record);
-            comments.records.insert_mut(id.clone(), record);
+            comments.put_record(id.clone(), record);
             comments.generation += 1;
         });
     }
@@ -381,13 +421,13 @@ impl Comments {
                         if let Some(resolved) = resolved {
                             record.resolved = *resolved;
                         }
-                        held.records.insert_mut(id.clone(), record);
+                        held.put_record(id.clone(), record);
                     }
                     CommentDelta::Removed { id } => {
                         if let Some(card) = held.cards.get(id) {
                             dead_cards.push(*card);
                         }
-                        held.records.remove_mut(id);
+                        held.drop_record(id);
                         held.cards.remove_mut(id);
                     }
                     CommentDelta::EntrySet { id, entry_id, text } => {
@@ -410,7 +450,7 @@ impl Comments {
                         }
                         record.entries = entries.into_iter().collect();
                         record.thread_stamp += u64::from(foreign_touch);
-                        held.records.insert_mut(id.clone(), record);
+                        held.put_record(id.clone(), record);
                     }
                     CommentDelta::EntryRemoved { id, entry_id } => {
                         let Some(mut record) = held.records.get(id).cloned() else {
@@ -427,7 +467,7 @@ impl Comments {
                             .cloned()
                             .collect();
                         record.thread_stamp += u64::from(foreign_touch);
-                        held.records.insert_mut(id.clone(), record);
+                        held.put_record(id.clone(), record);
                     }
                 }
             }
@@ -474,7 +514,7 @@ impl Comments {
             synced: true,
             sending,
         };
-        self.records.insert_mut(seed.id.clone(), record);
+        self.put_record(seed.id.clone(), record);
     }
 
     /// Remove a record (announcing it to the live feed) and forget its
@@ -486,7 +526,7 @@ impl Comments {
         if record.synced {
             self.announce.push(Announce::Removed(id.clone()));
         }
-        self.records.remove_mut(id);
+        self.drop_record(id);
         self.cards.remove_mut(id);
         self.generation += 1;
     }
@@ -526,7 +566,7 @@ impl Comments {
             sending: false,
         };
         Self::update(store, comments, |comments| {
-            comments.records.insert_mut(id.clone(), record.clone());
+            comments.put_record(id.clone(), record.clone());
             comments.announce.push(Announce::Set(id.clone()));
             comments.generation += 1;
         });
@@ -567,7 +607,7 @@ impl Comments {
                         continue;
                     };
                     record.sending = false;
-                    held.records.insert_mut(id.clone(), record);
+                    held.put_record(id.clone(), record);
                 }
             }
             Ok(()) => {

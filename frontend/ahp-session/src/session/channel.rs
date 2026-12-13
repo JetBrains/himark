@@ -28,22 +28,20 @@ pub fn adopt_subscribed(
     key: &SessionId,
     state: &ahp_types::state::SessionState,
 ) {
-    Agents::set_channel(
-        store,
-        key,
-        SessionChannel {
-            provider: state.provider.clone(),
-            chats: state.chats.iter().cloned().collect(),
-            default_chat: state.default_chat.clone().map(ChatUri::new),
-            working_directories: state
-                .working_directories
-                .iter()
-                .flatten()
-                .cloned()
-                .collect(),
-            config: state.config.clone().map(Arc::new),
-        },
-    );
+    let mut channel = SessionChannel {
+        provider: state.provider.clone(),
+        default_chat: state.default_chat.clone().map(ChatUri::new),
+        working_directories: state
+            .working_directories
+            .iter()
+            .flatten()
+            .cloned()
+            .collect(),
+        config: state.config.clone().map(Arc::new),
+        ..SessionChannel::default()
+    };
+    channel.set_chats(state.chats.iter().cloned().collect());
+    Agents::set_channel(store, key, channel);
 }
 
 pub fn apply_channel_actions(
@@ -66,18 +64,19 @@ pub fn apply_channel_actions(
                     .collect();
                 let mut chats = kept;
                 chats.push_back_mut(added.summary.clone());
-                channel.chats = chats;
+                channel.set_chats(chats);
             }
             StateAction::SessionChatRemoved(removed) => {
-                channel.chats = channel
+                let kept = channel
                     .chats
                     .iter()
                     .filter(|held| held.resource != removed.chat)
                     .cloned()
                     .collect();
+                channel.set_chats(kept);
             }
             StateAction::SessionChatUpdated(updated) => {
-                channel.chats = channel
+                let merged = channel
                     .chats
                     .iter()
                     .map(|held| {
@@ -88,6 +87,7 @@ pub fn apply_channel_actions(
                         held
                     })
                     .collect();
+                channel.set_chats(merged);
             }
             StateAction::SessionWorkingDirectorySet(set) => {
                 if !channel

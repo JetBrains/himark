@@ -14,6 +14,7 @@ pub mod drawer;
 pub mod navigation;
 pub mod registry;
 pub mod rows;
+pub mod summary;
 pub mod toolbar;
 pub mod window;
 pub mod workbench;

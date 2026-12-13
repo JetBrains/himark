@@ -1274,3 +1274,495 @@ fn the_diff_headers_open_reaches_the_app() {
         "the open ask reached the installed shell road"
     );
 }
+
+// ----------------------------------------------------------------------
+// The script doors (docs/scripting-api.md): the model commands a
+// script runs, and the JSON it reads.
+
+/// Run a model command chat-scoped — no view address, the way a
+/// script's operation arrives. Answers how many effects it pushed.
+fn perform(panel: &mut ChatPanel, store: &mut Store, command: ChatPanelCommand) -> usize {
+    let mut batch = imba::effect::Batch::new();
+    panel.perform_model(store, ui(), command, &mut batch.effects());
+    batch.len()
+}
+
+/// A turn read whole, the way a script that asks for everything
+/// reads it.
+fn turn_json(panel: &ChatPanel, id: &str) -> serde_json::Value {
+    let node = panel
+        .turn_node(&ahp_wire::client::TurnId::new(id))
+        .expect("the turn");
+    hisnapshot::materialize(&hisnapshot::Value::node(node))
+}
+
+/// The chat read whole.
+fn chat_json(panel: &ChatPanel) -> serde_json::Value {
+    hisnapshot::materialize(&hisnapshot::Value::node(panel.node()))
+}
+
+/// A turn's JSON without its id — what two sends of one text share.
+fn tail_json(panel: &ChatPanel) -> serde_json::Value {
+    let tail = panel.conversation.tail().expect("a turn").id.clone();
+    let mut turn = turn_json(panel, tail.as_str());
+    turn.as_object_mut().expect("an object").remove("id");
+    turn
+}
+
+#[test]
+fn a_given_text_sends_the_way_the_composer_does() {
+    // The composer's send.
+    let mut composed_store = Store::new();
+    let mut composed = panel(&mut composed_store, "chat:api1");
+    let composed_view = mount(&mut composed, &mut composed_store);
+    let model = composed.model_selection(&composed_store, ui());
+    let mut batch = imba::effect::Batch::new();
+    composed.submit(
+        &mut composed_store,
+        ui(),
+        composed_view,
+        "hello".to_owned(),
+        None,
+        model,
+        &mut batch.effects(),
+    );
+    let composed_effects = batch.len();
+
+    // The same text, sent by command.
+    let mut store = Store::new();
+    let mut given = panel(&mut store, "chat:api1");
+    let view = mount(&mut given, &mut store);
+    let effects = perform(
+        &mut given,
+        &mut store,
+        ChatPanelCommand::SendText("hello".to_owned()),
+    );
+
+    assert_eq!(tail_json(&given), tail_json(&composed), "the same fold");
+    assert_eq!(model_ids(&given).len(), model_ids(&composed).len());
+    assert_eq!(
+        given.conversation.live(),
+        given.sent(),
+        "the minted turn is live, and it is what the send answers with"
+    );
+    assert_eq!(given.sent(), given.conversation.tail().map(|turn| &turn.id));
+    let cells = |panel: &ChatPanel, view| -> Vec<Vec<(String, String)>> {
+        rows(panel, view)
+            .into_iter()
+            .map(|(_, cells)| cells)
+            .collect()
+    };
+    assert_eq!(
+        cells(&given, view),
+        cells(&composed, composed_view),
+        "every mount shows the same row"
+    );
+    assert_eq!(effects, composed_effects, "one dispatch, as the composer's");
+}
+
+#[test]
+fn a_given_text_at_a_running_turn_steers() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api2");
+    feed(&mut panel, &mut store, streamed("t1", "hi", "working"));
+    let before = panel.sent().cloned();
+
+    perform(
+        &mut panel,
+        &mut store,
+        ChatPanelCommand::SendText("instead".to_owned()),
+    );
+    assert!(panel.steers(), "the text waits for the running turn");
+    assert_eq!(panel.sent().cloned(), before, "nothing was minted yet");
+
+    feed(&mut panel, &mut store, vec![cancelled("t1")]);
+    assert!(!panel.steers());
+    assert_eq!(
+        panel.sent(),
+        panel.conversation.live(),
+        "the steer minted its turn when the running one ended"
+    );
+    assert_ne!(panel.sent().cloned(), before);
+}
+
+#[test]
+fn a_turn_reads_as_json() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api3");
+    feed(
+        &mut panel,
+        &mut store,
+        vec![
+            started("t1", "hi"),
+            markdown("t1", "p1", "hello"),
+            tool_start("t1", "c1", "Bash"),
+            tool_ready("t1", "c1", "ls", true),
+            tool_done("t1", "c1", "listed"),
+            tool_start("t1", "c2", "Edit"),
+            tool_done_with_edit("t1", "c2", "src/a.rs", "ahp-content:/a1"),
+            complete("t1"),
+            started("t2", "again"),
+            tool_start("t2", "c3", "Bash"),
+            tool_ready("t2", "c3", "rm -rf /", false),
+        ],
+    );
+    let edited = crate::file_edit::snapshot("src/a.rs", "ahp-content:/a1").uri;
+    let turn = turn_json;
+
+    assert_eq!(
+        turn(&panel, "t1"),
+        serde_json::json!({
+            "id": "t1",
+            "prompt": "hi",
+            "parts": [
+                { "kind": "said", "voice": "agent", "text": "hello" },
+                {
+                    "kind": "tool",
+                    "id": "c1",
+                    "display": "Bash",
+                    "invocation": "ls",
+                    "status": { "done": { "ok": true, "said": "listed" } },
+                },
+                {
+                    "kind": "tool",
+                    "id": "c2",
+                    "display": "Edit",
+                    "invocation": "",
+                    "status": { "done": { "ok": true, "said": "edited" } },
+                },
+                {
+                    "kind": "edit",
+                    "before": edited,
+                    "after": edited,
+                    "counts": { "additions": 0, "deletions": 0 },
+                },
+            ],
+            "life": "complete",
+        })
+    );
+    assert_eq!(
+        turn(&panel, "t2"),
+        serde_json::json!({
+            "id": "t2",
+            "prompt": "again",
+            "parts": [{
+                "kind": "tool",
+                "id": "c3",
+                "display": "Bash",
+                "invocation": "rm -rf /",
+                "status": "waiting",
+            }],
+            "life": "live",
+        })
+    );
+
+    feed(&mut panel, &mut store, vec![failed("t2")]);
+    assert_eq!(
+        turn(&panel, "t2")["life"],
+        serde_json::json!({ "failed": "boom: it broke" })
+    );
+}
+
+#[test]
+fn a_chat_reads_as_json() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api4");
+    land(
+        &mut panel,
+        &mut store,
+        snapshot(
+            "chat:api4",
+            vec![said_turn("t1", "hi", "hello")],
+            Some("c0"),
+        ),
+    );
+    feed(
+        &mut panel,
+        &mut store,
+        vec![
+            started("t2", "again"),
+            tool_start("t2", "c1", "Bash"),
+            tool_ready("t2", "c1", "rm -rf /", false),
+            queue_set("q1", "later"),
+        ],
+    );
+
+    assert_eq!(
+        chat_json(&panel),
+        serde_json::json!({
+            "uri": "chat:api4",
+            "title": "a chat",
+            "link": "ready",
+            // The turns themselves, oldest first — each the record
+            // the turn reads as on its own.
+            "turns": [turn_json(&panel, "t1"), turn_json(&panel, "t2")],
+            "live": "t2",
+            "older": true,
+            "ask": {
+                "turn": "t2",
+                "tool": "c1",
+                "title": "Bash",
+                "invocation": "rm -rf /",
+                "options": default_confirmation_options(),
+            },
+            "queue": [ahp_types::state::PendingMessage {
+                id: "q1".to_owned(),
+                message: user("later"),
+            }],
+        })
+    );
+
+    // Nothing live, nothing asked, nothing older: the optional
+    // fields are omitted, not null.
+    let mut store = Store::new();
+    let mut idle = panel_idle(&mut store, "chat:api5");
+    assert_eq!(
+        chat_json(&idle),
+        serde_json::json!({
+            "uri": "chat:api5",
+            "title": "Agent Chat",
+            "link": "idle",
+            "turns": [],
+            "older": false,
+            "queue": [],
+        })
+    );
+    idle.mark_failed("refused".to_owned());
+    assert_eq!(chat_json(&idle)["link"], "failed");
+}
+
+/// The first field of a record, or the item of a list, as a node.
+fn node_of(value: Option<hisnapshot::Value>) -> std::sync::Arc<dyn hisnapshot::Node> {
+    match value {
+        Some(hisnapshot::Value::Node(node)) => node,
+        _ => panic!("a node"),
+    }
+}
+
+fn text_of(value: Option<hisnapshot::Value>) -> std::sync::Arc<dyn hisnapshot::TextModel> {
+    match value {
+        Some(hisnapshot::Value::Text(text)) => text,
+        _ => panic!("a text"),
+    }
+}
+
+#[test]
+fn a_long_chat_is_read_one_member_at_a_time() {
+    use hisnapshot::Node as _;
+    const TURNS: usize = 10_000;
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:lazy");
+    let turns = (0..TURNS)
+        .map(|at| {
+            said_turn(
+                &format!("t{at}"),
+                "ask",
+                &format!("line one of {at}\nline two"),
+            )
+        })
+        .collect();
+    land(&mut panel, &mut store, snapshot("chat:lazy", turns, None));
+
+    // The bound is on the MODEL's reads: every turn and every part a
+    // node reaches — by key, by place or by iteration — is counted
+    // (`model::reads_of`). Taking the node, the length of the turns,
+    // the last turn, its first part and one line of that part's text
+    // reach a handful of them, however long the chat is.
+    let (line, reads) = model::reads_of(|| {
+        let chat = panel.node();
+        let turns = node_of(chat.get("turns"));
+        assert_eq!(turns.len(), Some(TURNS));
+        let last = node_of(turns.at(TURNS - 1));
+        assert!(turns.at(TURNS).is_none());
+        let parts = node_of(last.get("parts"));
+        assert_eq!(parts.len(), Some(1));
+        let part = node_of(parts.at(0));
+        text_of(part.get("text")).line(0)
+    });
+    assert_eq!(line.as_deref(), Some("line one of 9999"));
+    assert!(
+        reads <= 16,
+        "{reads} turns and parts reached to read one line of a {TURNS}-turn chat"
+    );
+
+    // The counter sees a walk: reading everything reaches every turn.
+    let (whole, reads) = model::reads_of(|| chat_json(&panel));
+    assert_eq!(whole["turns"].as_array().map(Vec::len), Some(TURNS));
+    assert!(reads >= TURNS, "the whole read walks: {reads}");
+}
+
+/// One fold: the chat's evidence holds until it, and moves with it.
+fn moved(panel: &mut ChatPanel, what: &str, fold: impl FnOnce(&mut ChatPanel)) {
+    let before = panel.node();
+    assert!(before.same(&panel.node()), "nothing folded before {what}");
+    fold(panel);
+    assert!(
+        !before.same(&panel.node()),
+        "the chat reads the same after {what}"
+    );
+}
+
+#[test]
+fn a_fold_changes_the_evidence_of_what_it_wrote_and_nothing_else() {
+    let mut store = Store::new();
+    let mut panel = panel_idle(&mut store, "chat:same");
+    let turn = |panel: &ChatPanel, id: &str| {
+        panel
+            .turn_node(&ahp_wire::client::TurnId::new(id))
+            .expect("the turn")
+    };
+    moved(&mut panel, "the link moved", |panel| {
+        panel.boot_feed();
+    });
+    moved(&mut panel, "a snapshot landed with a title", |panel| {
+        land(
+            panel,
+            &mut store,
+            snapshot("chat:same", vec![said_turn("t1", "hi", "hello")], None),
+        )
+    });
+    moved(&mut panel, "a turn started", |panel| {
+        feed(panel, &mut store, vec![started("t2", "again")])
+    });
+    moved(&mut panel, "a part landed", |panel| {
+        feed(panel, &mut store, vec![markdown("t2", "p1", "so")])
+    });
+
+    // A delta into a part of the live turn: that turn's evidence and
+    // its chat's move; the settled turn beside it keeps its own.
+    let (settled, live) = (turn(&panel, "t1"), turn(&panel, "t2"));
+    moved(&mut panel, "a delta grew a part", |panel| {
+        feed(panel, &mut store, vec![delta("t2", "p1", " it goes")])
+    });
+    assert!(!live.same(&turn(&panel, "t2")), "the live turn grew");
+    assert!(
+        settled.same(&turn(&panel, "t1")),
+        "the settled turn did not"
+    );
+    assert_eq!(turn_json(&panel, "t2")["parts"][0]["text"], "so it goes");
+
+    moved(&mut panel, "an ask appeared", |panel| {
+        feed(
+            panel,
+            &mut store,
+            vec![
+                tool_start("t2", "c1", "Bash"),
+                tool_ready("t2", "c1", "rm -rf /", false),
+            ],
+        )
+    });
+    moved(&mut panel, "the ask was answered", |panel| {
+        feed(panel, &mut store, vec![tool_confirmed("t2", "c1", true)])
+    });
+    moved(&mut panel, "a message was queued", |panel| {
+        feed(panel, &mut store, vec![queue_set("q1", "later")])
+    });
+    moved(&mut panel, "a queued message left", |panel| {
+        feed(panel, &mut store, vec![queue_removed("q1")])
+    });
+    let live = turn(&panel, "t2");
+    moved(&mut panel, "the turn completed", |panel| {
+        feed(panel, &mut store, vec![complete("t2")])
+    });
+    assert!(!live.same(&turn(&panel, "t2")), "the turn settled");
+    moved(&mut panel, "the feed failed", |panel| {
+        panel.mark_failed("refused".to_owned())
+    });
+
+    // What folds to nothing leaves the evidence alone: a delta for a
+    // turn that is not live, a queue removal of an unknown message.
+    let before = panel.node();
+    feed(
+        &mut panel,
+        &mut store,
+        vec![delta("t1", "t1-p1", "late"), queue_removed("nobody")],
+    );
+    assert!(before.same(&panel.node()), "nothing was written");
+
+    // Another chat's fold is not this chat's.
+    let mut other = panel_idle(&mut store, "chat:other");
+    let (ours, theirs) = (panel.node(), other.node());
+    feed(&mut other, &mut store, streamed("o1", "hi", "hello"));
+    assert!(ours.same(&panel.node()), "chat A when only chat B folded");
+    assert!(!theirs.same(&other.node()));
+    assert!(!ours.same(&other.node()), "two chats never read the same");
+}
+
+fn panel_idle(store: &mut Store, chat: &str) -> ChatPanel {
+    let mut panel = panel(store, chat);
+    panel.state = Link::Idle;
+    panel
+}
+
+#[test]
+fn an_ask_is_answered_by_its_option_id() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api6");
+    assert_eq!(panel.ask_index("approve"), None, "nothing is asked");
+    feed(
+        &mut panel,
+        &mut store,
+        vec![
+            started("t1", "hi"),
+            tool_start("t1", "c1", "Bash"),
+            tool_ready("t1", "c1", "ls", false),
+        ],
+    );
+
+    assert_eq!(panel.ask_index("approve"), Some(0));
+    assert_eq!(panel.ask_index("deny"), Some(1));
+    assert_eq!(panel.ask_index("maybe"), None);
+
+    let index = panel.ask_index("deny").expect("the option");
+    let effects = perform(&mut panel, &mut store, ChatPanelCommand::Answer(index));
+    assert_eq!(effects, 1, "the confirmation was dispatched");
+    assert!(panel.permission_oracle().is_none(), "the ask is answered");
+}
+
+#[test]
+fn older_turns_load_by_command() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api7");
+    land(
+        &mut panel,
+        &mut store,
+        snapshot(
+            "chat:api7",
+            vec![said_turn("t2", "hi", "hello")],
+            Some("c1"),
+        ),
+    );
+    assert!(!panel.loading_older());
+
+    let effects = perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder);
+    assert_eq!(effects, 1, "the page was asked for");
+    assert!(panel.loading_older());
+
+    land_older(
+        &mut panel,
+        &mut store,
+        ahp_wire::client::TurnsPage {
+            turns: vec![said_turn("t1", "first", "one")],
+            next_cursor: None,
+        },
+    );
+    assert!(!panel.loading_older());
+    assert_eq!(panel.conversation.older(), None);
+    assert_eq!(model_ids(&panel), ["t1", "t2"]);
+
+    assert_eq!(
+        perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder),
+        0,
+        "nothing older: nothing asked"
+    );
+}
+
+#[test]
+fn mark_read_by_command_dispatches_once() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api8");
+    assert_eq!(
+        perform(&mut panel, &mut store, ChatPanelCommand::MarkRead),
+        1
+    );
+}

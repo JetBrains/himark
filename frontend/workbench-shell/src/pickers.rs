@@ -73,8 +73,7 @@ fn open_folder_session(
         .collect();
     let existing = ahp_session::session::agents::Agents::record(store, host).and_then(|record| {
         record
-            .sessions
-            .iter()
+            .sessions()
             .find(|summary| {
                 summary.working_directories.as_ref().is_some_and(|held| {
                     held.len() == dirs.len() && dirs.iter().all(|dir| held.contains(dir))

@@ -605,6 +605,16 @@
       "fill": "#f2b544",
       "check": "#0d0d0f"
     },
+    "script": {
+      "pad_x": 16.0,
+      "pad_y": 8.0,
+      "header_gap": 24.0,
+      "gap": 4.0,
+      "rule": 2.0,
+      "log_lines": 12,
+      "result_lines": 24,
+      "line_chars": 240
+    },
     "table": {
       "grid": "#12667a9c",
       "grid_strong": "#42565f89",

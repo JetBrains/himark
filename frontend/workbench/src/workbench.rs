@@ -183,6 +183,14 @@ impl ChatColumn {
         }
     }
 
+    /// The column's one slot: the occupant, its id and its history.
+    pub fn slot(&self) -> &PaneSlot {
+        match &self.node {
+            WorkbenchNode::Leaf(slot) => slot,
+            WorkbenchNode::Split(_) => unreachable!("the chat column is always a leaf"),
+        }
+    }
+
     pub fn panel(&self) -> &Panel {
         match &self.node {
             WorkbenchNode::Leaf(slot) => &slot.panel.panel,

@@ -5,31 +5,76 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use rquickjs::{Context, Ctx, Function, Module, Object, Persistent, Promise, Runtime, Value};
 
-pub(crate) type WorldFuture<T> = Pin<Box<dyn Future<Output = T>>>;
+pub(crate) type CallFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
-pub struct ScriptWorld {
-    pub read: Box<dyn FnMut(String) -> WorldFuture<Option<String>>>,
+/// Opaque data returned together with a value. When the script
+/// passes that value to a later call (`next()`, `applyEdits`), the
+/// call receives this data back.
+pub type Attachment = Arc<dyn std::any::Any + Send + Sync>;
 
-    pub ask: Box<dyn FnMut(String) -> WorldFuture<Result<String, String>>>,
-
-    pub changes: Box<dyn FnMut() -> WorldFuture<Option<String>>>,
+/// The successful result of a call.
+pub enum Reply {
+    /// A bounded value, copied to the script.
+    Json(serde_json::Value),
+    /// A Rust value that stays in Rust (hisnapshot). The script reads
+    /// its members on demand; nothing is copied up front.
+    Reference {
+        value: hisnapshot::Value,
+        attachment: Option<Attachment>,
+    },
 }
 
-impl ScriptWorld {
+impl From<serde_json::Value> for Reply {
+    fn from(value: serde_json::Value) -> Self {
+        Reply::Json(value)
+    }
+}
+
+/// A reply, or an error message.
+pub type CallResult = Result<Reply, String>;
+
+/// The callbacks a run is given. The script's `himark` object is
+/// JavaScript (prelude.js) built on ONE asynchronous function,
+/// `call`: a name, a JSON argument and, optionally, the attachment of
+/// a value an earlier call returned. A `Reply::Reference` is read
+/// through synchronous accessor functions on the worker thread.
+pub struct ScriptCallbacks {
+    pub call:
+        Box<dyn FnMut(String, serde_json::Value, Option<Attachment>) -> CallFuture<CallResult>>,
+
+    /// Called with each log line as the script logs it. The outcome
+    /// also carries the last lines.
+    pub on_log: Box<dyn FnMut(&str)>,
+
+    /// Set from outside to stop the run at its next instruction.
+    pub cancelled: Arc<AtomicBool>,
+
+    /// The client has windows (`himark.workbench`).
+    pub workbench: bool,
+
+    /// The client has documents (`himark.docs`).
+    pub docs: bool,
+}
+
+impl ScriptCallbacks {
     pub fn disconnected() -> Self {
         Self {
-            read: Box::new(|_| Box::pin(std::future::ready(None))),
-            ask: Box::new(|_| {
-                Box::pin(std::future::ready(Err(
-                    "no agent capability in this run".to_owned()
-                )))
+            call: Box::new(|name, _, _| {
+                Box::pin(std::future::ready(Err(format!(
+                    "{name}: nothing answers calls in this run"
+                ))))
             }),
-            changes: Box::new(|| Box::pin(std::future::ready(None))),
+            on_log: Box::new(|_| {}),
+            cancelled: Arc::default(),
+            workbench: false,
+            docs: false,
         }
     }
 }
@@ -49,77 +94,92 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScriptWrite {
-    pub target: String,
+/// How many log lines the outcome carries: the last ones. Every
+/// line is also passed to `ScriptCallbacks::on_log` when logged.
+pub const MAX_LOG_LINES: usize = 256;
 
-    pub text: String,
-}
+/// How many calls one run may await at once.
+pub const MAX_CONCURRENT_CALLS: usize = 256;
+
+/// How many `Reply::Reference` values one run may keep alive at once.
+const MAX_LIVE_VALUES: usize = 1 << 20;
 
 #[derive(Debug, Default)]
 pub struct ScriptOutcome {
+    /// The last `MAX_LOG_LINES` lines.
     pub log: Vec<String>,
-    pub writes: Vec<ScriptWrite>,
 
-    pub shows: Vec<String>,
+    /// How many lines the script logged in total.
+    pub logged: usize,
+
+    /// The default export's return value, when it is JSON.
+    pub result: Option<serde_json::Value>,
 
     pub error: Option<String>,
 }
 
-enum Ask {
-    Read { path: String },
-    Agent { prompt: String },
-    Changes,
-}
-
-enum Answer {
-    Value(Option<String>),
-    Fallible(Result<String, String>),
-}
-
-struct Pending {
-    ask: Ask,
+/// A call the script made that has not been started yet.
+struct QueuedCall {
+    name: String,
+    argument: String,
+    /// The id of the value passed with the call, if any.
+    value_id: Option<u32>,
     resolve: Persistent<Function<'static>>,
     reject: Persistent<Function<'static>>,
 }
 
-enum Step {
-    Done(Result<(), String>),
-    Asks(Vec<Pending>),
-
-    Stuck,
+/// A started call and the promise it resolves.
+struct RunningCall {
+    resolve: Persistent<Function<'static>>,
+    reject: Persistent<Function<'static>>,
+    future: CallFuture<CallResult>,
 }
+
+enum Step {
+    Done(Result<Option<serde_json::Value>, String>),
+    Calls(Vec<QueuedCall>),
+}
+
+const PRELUDE: &str = include_str!("prelude.js");
 
 pub async fn run_script(
     name: &str,
     source: &str,
-    world: ScriptWorld,
+    callbacks: ScriptCallbacks,
     limits: Limits,
 ) -> ScriptOutcome {
-    let mut world = world;
-    let log: Rc<RefCell<Vec<String>>> = Rc::default();
-    let writes: Rc<RefCell<Vec<ScriptWrite>>> = Rc::default();
-    let shows: Rc<RefCell<Vec<String>>> = Rc::default();
-    let queue: Rc<RefCell<Vec<Pending>>> = Rc::default();
+    let ScriptCallbacks {
+        mut call,
+        on_log,
+        cancelled,
+        workbench,
+        docs,
+    } = callbacks;
+    let log: Rc<RefCell<LogBuffer>> = Rc::default();
+    let queue: Rc<RefCell<Vec<QueuedCall>>> = Rc::default();
+    let values: Rc<RefCell<ValueTable>> = Rc::default();
 
     let runtime = match Runtime::new() {
         Ok(runtime) => runtime,
-        Err(error) => return failed(&log, format!("engine: {error}")),
+        Err(error) => return error_outcome(&log, format!("engine: {error}")),
     };
     runtime.set_memory_limit(limits.memory);
 
     let deadline = Arc::new(Mutex::new(Instant::now() + limits.compute));
     {
         let deadline = Arc::clone(&deadline);
+        let cancelled = Arc::clone(&cancelled);
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            Instant::now() > *deadline.lock().expect("deadline")
+            cancelled.load(Ordering::Relaxed)
+                || Instant::now() > *deadline.lock().expect("deadline")
         })));
     }
     let context = match Context::full(&runtime) {
         Ok(context) => context,
-        Err(error) => return failed(&log, format!("engine: {error}")),
+        Err(error) => return error_outcome(&log, format!("engine: {error}")),
     };
 
+    let env = serde_json::json!({ "workbench": workbench, "docs": docs }).to_string();
     let staged: Result<
         (
             Persistent<Object<'static>>,
@@ -128,12 +188,12 @@ pub async fn run_script(
         ),
         String,
     > = context.with(|ctx| {
-        let himark =
-            himark_object(&ctx, &log, &writes, &shows, &queue).map_err(|e| text(&ctx, e))?;
+        let himark = himark_object(&ctx, &log, on_log, &queue, &values, env)
+            .map_err(|e| error_text(&ctx, e))?;
         let (module, evaluated) = Module::declare(ctx.clone(), name, source)
             .and_then(|module| module.eval())
-            .map_err(|e| text(&ctx, e))?;
-        let namespace = module.namespace().map_err(|e| text(&ctx, e))?;
+            .map_err(|e| error_text(&ctx, e))?;
+        let namespace = module.namespace().map_err(|e| error_text(&ctx, e))?;
         Ok((
             Persistent::save(&ctx, himark),
             Persistent::save(&ctx, evaluated),
@@ -142,149 +202,380 @@ pub async fn run_script(
     });
     let (himark, evaluated, namespace) = match staged {
         Ok(staged) => staged,
-        Err(error) => return failed(&log, error),
+        Err(error) => return error_outcome(&log, error),
     };
-    pump(&runtime);
+    run_pending_jobs(&runtime);
     let root: Result<Persistent<Promise<'static>>, String> = context.with(|ctx| {
         let evaluated = evaluated.restore(&ctx).map_err(|e| e.to_string())?;
         if let rquickjs::promise::PromiseState::Rejected = evaluated.state() {
-            return Err(reject_text(&ctx, &evaluated));
+            return Err(rejection_text(&ctx, &evaluated));
         }
         let namespace = namespace.restore(&ctx).map_err(|e| e.to_string())?;
         let default: Function = namespace
             .get("default")
             .map_err(|_| "the module exports no default function".to_owned())?;
         let himark = himark.restore(&ctx).map_err(|e| e.to_string())?;
-        let value: Value = default.call((himark,)).map_err(|e| text(&ctx, e))?;
+        let value: Value = default.call((himark,)).map_err(|e| error_text(&ctx, e))?;
         let promise = Promise::from_value(value)
             .map_err(|_| "the default export must be async (answer a promise)".to_owned())?;
         Ok(Persistent::save(&ctx, promise))
     });
     let root = match root {
         Ok(root) => root,
-        Err(error) => return failed(&log, error),
+        Err(error) => return error_outcome(&log, error),
     };
 
+    let mut running: Vec<RunningCall> = Vec::new();
     loop {
-        pump(&runtime);
+        run_pending_jobs(&runtime);
         let step = context.with(|ctx| {
             let root = match root.clone().restore(&ctx) {
                 Ok(root) => root,
                 Err(error) => return Step::Done(Err(error.to_string())),
             };
             match root.state() {
-                rquickjs::promise::PromiseState::Resolved => Step::Done(Ok(())),
+                rquickjs::promise::PromiseState::Resolved => Step::Done(result_of(&ctx, &root)),
                 rquickjs::promise::PromiseState::Rejected => {
-                    Step::Done(Err(reject_text(&ctx, &root)))
+                    Step::Done(Err(rejection_text(&ctx, &root)))
                 }
                 rquickjs::promise::PromiseState::Pending => {
-                    let asks: Vec<Pending> = queue.borrow_mut().drain(..).collect();
-                    match asks.is_empty() {
-                        true => Step::Stuck,
-                        false => Step::Asks(asks),
-                    }
+                    Step::Calls(queue.borrow_mut().drain(..).collect())
                 }
             }
         });
         match step {
-            Step::Done(Ok(())) => {
+            Step::Done(Ok(result)) => {
+                let log = log.take();
                 return ScriptOutcome {
-                    log: log.take(),
-                    writes: writes.take(),
-                    shows: shows.take(),
+                    logged: log.logged,
+                    log: log.lines.into(),
+                    result,
                     error: None,
-                }
+                };
             }
-            Step::Done(Err(error)) => return failed(&log, error),
-            Step::Stuck => {
-                return failed(
-                    &log,
-                    "the script awaits something no capability will answer".to_owned(),
-                )
-            }
-            Step::Asks(asks) => {
-                for pending in asks {
-                    let Pending {
-                        ask,
-                        resolve,
-                        reject,
-                    } = pending;
-                    let answer = match ask {
-                        Ask::Read { path } => Answer::Value((world.read)(path).await),
-                        Ask::Agent { prompt } => Answer::Fallible((world.ask)(prompt).await),
-                        Ask::Changes => Answer::Value((world.changes)().await),
+            Step::Done(Err(error)) => return error_outcome(&log, error),
+            Step::Calls(calls) => {
+                for pending in calls {
+                    let argument =
+                        serde_json::from_str(&pending.argument).unwrap_or(serde_json::Value::Null);
+                    let attachment = pending
+                        .value_id
+                        .and_then(|id| values.borrow().entries.get(&id)?.1.clone());
+                    let future: CallFuture<CallResult> = match running.len() < MAX_CONCURRENT_CALLS
+                    {
+                        true => call(pending.name, argument, attachment),
+                        false => Box::pin(std::future::ready(Err(format!(
+                            "more than {MAX_CONCURRENT_CALLS} calls in flight"
+                        )))),
                     };
-                    *deadline.lock().expect("deadline") = Instant::now() + limits.compute;
-                    let landed: Result<(), String> = context.with(|ctx| {
-                        let resolve = resolve.restore(&ctx).map_err(|e| e.to_string())?;
-
-                        let outcome = match answer {
-                            Answer::Value(Some(value)) => resolve.call::<_, ()>((value,)),
-                            Answer::Value(None) => resolve.call::<_, ()>((rquickjs::Null,)),
-                            Answer::Fallible(Ok(value)) => resolve.call::<_, ()>((value,)),
-                            Answer::Fallible(Err(error)) => reject
-                                .clone()
-                                .restore(&ctx)
-                                .map_err(|e| e.to_string())?
-                                .call::<_, ()>((error,)),
-                        }
-                        .map_err(|e| text(&ctx, e));
-                        outcome.or_else(|error| {
-                            reject
-                                .restore(&ctx)
-                                .map_err(|e| e.to_string())?
-                                .call::<_, ()>((error.clone(),))
-                                .map_err(|_| error)
-                        })
+                    running.push(RunningCall {
+                        resolve: pending.resolve,
+                        reject: pending.reject,
+                        future,
                     });
-                    if let Err(error) = landed {
-                        return failed(&log, error);
-                    }
                 }
             }
+        }
+        if running.is_empty() {
+            return error_outcome(
+                &log,
+                "the script awaits something no call will answer".to_owned(),
+            );
+        }
+        // All running calls are polled together; the first to
+        // finish resumes the script.
+        let (index, answer) = std::future::poll_fn(|cx| {
+            for (index, each) in running.iter_mut().enumerate() {
+                if let Poll::Ready(answer) = each.future.as_mut().poll(cx) {
+                    return Poll::Ready((index, answer));
+                }
+            }
+            Poll::Pending
+        })
+        .await;
+        let RunningCall {
+            resolve, reject, ..
+        } = running.swap_remove(index);
+        if cancelled.load(Ordering::Relaxed) {
+            return error_outcome(&log, "cancelled".to_owned());
+        }
+        *deadline.lock().expect("deadline") = Instant::now() + limits.compute;
+        let landed: Result<(), String> = context.with(|ctx| {
+            match answer {
+                Ok(reply) => {
+                    let encoded = match reply {
+                        Reply::Json(value) => {
+                            to_js(&ctx, &values, hisnapshot::Value::Json(value), None)
+                        }
+                        Reply::Reference { value, attachment } => {
+                            to_js(&ctx, &values, value, attachment)
+                        }
+                    };
+                    let encoded = encoded.map_err(|e| error_text(&ctx, e))?;
+                    resolve
+                        .restore(&ctx)
+                        .map_err(|e| e.to_string())?
+                        .call::<_, ()>((encoded,))
+                }
+                Err(refusal) => reject
+                    .restore(&ctx)
+                    .map_err(|e| e.to_string())?
+                    .call::<_, ()>((refusal,)),
+            }
+            .map_err(|e| error_text(&ctx, e))
+        });
+        if let Err(error) = landed {
+            return error_outcome(&log, error);
         }
     }
 }
 
-fn failed(log: &Rc<RefCell<Vec<String>>>, error: String) -> ScriptOutcome {
+fn error_outcome(log: &Rc<RefCell<LogBuffer>>, error: String) -> ScriptOutcome {
+    let log = log.take();
     ScriptOutcome {
-        log: log.take(),
-
-        writes: Vec::new(),
-        shows: Vec::new(),
+        logged: log.logged,
+        log: log.lines.into(),
+        result: None,
         error: Some(error),
     }
 }
 
-fn pump(runtime: &Runtime) {
+/// The last lines a run logged, and how many it logged in total.
+#[derive(Default)]
+struct LogBuffer {
+    lines: std::collections::VecDeque<String>,
+    logged: usize,
+}
+
+impl LogBuffer {
+    fn push(&mut self, line: String) {
+        if self.lines.len() == MAX_LOG_LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(line);
+        self.logged += 1;
+    }
+}
+
+/// The Rust values the script has references to, keyed by the id
+/// JavaScript knows them under. An entry is removed when the
+/// JavaScript object for it is garbage-collected (`__release`).
+#[derive(Default)]
+struct ValueTable {
+    entries: std::collections::HashMap<u32, (hisnapshot::Value, Option<Attachment>)>,
+    last_id: u32,
+}
+
+/// Convert a value for JavaScript: `[0, json text]` for a copy,
+/// `[1, id]` for a node kept in the table, `[2, id]` for a text.
+fn to_js<'js>(
+    ctx: &Ctx<'js>,
+    values: &Rc<RefCell<ValueTable>>,
+    value: hisnapshot::Value,
+    attachment: Option<Attachment>,
+) -> rquickjs::Result<Value<'js>> {
+    let encoded = rquickjs::Array::new(ctx.clone())?;
+    match value {
+        hisnapshot::Value::Json(value) => {
+            encoded.set(0, 0)?;
+            encoded.set(1, value.to_string())?;
+        }
+        in_place => {
+            let mut values = values.borrow_mut();
+            if values.entries.len() >= MAX_LIVE_VALUES {
+                return Err(rquickjs::Exception::throw_message(
+                    ctx,
+                    "the script holds too many values at once",
+                ));
+            }
+            values.last_id += 1;
+            let id = values.last_id;
+            encoded.set(
+                0,
+                match in_place {
+                    hisnapshot::Value::Text(_) => 2,
+                    _ => 1,
+                },
+            )?;
+            encoded.set(1, id)?;
+            values.entries.insert(id, (in_place, attachment));
+        }
+    }
+    Ok(encoded.into_value())
+}
+
+/// Install the synchronous accessor functions. Each reads one member
+/// of a value in the table, on this thread, and returns immediately.
+fn install_accessors<'js>(
+    ctx: &Ctx<'js>,
+    values: &Rc<RefCell<ValueTable>>,
+) -> rquickjs::Result<()> {
+    let globals = ctx.globals();
+    let node = |values: &Rc<RefCell<ValueTable>>, id: u32| match values.borrow().entries.get(&id) {
+        Some((hisnapshot::Value::Node(node), _)) => Some(Arc::clone(node)),
+        _ => None,
+    };
+    let text_of = |values: &Rc<RefCell<ValueTable>>, id: u32| match values.borrow().entries.get(&id)
+    {
+        Some((hisnapshot::Value::Text(text), _)) => Some(Arc::clone(text)),
+        _ => None,
+    };
+    globals.set("__keys", {
+        let values = Rc::clone(values);
+        Function::new(ctx.clone(), move |id: u32| -> Vec<String> {
+            node(&values, id)
+                .map(|node| node.keys().into_iter().map(str::to_owned).collect())
+                .unwrap_or_default()
+        })?
+    })?;
+    globals.set("__get", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, id: u32, key: String| -> rquickjs::Result<Value<'js>> {
+                match node(&values, id).and_then(|node| node.get(&key)) {
+                    Some(value) => to_js(&ctx, &values, value, None),
+                    None => Ok(Value::new_undefined(ctx)),
+                }
+            },
+        )?
+    })?;
+    globals.set("__len", {
+        let values = Rc::clone(values);
+        Function::new(ctx.clone(), move |id: u32| -> f64 {
+            node(&values, id)
+                .and_then(|node| node.len())
+                .map_or(-1.0, |len| len as f64)
+        })?
+    })?;
+    globals.set("__at", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, id: u32, index: f64| -> rquickjs::Result<Value<'js>> {
+                match node(&values, id).and_then(|node| node.at(index as usize)) {
+                    Some(value) => to_js(&ctx, &values, value, None),
+                    None => Ok(Value::new_undefined(ctx)),
+                }
+            },
+        )?
+    })?;
+    // Numbers of a text: its length, its line count, an offset, a
+    // position (returned as a [line, column] pair).
+    globals.set("__measure", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |id: u32, what: String, a: f64, b: f64| -> Vec<f64> {
+                let Some(text) = text_of(&values, id) else {
+                    return Vec::new();
+                };
+                match what.as_str() {
+                    "length" => vec![text.length() as f64],
+                    "lines" => vec![text.line_count() as f64],
+                    "offset" => vec![text.offset_at(a as usize, b as usize) as f64],
+                    "position" => {
+                        let (line, column) = text.position_at(a as usize);
+                        vec![line as f64, column as f64]
+                    }
+                    _ => Vec::new(),
+                }
+            },
+        )?
+    })?;
+    // Strings of a text: a line, a range, all of it.
+    globals.set("__read", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |id: u32, what: String, a: f64, b: f64| -> Option<String> {
+                let text = text_of(&values, id)?;
+                match what.as_str() {
+                    "line" => text.line(a as usize),
+                    "slice" => Some(text.slice(a as usize..b as usize)),
+                    "value" => Some(text.value()),
+                    _ => None,
+                }
+            },
+        )?
+    })?;
+    globals.set("__find", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |id: u32, needle: String, from: f64, limit: f64| -> Vec<f64> {
+                text_of(&values, id)
+                    .map(|text| text.find(&needle, from as usize, limit as usize))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .flat_map(|found| [found.start as f64, found.end as f64])
+                    .collect()
+            },
+        )?
+    })?;
+    globals.set("__release", {
+        let values = Rc::clone(values);
+        Function::new(ctx.clone(), move |id: u32| {
+            values.borrow_mut().entries.remove(&id);
+        })?
+    })?;
+    Ok(())
+}
+
+fn run_pending_jobs(runtime: &Runtime) {
     while runtime.is_job_pending() {
         if runtime.execute_pending_job().is_err() {}
     }
 }
 
+/// The default export's return value as JSON. `undefined` and values
+/// JSON cannot represent (a function, a cycle) give no result.
+fn result_of<'js>(
+    ctx: &Ctx<'js>,
+    root: &Promise<'js>,
+) -> Result<Option<serde_json::Value>, String> {
+    let Some(Ok(value)) = root.result::<Value>() else {
+        return Ok(None);
+    };
+    let json: Object = ctx.globals().get("JSON").map_err(|e| e.to_string())?;
+    let stringify: Function = json.get("stringify").map_err(|e| e.to_string())?;
+    let encoded: Option<String> = stringify.call((value,)).unwrap_or(None);
+    Ok(encoded.and_then(|encoded| serde_json::from_str(&encoded).ok()))
+}
+
+/// Install `__call`, `__log` and the accessors, evaluate the prelude,
+/// and return the `himark` object it built.
 fn himark_object<'js>(
     ctx: &Ctx<'js>,
-    log: &Rc<RefCell<Vec<String>>>,
-    writes: &Rc<RefCell<Vec<ScriptWrite>>>,
-    shows: &Rc<RefCell<Vec<String>>>,
-    queue: &Rc<RefCell<Vec<Pending>>>,
+    log: &Rc<RefCell<LogBuffer>>,
+    on_log: Box<dyn FnMut(&str)>,
+    queue: &Rc<RefCell<Vec<QueuedCall>>>,
+    values: &Rc<RefCell<ValueTable>>,
+    env: String,
 ) -> rquickjs::Result<Object<'js>> {
-    let himark = Object::new(ctx.clone())?;
-    himark.set("log", {
+    let globals = ctx.globals();
+    globals.set("__log", {
         let log = Rc::clone(log);
+        let on_log = RefCell::new(on_log);
         Function::new(ctx.clone(), move |line: String| {
+            (on_log.borrow_mut())(&line);
             log.borrow_mut().push(line);
         })?
     })?;
-    let docs = Object::new(ctx.clone())?;
-    docs.set("read", {
+    globals.set("__call", {
         let queue = Rc::clone(queue);
         Function::new(
             ctx.clone(),
-            move |ctx: Ctx<'js>, path: String| -> rquickjs::Result<Promise<'js>> {
+            move |ctx: Ctx<'js>,
+                  name: String,
+                  argument: String,
+                  value_id: rquickjs::function::Opt<u32>|
+                  -> rquickjs::Result<Promise<'js>> {
                 let (promise, resolve, reject) = Promise::new(&ctx)?;
-                queue.borrow_mut().push(Pending {
-                    ask: Ask::Read { path },
+                queue.borrow_mut().push(QueuedCall {
+                    name,
+                    argument,
+                    value_id: value_id.0,
                     resolve: Persistent::save(&ctx, resolve),
                     reject: Persistent::save(&ctx, reject),
                 });
@@ -292,86 +583,30 @@ fn himark_object<'js>(
             },
         )?
     })?;
-    docs.set("write", {
-        let writes = Rc::clone(writes);
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>, target: String, text: String| -> rquickjs::Result<Promise<'js>> {
-                writes.borrow_mut().push(ScriptWrite { target, text });
-
-                let (promise, resolve, _reject) = Promise::new(&ctx)?;
-                resolve.call::<_, ()>(())?;
-                Ok(promise)
-            },
-        )?
-    })?;
-    docs.set("show", {
-        let shows = Rc::clone(shows);
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>, path: String| -> rquickjs::Result<Promise<'js>> {
-                shows.borrow_mut().push(path);
-
-                let (promise, resolve, _reject) = Promise::new(&ctx)?;
-                resolve.call::<_, ()>(())?;
-                Ok(promise)
-            },
-        )?
-    })?;
-    himark.set("docs", docs)?;
-    let agent = Object::new(ctx.clone())?;
-    agent.set("ask", {
-        let queue = Rc::clone(queue);
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>, prompt: String| -> rquickjs::Result<Promise<'js>> {
-                let (promise, resolve, reject) = Promise::new(&ctx)?;
-                queue.borrow_mut().push(Pending {
-                    ask: Ask::Agent { prompt },
-                    resolve: Persistent::save(&ctx, resolve),
-                    reject: Persistent::save(&ctx, reject),
-                });
-                Ok(promise)
-            },
-        )?
-    })?;
-    himark.set("agent", agent)?;
-    let vcs = Object::new(ctx.clone())?;
-    vcs.set("changes", {
-        let queue = Rc::clone(queue);
-        Function::new(
-            ctx.clone(),
-            move |ctx: Ctx<'js>| -> rquickjs::Result<Promise<'js>> {
-                let (promise, resolve, reject) = Promise::new(&ctx)?;
-                queue.borrow_mut().push(Pending {
-                    ask: Ask::Changes,
-                    resolve: Persistent::save(&ctx, resolve),
-                    reject: Persistent::save(&ctx, reject),
-                });
-                Ok(promise)
-            },
-        )?
-    })?;
-    himark.set("vcs", vcs)?;
+    globals.set("__env", env)?;
+    install_accessors(ctx, values)?;
+    ctx.eval::<(), _>(PRELUDE)?;
+    let himark: Object = globals.get("__himark")?;
+    globals.remove("__himark")?;
     Ok(himark)
 }
 
-fn text(ctx: &Ctx<'_>, error: rquickjs::Error) -> String {
+fn error_text(ctx: &Ctx<'_>, error: rquickjs::Error) -> String {
     match error {
-        rquickjs::Error::Exception => caught(ctx),
+        rquickjs::Error::Exception => exception_text(ctx),
         other => other.to_string(),
     }
 }
 
-fn reject_text(ctx: &Ctx<'_>, promise: &Promise<'_>) -> String {
+fn rejection_text(ctx: &Ctx<'_>, promise: &Promise<'_>) -> String {
     match promise.result::<Value>() {
-        Some(Err(rquickjs::Error::Exception)) => caught(ctx),
+        Some(Err(rquickjs::Error::Exception)) => exception_text(ctx),
         Some(Err(other)) => other.to_string(),
         _ => "script failed".to_owned(),
     }
 }
 
-fn caught(ctx: &Ctx<'_>) -> String {
+fn exception_text(ctx: &Ctx<'_>) -> String {
     let caught = ctx.catch();
     caught
         .as_exception()
@@ -384,7 +619,7 @@ mod tests {
     use super::*;
 
     fn drive<T>(mut future: Pin<Box<dyn Future<Output = T> + '_>>) -> T {
-        use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+        use std::task::{Context, RawWaker, RawWakerVTable, Waker};
         fn raw() -> RawWaker {
             const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| raw(), |_| {}, |_| {}, |_| {});
             RawWaker::new(std::ptr::null(), &VTABLE)
@@ -399,86 +634,496 @@ mod tests {
         }
     }
 
-    fn run(source: &str, world: ScriptWorld, limits: Limits) -> ScriptOutcome {
-        drive(Box::pin(run_script("test.js", source, world, limits)))
+    fn run(source: &str, callbacks: ScriptCallbacks, limits: Limits) -> ScriptOutcome {
+        drive(Box::pin(run_script("test.js", source, callbacks, limits)))
     }
 
-    fn table_world(entries: &[(&str, &str)]) -> ScriptWorld {
-        let table: std::collections::HashMap<String, String> = entries
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        ScriptWorld {
-            read: Box::new(move |path| {
-                let answer = table.get(&path).cloned();
+    /// Callbacks that answer every call from a function and record
+    /// each call.
+    fn callbacks(
+        asked: &Rc<RefCell<Vec<(String, serde_json::Value)>>>,
+        answer: impl Fn(&str, &serde_json::Value) -> Result<serde_json::Value, String> + 'static,
+    ) -> ScriptCallbacks {
+        let asked = Rc::clone(asked);
+        ScriptCallbacks {
+            call: Box::new(move |name, argument, _| {
+                let answer = answer(&name, &argument).map(Reply::Json);
+                asked.borrow_mut().push((name, argument));
                 Box::pin(std::future::ready(answer))
             }),
-            ..ScriptWorld::disconnected()
+            workbench: true,
+            docs: true,
+            ..ScriptCallbacks::disconnected()
         }
     }
 
     #[test]
-    fn a_script_reads_computes_and_writes() {
+    fn a_call_passes_its_name_and_json_and_returns_json() {
+        let asked = Rc::default();
         let outcome = run(
             r#"export default async function (himark) {
-                himark.log("start");
-                const current = await himark.docs.read("notes.md");
-                await himark.docs.write("notes.md", current + "\nMORE");
-                himark.log("done");
+                const hosts = await himark.hosts();
+                himark.log("hosts", hosts);
+                return hosts.length;
             }"#,
-            table_world(&[("notes.md", "alpha")]),
+            callbacks(&asked, |_, _| Ok(serde_json::json!([{ "id": "a" }]))),
             Limits::default(),
         );
         assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
-        assert_eq!(outcome.log, vec!["start", "done"]);
+        assert_eq!(outcome.log, vec![r#"hosts [{"id":"a"}]"#]);
+        assert_eq!(outcome.result, Some(serde_json::json!(1)));
         assert_eq!(
-            outcome.writes,
-            vec![ScriptWrite {
-                target: "notes.md".to_owned(),
-                text: "alpha\nMORE".to_owned(),
-            }]
+            *asked.borrow(),
+            vec![(
+                "session.read".to_owned(),
+                serde_json::json!({ "kind": "hosts" })
+            )]
         );
     }
 
     #[test]
-    fn a_missing_read_answers_null() {
+    fn handles_send_their_targets_and_operations() {
+        let asked = Rc::default();
         let outcome = run(
             r#"export default async function (himark) {
-                const gone = await himark.docs.read("gone.md");
-                himark.log(gone === null ? "absent" : "present");
+                const session = himark.host("box").session("ahp-session:/1");
+                await session.read();
+                await session.chat().send("hello");
+                await session.chat("ahp-chat:/2").turn("t1").read();
+                await himark.workbench.run("theme.toggle");
+                await himark.docs.write("out.md", "made");
             }"#,
-            table_world(&[]),
+            callbacks(&asked, |_, _| Ok(serde_json::json!({ "turn": "t9" }))),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        let at = serde_json::json!({ "host": "box", "session": "ahp-session:/1" });
+        let with = |more: serde_json::Value| {
+            let mut whole = at.as_object().expect("an object").clone();
+            whole.extend(more.as_object().expect("an object").clone());
+            serde_json::Value::Object(whole)
+        };
+        assert_eq!(
+            *asked.borrow(),
+            vec![
+                (
+                    "session.read".to_owned(),
+                    with(serde_json::json!({ "kind": "session" }))
+                ),
+                (
+                    "session.do".to_owned(),
+                    with(serde_json::json!({ "op": "send", "text": "hello" }))
+                ),
+                (
+                    "session.read".to_owned(),
+                    with(
+                        serde_json::json!({ "kind": "turn", "chat": "ahp-chat:/2", "turn": "t1" })
+                    )
+                ),
+                (
+                    "workbench.do".to_owned(),
+                    serde_json::json!({ "op": "run", "command": "theme.toggle" })
+                ),
+                (
+                    "docs.write".to_owned(),
+                    serde_json::json!({ "path": "out.md", "text": "made" })
+                ),
+            ]
+        );
+    }
+
+    /// A chat as the client would hold it: a record with a list of
+    /// turns, each with a text. Counts every member read.
+    struct Chat {
+        turns: usize,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl hisnapshot::Node for Chat {
+        fn keys(&self) -> Vec<&'static str> {
+            vec!["title", "turns"]
+        }
+
+        fn get(&self, key: &str) -> Option<hisnapshot::Value> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            match key {
+                "title" => Some(hisnapshot::Value::json("a chat")),
+                "turns" => Some(hisnapshot::Value::node(Turns {
+                    turns: self.turns,
+                    reads: Arc::clone(&self.reads),
+                })),
+                _ => None,
+            }
+        }
+    }
+
+    struct Turns {
+        turns: usize,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl hisnapshot::Node for Turns {
+        fn len(&self) -> Option<usize> {
+            Some(self.turns)
+        }
+
+        fn at(&self, index: usize) -> Option<hisnapshot::Value> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            (index < self.turns).then(|| {
+                hisnapshot::Value::text(hisnapshot::StringText::from(format!(
+                    "turn {index}\nsecond line 😀 of {index}"
+                )))
+            })
+        }
+    }
+
+    /// Callbacks whose every call returns a chat by reference, with
+    /// the call's number as its attachment.
+    fn chats(
+        turns: usize,
+        reads: &Arc<std::sync::atomic::AtomicUsize>,
+        seen: &Rc<RefCell<Vec<Option<usize>>>>,
+    ) -> ScriptCallbacks {
+        let reads = Arc::clone(reads);
+        let seen = Rc::clone(seen);
+        let mut calls = 0usize;
+        ScriptCallbacks {
+            call: Box::new(move |_, _, attachment| {
+                seen.borrow_mut().push(
+                    attachment.and_then(|attachment| attachment.downcast_ref::<usize>().copied()),
+                );
+                calls += 1;
+                let reply = Reply::Reference {
+                    value: hisnapshot::Value::node(Chat {
+                        turns,
+                        reads: Arc::clone(&reads),
+                    }),
+                    attachment: Some(Arc::new(calls)),
+                };
+                Box::pin(std::future::ready(Ok(reply)))
+            }),
+            ..ScriptCallbacks::disconnected()
+        }
+    }
+
+    #[test]
+    fn a_referenced_value_is_read_only_where_the_script_reads_it() {
+        let reads = Arc::default();
+        let outcome = run(
+            r#"export default async function (himark) {
+                const chat = await himark.host("box").session("s").chat().read();
+                const turns = chat.turns;
+                const last = turns.at(-1);
+                return {
+                    title: chat.title,
+                    isArray: Array.isArray(turns),
+                    length: turns.length,
+                    last: last.getLineContent(1),
+                    found: turns.findIndex((turn) => turn.getLineContent(1) === "turn 2"),
+                    sliced: turns.slice(5, 7).map(String),
+                };
+            }"#,
+            chats(1_000_000, &reads, &Rc::default()),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert_eq!(
+            outcome.result,
+            Some(serde_json::json!({
+                "title": "a chat",
+                "isArray": true,
+                "length": 1_000_000,
+                "last": "turn 999999",
+                "found": 2,
+                "sliced": ["turn 5\nsecond line 😀 of 5", "turn 6\nsecond line 😀 of 6"],
+            }))
+        );
+        // title, turns; the last turn; turns 0, 1, 2; turns 5, 6.
+        assert_eq!(
+            reads.load(Ordering::Relaxed),
+            8,
+            "a million turns, eight reads"
+        );
+    }
+
+    #[test]
+    fn a_text_reads_as_a_monaco_model() {
+        let outcome = run(
+            r#"export default async function (himark) {
+                const model = (await himark.host("box").session("s").chat().read()).turns[7];
+                return {
+                    lines: model.getLineCount(),
+                    length: model.getValueLength(),
+                    line: model.getLineContent(2),
+                    maxColumn: model.getLineMaxColumn(1),
+                    range: model.getValueInRange({ startLineNumber: 2, startColumn: 8, endLineNumber: 2, endColumn: 15 }),
+                    offset: model.getOffsetAt({ lineNumber: 2, column: 1 }),
+                    position: model.getPositionAt(9),
+                    matches: model.findMatches("7"),
+                    whole: `${model}`,
+                    json: JSON.stringify({ model }),
+                    missing: (() => { try { model.getLineContent(3); } catch (error) { return error.name; } })(),
+                };
+            }"#,
+            chats(8, &Arc::default(), &Rc::default()),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        let range = |line: u32, start: u32, end: u32| {
+            serde_json::json!({ "range": {
+                "startLineNumber": line, "startColumn": start, "endLineNumber": line, "endColumn": end,
+            }})
+        };
+        assert_eq!(
+            outcome.result,
+            Some(serde_json::json!({
+                "lines": 2,
+                "length": 26,
+                "line": "second line 😀 of 7",
+                "maxColumn": 7,
+                "range": "line 😀",
+                "offset": 7,
+                "position": { "lineNumber": 2, "column": 3 },
+                "matches": [range(1, 6, 7), range(2, 19, 20)],
+                "whole": "turn 7\nsecond line 😀 of 7",
+                "json": r#"{"model":"turn 7\nsecond line 😀 of 7"}"#,
+                "missing": "RangeError",
+            }))
+        );
+    }
+
+    #[test]
+    fn a_snapshot_is_read_only_and_serializes_as_json() {
+        let outcome = run(
+            r#"export default async function (himark) {
+                const chat = await himark.host("box").session("s").chat().read();
+                const refused = [];
+                for (const write of [() => { chat.title = "x"; }, () => { chat.turns.push(1); }, () => { delete chat.title; }]) {
+                    try { write(); } catch (error) { refused.push(error.name); }
+                }
+                return { refused, keys: Object.keys(chat), copy: { ...chat }.title, whole: chat };
+            }"#,
+            chats(2, &Arc::default(), &Rc::default()),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert_eq!(
+            outcome.result,
+            Some(serde_json::json!({
+                "refused": ["TypeError", "TypeError", "TypeError"],
+                "keys": ["title", "turns"],
+                "copy": "a chat",
+                "whole": {
+                    "title": "a chat",
+                    "turns": ["turn 0\nsecond line 😀 of 0", "turn 1\nsecond line 😀 of 1"],
+                },
+            }))
+        );
+    }
+
+    #[test]
+    fn next_passes_the_snapshot_the_handle_last_returned() {
+        let seen = Rc::default();
+        let outcome = run(
+            r#"export default async function (himark) {
+                const chat = himark.host("box").session("s").chat();
+                await chat.next();
+                await chat.read();
+                await chat.next();
+                await chat.next();
+            }"#,
+            chats(1, &Arc::default(), &seen),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert_eq!(
+            *seen.borrow(),
+            vec![None, None, Some(2), Some(3)],
+            "a handle that answered nothing has seen nothing; a read carries no snapshot"
+        );
+    }
+
+    #[test]
+    fn a_value_is_released_when_the_script_drops_it() {
+        let dropped = Arc::new(());
+        let most = Rc::new(RefCell::new(0usize));
+        let outcome = run(
+            r#"export default async function (himark) {
+                for (let round = 0; round < 500; round++) await himark.hosts();
+            }"#,
+            ScriptCallbacks {
+                call: Box::new({
+                    let dropped = Arc::clone(&dropped);
+                    let most = Rc::clone(&most);
+                    move |_, _, _| {
+                        let values = Arc::strong_count(&dropped);
+                        let mut most = most.borrow_mut();
+                        *most = values.max(*most);
+                        let attachment: Attachment = Arc::new(Arc::clone(&dropped));
+                        Box::pin(std::future::ready(Ok(Reply::Reference {
+                            value: hisnapshot::Value::node(Chat {
+                                turns: 0,
+                                reads: Arc::default(),
+                            }),
+                            attachment: Some(attachment),
+                        })))
+                    }
+                }),
+                ..ScriptCallbacks::disconnected()
+            },
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert!(
+            *most.borrow() < 16,
+            "500 snapshots read, {} values at most",
+            most.borrow()
+        );
+        assert_eq!(
+            Arc::strong_count(&dropped),
+            1,
+            "the run is over: nothing holds a attachment"
+        );
+    }
+
+    #[test]
+    fn the_log_keeps_its_tail_and_counts_every_line() {
+        let outcome = run(
+            r#"export default async function (himark) {
+                for (let line = 0; line < 1000; line++) himark.log(line);
+            }"#,
+            ScriptCallbacks::disconnected(),
             Limits::default(),
         );
         assert_eq!(outcome.error, None);
-        assert_eq!(outcome.log, vec!["absent"]);
+        assert_eq!(outcome.logged, 1000);
+        assert_eq!(outcome.log.len(), MAX_LOG_LINES);
+        assert_eq!(outcome.log.last().map(String::as_str), Some("999"));
     }
 
     #[test]
-    fn parallel_reads_resolve_together() {
+    fn calls_in_flight_are_bounded() {
         let outcome = run(
             r#"export default async function (himark) {
-                const [a, b] = await Promise.all([
-                    himark.docs.read("a.md"),
-                    himark.docs.read("b.md"),
-                ]);
-                await himark.docs.write("out.md", a + "+" + b);
+                const calls = Array.from({ length: 300 }, () => himark.hosts().then(() => "answered", (error) => error.message));
+                const first = await Promise.race(calls);
+                return first;
             }"#,
-            table_world(&[("a.md", "A"), ("b.md", "B")]),
+            ScriptCallbacks {
+                call: Box::new(|_, _, _| Box::pin(std::future::pending())),
+                ..ScriptCallbacks::disconnected()
+            },
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert_eq!(
+            outcome.result,
+            Some(serde_json::json!(format!(
+                "more than {MAX_CONCURRENT_CALLS} calls in flight"
+            )))
+        );
+    }
+
+    #[test]
+    fn calls_in_flight_are_awaited_together() {
+        // The first call never finishes; the second must still resolve.
+        let outcome = run(
+            r#"export default async function (himark) {
+                const never = himark.host("slow").read();
+                const soon = await himark.host("fast").read();
+                himark.log(soon.id);
+                void never;
+            }"#,
+            ScriptCallbacks {
+                call: Box::new(|_, argument, _| match argument["host"].as_str() {
+                    Some("slow") => Box::pin(std::future::pending()),
+                    _ => Box::pin(std::future::ready(Ok(
+                        serde_json::json!({ "id": "fast" }).into()
+                    ))),
+                }),
+                ..ScriptCallbacks::disconnected()
+            },
             Limits::default(),
         );
         assert_eq!(outcome.error, None);
-        assert_eq!(outcome.writes[0].text, "A+B");
+        assert_eq!(outcome.log, vec!["fast"]);
     }
 
     #[test]
-    fn a_throw_lands_as_the_error_and_discards_writes() {
+    fn a_failed_call_is_catchable_and_fails_the_run_when_uncaught() {
+        let refuse = || ScriptCallbacks {
+            call: Box::new(|_, _, _| Box::pin(std::future::ready(Err("no such host".to_owned())))),
+            ..ScriptCallbacks::disconnected()
+        };
         let outcome = run(
             r#"export default async function (himark) {
-                await himark.docs.write("x.md", "half");
-                throw new Error("boom");
+                try { await himark.hosts(); } catch (error) { himark.log(`caught: ${error.message}`); }
             }"#,
-            table_world(&[]),
+            refuse(),
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.log, vec!["caught: no such host"]);
+        let outcome = run(
+            "export default async function (himark) { await himark.hosts(); }",
+            refuse(),
+            Limits::default(),
+        );
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("no such host")),
+            "error: {:?}",
+            outcome.error
+        );
+    }
+
+    #[test]
+    fn a_script_cannot_reach_the_native_functions() {
+        let outcome = run(
+            r#"export default async function (himark) {
+                himark.log(typeof __call, typeof __log, typeof __env, typeof __himark);
+            }"#,
+            ScriptCallbacks::disconnected(),
+            Limits::default(),
+        );
+        assert_eq!(outcome.log, vec!["undefined undefined undefined undefined"]);
+    }
+
+    #[test]
+    fn a_client_without_windows_or_documents_says_null() {
+        let outcome = run(
+            "export default async function (himark) { return [himark.workbench, himark.docs]; }",
+            ScriptCallbacks::disconnected(),
+            Limits::default(),
+        );
+        assert_eq!(outcome.result, Some(serde_json::json!([null, null])));
+    }
+
+    #[test]
+    fn each_log_line_is_reported_when_logged() {
+        let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+        let outcome = run(
+            r#"export default async function (himark) { himark.log("one"); himark.log("two", 2); }"#,
+            ScriptCallbacks {
+                on_log: Box::new({
+                    let heard = Rc::clone(&heard);
+                    move |line| heard.borrow_mut().push(line.to_owned())
+                }),
+                ..ScriptCallbacks::disconnected()
+            },
+            Limits::default(),
+        );
+        assert_eq!(outcome.log, vec!["one", "two 2"]);
+        assert_eq!(*heard.borrow(), outcome.log);
+    }
+
+    #[test]
+    fn a_throw_becomes_the_error() {
+        let outcome = run(
+            r#"export default async function () { throw new Error("boom"); }"#,
+            ScriptCallbacks::disconnected(),
             Limits::default(),
         );
         assert!(
@@ -486,7 +1131,7 @@ mod tests {
             "error: {:?}",
             outcome.error
         );
-        assert!(outcome.writes.is_empty(), "a failed run commits nothing");
+        assert_eq!(outcome.result, None);
     }
 
     #[test]
@@ -494,7 +1139,7 @@ mod tests {
         let started = Instant::now();
         let outcome = run(
             "export default async function () { for (;;) {} }",
-            ScriptWorld::disconnected(),
+            ScriptCallbacks::disconnected(),
             Limits {
                 compute: Duration::from_millis(100),
                 ..Limits::default()
@@ -508,13 +1153,30 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_script_dies_at_its_next_instruction() {
+        let cancelled = Arc::new(AtomicBool::new(true));
+        let outcome = run(
+            "export default async function () { for (;;) {} }",
+            ScriptCallbacks {
+                cancelled,
+                ..ScriptCallbacks::disconnected()
+            },
+            Limits {
+                compute: Duration::from_secs(600),
+                ..Limits::default()
+            },
+        );
+        assert!(outcome.error.is_some(), "a cancelled run must not spin");
+    }
+
+    #[test]
     fn an_allocation_bomb_dies_by_the_cap() {
         let outcome = run(
             r#"export default async function () {
                 const hog = [];
                 for (;;) hog.push("x".repeat(1 << 20));
             }"#,
-            ScriptWorld::disconnected(),
+            ScriptCallbacks::disconnected(),
             Limits {
                 memory: 8 << 20,
                 ..Limits::default()
@@ -524,17 +1186,17 @@ mod tests {
     }
 
     #[test]
-    fn awaiting_the_unanswerable_is_a_clean_error() {
+    fn awaiting_with_no_running_call_is_an_error() {
         let outcome = run(
             "export default async function () { await new Promise(() => {}); }",
-            ScriptWorld::disconnected(),
+            ScriptCallbacks::disconnected(),
             Limits::default(),
         );
         assert!(
             outcome
                 .error
                 .as_deref()
-                .is_some_and(|e| e.contains("no capability")),
+                .is_some_and(|e| e.contains("no call will answer")),
             "error: {:?}",
             outcome.error
         );
@@ -544,7 +1206,7 @@ mod tests {
     fn a_malformed_module_names_its_problem() {
         let outcome = run(
             "export const x = 1;",
-            ScriptWorld::disconnected(),
+            ScriptCallbacks::disconnected(),
             Limits::default(),
         );
         assert!(
@@ -558,105 +1220,16 @@ mod tests {
     }
 
     #[test]
-    fn shows_are_intents_and_die_with_the_run() {
-        let outcome = run(
-            r#"export default async function (himark) {
-                await himark.docs.write("out.md", "made");
-                await himark.docs.show("out.md");
-            }"#,
-            ScriptWorld::disconnected(),
-            Limits::default(),
-        );
-        assert_eq!(outcome.error, None);
-        assert_eq!(outcome.shows, vec!["out.md"]);
-        let outcome = run(
-            r#"export default async function (himark) {
-                await himark.docs.show("out.md");
-                throw new Error("late");
-            }"#,
-            ScriptWorld::disconnected(),
-            Limits::default(),
-        );
-        assert!(outcome.error.is_some());
-        assert!(outcome.shows.is_empty(), "a failed run shows nothing");
-    }
-
-    #[test]
-    fn an_agent_ask_round_trips() {
-        let world = ScriptWorld {
-            ask: Box::new(|prompt| Box::pin(std::future::ready(Ok(format!("echo: {prompt}"))))),
-            ..ScriptWorld::disconnected()
-        };
-        let outcome = run(
-            r#"export default async function (himark) {
-                const reply = await himark.agent.ask("narrate");
-                await himark.docs.write("out.md", reply);
-            }"#,
-            world,
-            Limits::default(),
-        );
-        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
-        assert_eq!(outcome.writes[0].text, "echo: narrate");
-    }
-
-    #[test]
-    fn an_agentless_ask_rejects_catchably() {
-        let outcome = run(
-            r#"export default async function (himark) {
-                try {
-                    await himark.agent.ask("anything");
-                    himark.log("unreachable");
-                } catch (error) {
-                    himark.log(`caught: ${error}`);
-                }
-            }"#,
-            ScriptWorld::disconnected(),
-            Limits::default(),
-        );
-        assert_eq!(outcome.error, None);
-        assert_eq!(outcome.log.len(), 1);
-        assert!(
-            outcome.log[0].contains("no agent capability"),
-            "log: {:?}",
-            outcome.log
-        );
-    }
-
-    #[test]
-    fn vcs_changes_answer_text_or_null() {
-        let world = ScriptWorld {
-            changes: Box::new(|| Box::pin(std::future::ready(Some("M a.rs".to_owned())))),
-            ..ScriptWorld::disconnected()
-        };
-        let outcome = run(
-            r#"export default async function (himark) {
-                himark.log(await himark.vcs.changes());
-            }"#,
-            world,
-            Limits::default(),
-        );
-        assert_eq!(outcome.log, vec!["M a.rs"]);
-        let outcome = run(
-            r#"export default async function (himark) {
-                himark.log(String((await himark.vcs.changes()) === null));
-            }"#,
-            ScriptWorld::disconnected(),
-            Limits::default(),
-        );
-        assert_eq!(outcome.log, vec!["true"]);
-    }
-
-    #[test]
     fn runs_share_no_state() {
         let plant = "export default async function (himark) { globalThis.seed = 42; himark.log(String(globalThis.seed)); }";
         let probe =
             "export default async function (himark) { himark.log(typeof globalThis.seed); }";
         assert_eq!(
-            run(plant, ScriptWorld::disconnected(), Limits::default()).log,
+            run(plant, ScriptCallbacks::disconnected(), Limits::default()).log,
             vec!["42"]
         );
         assert_eq!(
-            run(probe, ScriptWorld::disconnected(), Limits::default()).log,
+            run(probe, ScriptCallbacks::disconnected(), Limits::default()).log,
             vec!["undefined"],
             "the second run started from zero"
         );

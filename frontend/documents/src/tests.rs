@@ -249,3 +249,50 @@ fn a_moved_base_retires_the_stale_stripes_track() {
         "the dirty target itself survives the untrack"
     );
 }
+
+#[test]
+fn a_reader_lists_by_index_and_counts_the_writes_it_can_tell() {
+    let ui = ::editor::test_document::test_ui();
+    let mut store = Store::new();
+    let documents = imba::store::Id::<OpenDocuments>::mint();
+    let mut batch = imba::effect::Batch::<()>::new();
+    let listed = |store: &Store| -> Vec<DocumentId> {
+        let rows = store.entity(documents).expect("the collection");
+        (0..rows.count())
+            .map(|index| rows.nth(index).expect("a listed document").0)
+            .collect()
+    };
+    let register = |store: &mut Store, name: &str| {
+        OpenDocuments::register(
+            store,
+            documents,
+            plain_document(name),
+            None,
+            name.to_owned(),
+            0,
+        )
+    };
+
+    assert_eq!(OpenDocuments::read_revision(&store), 0);
+    let [a, b, c] = ["a", "b", "c"].map(|name| register(&mut store, name));
+    assert_eq!(listed(&store), vec![a, b, c], "registration order");
+    let opened = OpenDocuments::read_revision(&store);
+    assert_eq!(opened, 3);
+
+    // What no reader can tell is not counted.
+    OpenDocuments::touch(&mut store, documents, b);
+    OpenDocuments::set_watch(&mut store, documents, b, None);
+    assert_eq!(OpenDocuments::read_revision(&store), opened);
+
+    // A save is: `dirty` reads from the saved revision.
+    let stored = plain_document("b").text().clone();
+    OpenDocuments::mark_saved(&mut store, documents, b, 7, stored);
+    assert_eq!(OpenDocuments::read_revision(&store), opened + 1);
+
+    // A close hands its place to the document registered last.
+    OpenDocuments::remove_on_close(&mut store, documents, ui, a, &mut batch.effects());
+    assert_eq!(listed(&store), vec![c, b]);
+    OpenDocuments::remove_on_close(&mut store, documents, ui, c, &mut batch.effects());
+    assert_eq!(listed(&store), vec![b], "b is dirty and stays");
+    assert_eq!(OpenDocuments::read_revision(&store), opened + 3);
+}

@@ -14,6 +14,7 @@ ahp-wire = { path = "../ahp-wire" }
 documents = { path = "../documents" }
 editor = { path = "../editor" }
 hikit = { path = "../hikit" }
+hisnapshot = { path = "../hisnapshot" }
 humantime = "2"
 imba = { path = "../imba" }
 myersdiff = { path = "../myersdiff" }

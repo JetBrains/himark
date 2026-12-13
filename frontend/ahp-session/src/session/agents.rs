@@ -34,12 +34,16 @@ impl Agents {
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
     pub fn set_status(store: &mut Store, server: HostId, status: HostStatus) {
-        Self::update_record(store, server, |record| record.status = status);
+        Self::update_record(store, server, |record| {
+            record.status = status;
+            record.touched();
+        });
     }
 
     pub(crate) fn set_agents(store: &mut Store, server: HostId, agents: Vec<AgentInfo>) {
         Self::update_record(store, server, |record| {
             record.agents = agents.into_iter().collect();
+            record.touched();
         });
     }
 
@@ -63,6 +67,7 @@ impl Agents {
             if identity.is_some() {
                 record.identity = identity.clone();
             }
+            record.touched();
         });
     }
 
@@ -70,6 +75,7 @@ impl Agents {
     pub(crate) fn set_home(store: &mut Store, server: HostId, home: Option<String>) {
         Self::update_record(store, server, |record| {
             record.home = home.clone();
+            record.touched();
         });
     }
 
@@ -82,42 +88,18 @@ impl Agents {
         first: bool,
     ) {
         Self::update_record(store, server, |record| {
-            if first {
-                record.sessions = sessions.into_iter().collect();
-            } else {
-                for summary in sessions {
-                    record.sessions.push_back_mut(summary);
-                }
-            }
+            record.sessions_listed(sessions, first);
         });
     }
 
     pub(crate) fn apply_event(store: &mut Store, server: HostId, event: ServerEvent) {
         match event {
             ServerEvent::SessionAdded(summary) => {
-                Self::update_record(store, server, |record| {
-                    let kept: rpds::VectorSync<SessionSummary> = record
-                        .sessions
-                        .iter()
-                        .filter(|held| held.resource != summary.resource)
-                        .cloned()
-                        .collect();
-                    let mut fresh = rpds::VectorSync::new_sync();
-                    fresh.push_back_mut(summary);
-                    for held in kept.iter() {
-                        fresh.push_back_mut(held.clone());
-                    }
-                    record.sessions = fresh;
-                });
+                Self::update_record(store, server, |record| record.session_added(summary));
             }
             ServerEvent::SessionRemoved(session) => {
                 Self::update_record(store, server, |record| {
-                    record.sessions = record
-                        .sessions
-                        .iter()
-                        .filter(|held| held.resource != session.as_str())
-                        .cloned()
-                        .collect();
+                    record.session_removed(&session);
                     record.states.remove_mut(&session);
                 });
                 // The session is the LIFETIME of its session: the row
@@ -132,20 +114,9 @@ impl Agents {
             }
             ServerEvent::SessionChanged { session, changes } => {
                 Self::update_record(store, server, |record| {
-                    let mut rows: Vec<SessionSummary> = record.sessions.iter().cloned().collect();
-                    let Some(at) = rows
-                        .iter()
-                        .position(|held| held.resource == session.as_str())
-                    else {
-                        return;
-                    };
-                    let moved = changes.modified_at.is_some();
-                    merge_summary(&mut rows[at], &changes);
-                    if moved {
-                        let held = rows.remove(at);
-                        rows.insert(0, held);
-                    }
-                    record.sessions = rows.into_iter().collect();
+                    record.session_changed(&session, changes.modified_at.is_some(), |summary| {
+                        merge_summary(summary, &changes)
+                    });
                 });
             }
             ServerEvent::AgentsChanged(agents) => Self::set_agents(store, server, agents),
@@ -197,7 +168,7 @@ impl Agents {
     pub fn set_channel(store: &mut Store, key: &SessionId, channel: SessionChannel) {
         let session = key.session.clone();
         Self::update_record(store, key.host, |record| {
-            record.states.insert_mut(session, channel);
+            record.put_channel(session, channel);
         });
     }
 
@@ -210,6 +181,15 @@ impl Agents {
 }
 
 fn merge_summary(summary: &mut SessionSummary, changes: &PartialSessionSummary) {
+    if let Some(provider) = &changes.provider {
+        summary.provider = provider.clone();
+    }
+    if let Some(origin) = &changes.origin {
+        summary.origin = Some(origin.clone());
+    }
+    if let Some(meta) = &changes.meta {
+        summary.meta = Some(meta.clone());
+    }
     if let Some(title) = &changes.title {
         summary.title = title.clone();
     }

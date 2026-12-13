@@ -76,13 +76,54 @@ pub(crate) struct AskKeys {
     pub deny: Option<usize>,
 }
 
+/// The pending ask as a script reads it: `turn, tool, title,
+/// invocation, input?, options`. The ask is shared, so the invocation
+/// and the input are read in place.
+pub struct AskNode(std::sync::Arc<PermissionAsk>);
+
+impl hisnapshot::Node for AskNode {
+    fn keys(&self) -> Vec<&'static str> {
+        ["turn", "tool", "title", "invocation"]
+            .into_iter()
+            .chain(self.0.input.is_some().then_some("input"))
+            .chain(["options"])
+            .collect()
+    }
+
+    fn get(&self, key: &str) -> Option<hisnapshot::Value> {
+        use hisnapshot::{StringText, Value};
+        let ask = &self.0;
+        let text = |read: fn(&std::sync::Arc<PermissionAsk>) -> &str| {
+            Value::text(StringText::new(std::sync::Arc::clone(ask), read))
+        };
+        match key {
+            "turn" => Some(Value::json(ask.turn.as_str())),
+            "tool" => Some(Value::json(ask.tool.as_str())),
+            "title" => Some(Value::json(ask.title.as_str())),
+            "invocation" => Some(text(|ask| ask.invocation.as_str())),
+            "input" => ask
+                .input
+                .is_some()
+                .then(|| text(|ask| ask.input.as_deref().unwrap_or(""))),
+            "options" => Some(Value::node(crate::nodes::JsonList(ask.options.clone()))),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct WidgetStack {
-    ask: Option<PermissionAsk>,
+    /// Shared: a clone of the stack is pointer bumps, and a script
+    /// reads the ask's texts in place.
+    ask: Option<std::sync::Arc<PermissionAsk>>,
 
     queue: rpds::VectorSync<PendingMessage>,
 
     collapsed: bool,
+
+    /// The stamp of the last change of the ask or the queue
+    /// (`chat::model::stamp`); `0` for a stack nothing touched.
+    revision: u64,
 }
 
 impl WidgetStack {
@@ -91,15 +132,28 @@ impl WidgetStack {
             ask: None,
             queue: rpds::VectorSync::new_sync(),
             collapsed: false,
+            revision: 0,
         }
     }
 
+    /// The stamp of the last change of the ask or the queue.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn changed(&mut self) {
+        self.revision = crate::chat::model::next_revision();
+    }
+
     pub(crate) fn set_ask(&mut self, ask: PermissionAsk) {
-        self.ask = Some(ask);
+        self.ask = Some(std::sync::Arc::new(ask));
+        self.changed();
     }
 
     pub(crate) fn clear_ask(&mut self) {
-        self.ask = None;
+        if self.ask.take().is_some() {
+            self.changed();
+        }
     }
 
     pub(crate) fn clear_ask_for_tool(&mut self, tool_call_id: &str) {
@@ -108,7 +162,7 @@ impl WidgetStack {
             .as_ref()
             .is_some_and(|ask| ask.tool == tool_call_id)
         {
-            self.ask = None;
+            self.clear_ask();
         }
     }
 
@@ -121,6 +175,27 @@ impl WidgetStack {
             count: ask.options.len(),
             deny: ask.deny_index(),
         })
+    }
+
+    /// The pending ask and the queue as a script reads them
+    /// (docs/scripting-api.md): the options and the pending messages
+    /// are AHP's types, passed through one item at a time.
+    pub(crate) fn ask_node(&self) -> Option<AskNode> {
+        self.ask
+            .as_ref()
+            .map(|ask| AskNode(std::sync::Arc::clone(ask)))
+    }
+
+    pub(crate) fn queue_node(&self) -> crate::nodes::JsonList<PendingMessage> {
+        crate::nodes::JsonList(self.queue.clone())
+    }
+
+    pub(crate) fn option_index(&self, option: &str) -> Option<usize> {
+        self.ask
+            .as_ref()?
+            .options
+            .iter()
+            .position(|held| held.id == option)
     }
 
     pub(crate) fn answer_payload(
@@ -150,21 +225,27 @@ impl WidgetStack {
 
     pub(crate) fn seed_queue(&mut self, queue: impl IntoIterator<Item = PendingMessage>) {
         self.queue = queue.into_iter().collect();
+        self.changed();
     }
 
     pub(crate) fn insert_queued(&mut self, id: String, message: Message) {
         if !self.queue.iter().any(|held| held.id == id) {
             self.queue.push_back_mut(PendingMessage { id, message });
+            self.changed();
         }
     }
 
     pub(crate) fn remove_queued(&mut self, id: &str) {
-        self.queue = self
+        let kept: rpds::VectorSync<PendingMessage> = self
             .queue
             .iter()
             .filter(|held| held.id != id)
             .cloned()
             .collect();
+        if kept.len() != self.queue.len() {
+            self.queue = kept;
+            self.changed();
+        }
     }
 
     pub(crate) fn toggle_collapsed(&mut self) {
