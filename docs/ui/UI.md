@@ -251,7 +251,8 @@ fn display<'a>(&'a self, arena: &'a Arena, store: &'a Store, ui: &'a UiCtx)
   incoming constraints (fixed, weighted, and intrinsic children — a
   child sized by its content reports through its thunk), and answer
   one container thunk with every child placed. The leaves: `Text`
-  (single-line, self-measuring, optional `tracking`), `Fill`,
+  (self-measuring; one line with an ellipsis, or `.wrap()` to break
+  at the offered width; optional `tracking` and `line_height`), `Fill`,
   `Fixed`, `spacer`. The modifier surface on `LayoutExt`:
   `pad`/`pad_xy`/`pad_insets`, `align` with the 9-point `Alignment`,
   `width`/`height`/`sized`, `map_layout`, `.backdrop(painter)`

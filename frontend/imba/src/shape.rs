@@ -22,6 +22,7 @@
 use std::cell::RefCell;
 
 pub use parley::BaseDirection;
+pub use parley::OverflowWrap;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -267,6 +268,10 @@ pub struct ShapeSpec<'a> {
     /// paragraph passes the whole paragraph's, or the tail's rows
     /// would lay under the other direction and measure differently.
     pub base_direction: BaseDirection,
+    /// What a word wider than `max_width` does: `Normal` leaves it
+    /// whole, past the width; `Anywhere` and `BreakWord` break
+    /// inside it.
+    pub overflow_wrap: OverflowWrap,
 }
 
 impl<'a> ShapeSpec<'a> {
@@ -282,6 +287,7 @@ impl<'a> ShapeSpec<'a> {
             boxes: &[],
             decorations: &[],
             base_direction: BaseDirection::Auto,
+            overflow_wrap: OverflowWrap::Normal,
         }
     }
 }
@@ -351,6 +357,7 @@ impl ShapeKey {
             BaseDirection::Rtl => 2u8,
         }
         .hash(&mut hasher);
+        (spec.overflow_wrap as u8).hash(&mut hasher);
         for span in spec.spans {
             span.start.hash(&mut hasher);
             brush_of(span.color).hash(&mut hasher);
@@ -633,6 +640,9 @@ impl Shaper {
             if spec.letter_spacing != 0.0 {
                 builder.push_default(parley::StyleProperty::LetterSpacing(spec.letter_spacing));
             }
+            if spec.overflow_wrap != OverflowWrap::Normal {
+                builder.push_default(parley::StyleProperty::OverflowWrap(spec.overflow_wrap));
+            }
             if let Some(height) = spec.line_height {
                 builder.push_default(parley::StyleProperty::LineHeight(
                     parley::LineHeight::FontSizeRelative(height),
@@ -732,6 +742,41 @@ impl Shaper {
                 ink,
             }
         }
+    }
+
+    /// Shape a label as a PARAGRAPH: lines break at `max_width`
+    /// (`None` breaks at hard newlines only) and every line box is
+    /// `line_height` pixels tall; `overflow_wrap` says what a word
+    /// wider than `max_width` does. The face arguments are
+    /// `ellipsized`'s.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paragraph(
+        &self,
+        text: &str,
+        families: &[&str],
+        size: f32,
+        letter_spacing: f32,
+        color: gfx::Color,
+        bold: bool,
+        weight: Option<f32>,
+        width: Option<f32>,
+        line_height: f32,
+        max_width: Option<f32>,
+        overflow_wrap: OverflowWrap,
+    ) -> ParleyLine {
+        let spans = [SpanStyle {
+            bold,
+            weight,
+            width,
+            ..SpanStyle::plain(color)
+        }];
+        let mut spec = ShapeSpec::new(text, families, size);
+        spec.letter_spacing = letter_spacing;
+        spec.line_height = Some(line_height / size.max(1.0));
+        spec.max_width = max_width;
+        spec.overflow_wrap = overflow_wrap;
+        spec.spans = &spans;
+        self.shape_spec(&spec)
     }
 
     /// Shape a single-line label, ellipsizing with "…" when wider

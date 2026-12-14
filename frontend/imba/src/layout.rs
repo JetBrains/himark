@@ -792,17 +792,19 @@ impl<'a, Command: 'a, T: Thunk<'a, Command> + 'a> Thunk<'a, Command> for WithBas
     }
 }
 
-/// Compose's `Text`, single-line: measures itself from the font's
-/// metrics and paints its own glyphs — labels stop being hand-rolled
-/// `draw_str` closures inside leaves. Wider text than the incoming
-/// bound clips (the container's clip); position it with `.align()` /
-/// `Pad` like any layout. (Wrapping and ellipsis are later verses —
-/// paragraphs belong to the editor.)
+/// Compose's `Text`: measures itself from the font's metrics and
+/// paints its own glyphs — labels stop being hand-rolled `draw_str`
+/// closures inside leaves. Wider text than the incoming bound
+/// ellipsizes on one line, or breaks into lines with `.wrap()`;
+/// position it with `.align()` / `Pad` like any layout.
 pub struct Text {
     text: String,
     font: gfx::Font,
     color: gfx::Color,
     tracking: f32,
+    wrap: bool,
+    overflow_wrap: crate::shape::OverflowWrap,
+    line_height: Option<f32>,
     shaper: std::rc::Rc<TextShaper>,
 }
 
@@ -829,8 +831,38 @@ impl Text {
             font,
             color,
             tracking: 0.0,
+            wrap: false,
+            overflow_wrap: crate::shape::OverflowWrap::Normal,
+            line_height: None,
             shaper,
         }
+    }
+
+    /// Break into lines at the incoming max width instead of
+    /// ellipsizing: the text keeps the width it is offered and
+    /// answers the height of its lines (Compose's `softWrap`). Hard
+    /// newlines break too. An unbounded width leaves one line per
+    /// hard newline.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
+    /// What a word wider than the offered width does in a wrapped
+    /// text (CSS `overflow-wrap`). `Normal`, the default, keeps the
+    /// word whole and lets it run past the box; `Anywhere` and
+    /// `BreakWord` break inside it.
+    pub fn overflow_wrap(mut self, overflow_wrap: crate::shape::OverflowWrap) -> Self {
+        self.overflow_wrap = overflow_wrap;
+        self
+    }
+
+    /// The height of every line box, in pixels; the glyphs sit
+    /// centered in it. Without it a line is as tall as the font's
+    /// ascent plus descent.
+    pub fn line_height(mut self, line_height: f32) -> Self {
+        self.line_height = Some(line_height);
+        self
     }
 
     /// Extra per-glyph advance — the caps-label look several chrome
@@ -885,6 +917,11 @@ struct StyleKey {
     /// unwrapped shape. Rounding bounds the memo's churn while a
     /// column resizes.
     clip: u32,
+    /// Paragraph labels: the line box height. `clip` is then the
+    /// wrap width. `None` for the single-line labels.
+    line: Option<u32>,
+    /// Paragraph labels: the `OverflowWrap`, as its discriminant.
+    overflow_wrap: u8,
 }
 
 /// The (weight, width) a typeface is INSTANCED at, read off its
@@ -998,6 +1035,8 @@ impl TextShaper {
             argb: u32::from_be_bytes([color.a(), color.r(), color.g(), color.b()]),
             embolden: font.is_embolden(),
             clip: clip.map_or(0, |width| width.round().max(1.0) as u32),
+            line: None,
+            overflow_wrap: 0,
         };
         if let Some(entry) = self
             .labels
@@ -1019,6 +1058,72 @@ impl TextShaper {
             baseline: line.first_baseline().unwrap_or(0.0),
             line,
         });
+        self.remember(style, text, &label, clock);
+        label
+    }
+
+    /// A label shaped as a paragraph: line boxes `line_height`
+    /// tall, lines broken at `max_width` (`None`: at hard newlines
+    /// only). Memoized like the single-line labels.
+    fn paragraph(
+        &self,
+        font: &gfx::Font,
+        text: &str,
+        color: gfx::Color,
+        tracking: f32,
+        line_height: f32,
+        max_width: Option<f32>,
+        overflow_wrap: crate::shape::OverflowWrap,
+    ) -> std::rc::Rc<ShapedLabel> {
+        let clock = self.clock.get() + 1;
+        self.clock.set(clock);
+        let max_width = max_width.map(|width| width.floor().max(1.0));
+        let style = StyleKey {
+            typeface: font.typeface().unique_id(),
+            size: font.size().to_bits(),
+            tracking: tracking.to_bits(),
+            argb: u32::from_be_bytes([color.a(), color.r(), color.g(), color.b()]),
+            embolden: font.is_embolden(),
+            clip: max_width.map_or(0, |width| width as u32),
+            line: Some(line_height.to_bits()),
+            overflow_wrap: overflow_wrap as u8,
+        };
+        if let Some(entry) = self
+            .labels
+            .borrow_mut()
+            .get_mut(&style)
+            .and_then(|texts| texts.get_mut(text))
+        {
+            entry.last_use = clock;
+            return std::rc::Rc::clone(&entry.label);
+        }
+        let typeface = font.typeface();
+        let family = typeface.family_name();
+        let (weight, width) = typeface_axes(typeface);
+        let bold = font.is_embolden() || (weight.is_none() && typeface.weight() >= 600.0);
+        let line = self.shaper.paragraph(
+            text,
+            &[family.as_str(), "system-ui"],
+            font.size(),
+            tracking,
+            color,
+            bold,
+            weight,
+            width,
+            line_height,
+            max_width,
+            overflow_wrap,
+        );
+        let label = std::rc::Rc::new(ShapedLabel {
+            width: line.width(),
+            baseline: line.first_baseline().unwrap_or(0.0),
+            line,
+        });
+        self.remember(style, text, &label, clock);
+        label
+    }
+
+    fn remember(&self, style: StyleKey, text: &str, label: &std::rc::Rc<ShapedLabel>, clock: u64) {
         let mut labels = self.labels.borrow_mut();
         if labels.values().map(|texts| texts.len()).sum::<usize>() >= LABEL_CAPACITY {
             for texts in labels.values_mut() {
@@ -1029,11 +1134,10 @@ impl TextShaper {
         labels.entry(style).or_default().insert(
             text.to_owned(),
             LabelEntry {
-                label: std::rc::Rc::clone(&label),
+                label: std::rc::Rc::clone(label),
                 last_use: clock,
             },
         );
-        label
     }
 
     /// Advance of `text` shaped the way `Text` paints it —
@@ -1080,42 +1184,81 @@ impl<'a, Command: 'a> Layout<'a, Command> for Text {
         // may overdraw the box rather than move a single baseline.
         let (_, metrics) = self.font.metrics();
         let ascent = -metrics.ascent;
-        let height = (ascent + metrics.descent).ceil().max(1.0);
-        let shaped = self
-            .shaper
-            .label(&self.font, &self.text, self.color, self.tracking);
-        // Wider than the bound: reshape ELLIPSIZED at it — a label
-        // never paints past its box (the later verse arrived).
-        let shaped =
-            match shaped.width > constraints.max.width + 0.5 && constraints.max.width.is_finite() {
-                true => self.shaper.label_clipped(
+        let glyphs = (ascent + metrics.descent).ceil().max(1.0);
+        // A line box taller (or shorter) than the glyphs centers
+        // them: half the difference goes above, on a whole pixel.
+        let line = self.line_height.unwrap_or(glyphs).max(1.0);
+        let baseline = ((line - glyphs) * 0.5).floor() + ascent;
+        let max_width = bounded(constraints.max.width);
+        let (shaped, rows) = match self.wrap {
+            true => {
+                // The unbroken shape first: its key holds no width,
+                // so a paragraph that fits stays one memo entry
+                // while its column resizes.
+                let whole = self.shaper.paragraph(
                     &self.font,
                     &self.text,
                     self.color,
                     self.tracking,
-                    Some(constraints.max.width),
-                ),
-                false => shaped,
-            };
+                    line,
+                    None,
+                    self.overflow_wrap,
+                );
+                let shaped = match max_width {
+                    Some(max) if whole.width > max + 0.5 => self.shaper.paragraph(
+                        &self.font,
+                        &self.text,
+                        self.color,
+                        self.tracking,
+                        line,
+                        Some(max),
+                        self.overflow_wrap,
+                    ),
+                    _ => whole,
+                };
+                let rows = shaped.line.rows().len().max(1);
+                (shaped, rows)
+            }
+            false => {
+                let shaped = self
+                    .shaper
+                    .label(&self.font, &self.text, self.color, self.tracking);
+                // Wider than the bound: reshape ELLIPSIZED at it — a
+                // label never paints past its box.
+                let shaped = match max_width {
+                    Some(max) if shaped.width > max + 0.5 => self.shaper.label_clipped(
+                        &self.font,
+                        &self.text,
+                        self.color,
+                        self.tracking,
+                        Some(max),
+                    ),
+                    _ => shaped,
+                };
+                (shaped, 1)
+            }
+        };
         let width = shaped
             .width
             .min(constraints.max.width)
             .max(constraints.min.width);
+        let height = line * rows as f32;
         let label = crate::leaf::leaf::<Command>(width, height).paint_instead(
             move |_arena, canvas, rect| {
                 // The paragraph's own first baseline lands on the
-                // box's base-font baseline — pixel parity with the
-                // draw_str chrome.
+                // first line box's base-font baseline — pixel parity
+                // with the draw_str chrome; later lines follow at the
+                // line height.
                 shaped
                     .line
-                    .paint(canvas, (rect.left, rect.top + ascent - shaped.baseline));
+                    .paint(canvas, (rect.left, rect.top + baseline - shaped.baseline));
             },
         );
         ThunkBox::new(
             arena,
             WithBaseline {
                 thunk: label,
-                baseline: ascent,
+                baseline,
             },
         )
     }
@@ -1484,6 +1627,102 @@ mod baseline_tests {
         })
         .layout(&arena, bounds());
         assert_eq!(thunk.first_baseline(), Some(19.0));
+    }
+
+    fn test_font(size: f32) -> gfx::Font {
+        let typeface =
+            gfx::font::default_typeface(gfx::FontStyle::normal()).expect("a system typeface");
+        gfx::Font::new(typeface, size)
+    }
+
+    fn at_width(width: f32) -> Constraints {
+        Constraints {
+            min: Size::default(),
+            max: Size::new(width, 400.0),
+        }
+    }
+
+    #[test]
+    fn wrapped_text_breaks_at_the_width_and_answers_its_lines() {
+        let arena = Arena::default();
+        let ui = crate::ui::UiCtx::dont_use_too_slow();
+        let font = test_font(16.0);
+        let words = "one two three four five six seven eight nine ten";
+        let label = |width: f32| -> ThunkBox<'_, ()> {
+            text(&ui, words, font.clone(), gfx::Color::WHITE)
+                .wrap()
+                .layout(&arena, at_width(width))
+        };
+        let wide = label(4000.0);
+        let narrow = label(wide.size().width / 3.0);
+        let lines = narrow.size().height / wide.size().height;
+        assert!(lines >= 3.0, "a third of the width takes three lines");
+        assert_eq!(lines.fract(), 0.0, "whole line boxes");
+        assert!(narrow.size().width <= wide.size().width / 3.0);
+        assert_eq!(narrow.first_baseline(), wide.first_baseline());
+
+        // Without `wrap` the same bound keeps one line.
+        let clipped: ThunkBox<'_, ()> = text(&ui, words, font.clone(), gfx::Color::WHITE)
+            .layout(&arena, at_width(wide.size().width / 3.0));
+        assert_eq!(clipped.size().height, wide.size().height);
+    }
+
+    #[test]
+    fn wrapped_text_breaks_at_hard_newlines_under_an_open_width() {
+        let arena = Arena::default();
+        let ui = crate::ui::UiCtx::dont_use_too_slow();
+        let font = test_font(16.0);
+        let open = Constraints {
+            min: Size::default(),
+            max: Size::new(f32::MAX, f32::MAX),
+        };
+        let one: ThunkBox<'_, ()> = text(&ui, "first", font.clone(), gfx::Color::WHITE)
+            .wrap()
+            .layout(&arena, open);
+        let two: ThunkBox<'_, ()> = text(&ui, "first\nsecond", font, gfx::Color::WHITE)
+            .wrap()
+            .layout(&arena, open);
+        assert_eq!(two.size().height, one.size().height * 2.0);
+    }
+
+    #[test]
+    fn an_over_long_word_overflows_unless_told_to_break() {
+        let arena = Arena::default();
+        let ui = crate::ui::UiCtx::dont_use_too_slow();
+        let font = test_font(16.0);
+        let word = "incomprehensibilities";
+        let whole: ThunkBox<'_, ()> = text(&ui, word, font.clone(), gfx::Color::WHITE)
+            .wrap()
+            .layout(&arena, at_width(4000.0));
+        let narrow = at_width(whole.size().width / 3.0);
+        let kept: ThunkBox<'_, ()> = text(&ui, word, font.clone(), gfx::Color::WHITE)
+            .wrap()
+            .layout(&arena, narrow);
+        assert_eq!(kept.size().height, whole.size().height, "one line");
+        let broken: ThunkBox<'_, ()> = text(&ui, word, font, gfx::Color::WHITE)
+            .wrap()
+            .overflow_wrap(crate::shape::OverflowWrap::Anywhere)
+            .layout(&arena, narrow);
+        assert!(broken.size().height >= whole.size().height * 3.0);
+    }
+
+    #[test]
+    fn a_line_height_sets_the_box_and_centers_the_glyphs() {
+        let arena = Arena::default();
+        let ui = crate::ui::UiCtx::dont_use_too_slow();
+        let font = test_font(16.0);
+        let plain: ThunkBox<'_, ()> =
+            text(&ui, "hello", font.clone(), gfx::Color::WHITE).layout(&arena, bounds());
+        let glyphs = plain.size().height;
+        let tall: ThunkBox<'_, ()> = text(&ui, "hello", font, gfx::Color::WHITE)
+            .line_height(glyphs + 10.0)
+            .layout(&arena, bounds());
+        assert_eq!(tall.size().height, glyphs + 10.0);
+        assert_eq!(
+            tall.first_baseline(),
+            plain.first_baseline().map(|line| line + 5.0)
+        );
+        assert_eq!(tall.size().width, plain.size().width);
     }
 
     #[test]

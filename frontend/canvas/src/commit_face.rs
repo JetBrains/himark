@@ -343,8 +343,8 @@ impl View for CommitFace {
 
             // The COMMIT BLOCK (Main.dc.html): the byline, then the
             // message's first line in the HEADLINE rung, wrapped at
-            // its measure — one Text per line, each line box the
-            // rung's line height, the glyphs centered in it — and a
+            // its measure — each line box the rung's line height,
+            // the glyphs centered in it — and a
             // message body in its own markdown box.
             let mut column = Column::new(arena);
             if let Some(block) = &self.block {
@@ -370,22 +370,10 @@ impl View for CommitFace {
                 let headline_style = hikit::ui::headline(store, ui);
                 let ramp = theme.part(::editor::theme::TypeChrome::KEY);
                 let line = (ramp.headline.size * ramp.headline.line_height).ceil();
-                let half_leading = ((line - headline_style.line_height()) * 0.5).floor();
-                let mut headline = Column::new(arena);
-                for text in wrap_words(
-                    &headline_style,
-                    &block.headline,
-                    measure.min(diff.headline_max_width),
-                ) {
-                    headline = headline.child(
-                        hikit::ui::text(&headline_style, text)
-                            .pad_insets(Insets {
-                                top: half_leading,
-                                ..Default::default()
-                            })
-                            .height(line),
-                    );
-                }
+                let headline = hikit::ui::text(&headline_style, block.headline.as_str())
+                    .wrap()
+                    .line_height(line)
+                    .width(measure.min(diff.headline_max_width));
                 column = column.child(headline.pad_insets(Insets {
                     top: diff.headline_gap,
                     ..Default::default()
@@ -572,33 +560,6 @@ fn split_message(message: &str) -> (String, Option<String>) {
         .map(|rest| rest.trim_matches('\n').trim_end().to_owned())
         .filter(|rest| !rest.trim().is_empty());
     (headline, body)
-}
-
-/// Greedy word wrap at `width`: the headline's lines. A word wider
-/// than the measure stands alone on its line (the label ellipsizes).
-fn wrap_words(style: &hikit::ui::TextStyle, content: &str, width: f32) -> Vec<String> {
-    let measure = |line: &str| {
-        style
-            .shaper
-            .tracked_advance(&style.font, line, style.tracking)
-    };
-    let mut lines: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for word in content.split_whitespace() {
-        let candidate = match line.is_empty() {
-            true => word.to_owned(),
-            false => format!("{line} {word}"),
-        };
-        if !line.is_empty() && measure(&candidate) > width {
-            lines.push(std::mem::replace(&mut line, word.to_owned()));
-        } else {
-            line = candidate;
-        }
-    }
-    if !line.is_empty() || lines.is_empty() {
-        lines.push(line);
-    }
-    lines
 }
 
 #[cfg(test)]
