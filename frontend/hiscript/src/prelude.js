@@ -24,6 +24,8 @@
     find: takeGlobal("__find"),
   };
   const releaseNative = takeGlobal("__release");
+  const uiNative = takeGlobal("__ui");
+  const keepAlive = takeGlobal("__keep_alive");
 
   // Maps each proxy to the id of its Rust value. The Rust value is
   // released when the proxy is garbage-collected.
@@ -47,12 +49,14 @@
   };
 
   // A value as the engine encodes it: `[0, json]` is a copy, `[1, id]`
-  // a record or a list that stays in Rust, `[2, id]` a text.
+  // a record or a list that stays in Rust, `[2, id]` a text, `[3, id]`
+  // a view.
   const decode = (encoded) => {
     if (encoded === undefined) return undefined;
     const [tag, payload] = encoded;
     if (tag === 0) return JSON.parse(payload);
     if (tag === 2) return new TextModel(payload);
+    if (tag === 3) return new View(payload);
     const length = native.len(payload);
     return length < 0 ? record(payload) : list(payload, length);
   };
@@ -184,18 +188,127 @@
     }
   }
 
+  // The effects of the callback being called, while one is.
+  let effects = null;
+
   // Calls the engine and decodes the result; a failure becomes an Error.
-  const call = async (name, argument, about) => {
+  const callAsync = async (name, argument, about) => {
     let encoded;
     try {
       const json = JSON.stringify(argument === undefined ? null : argument);
       const id = about === undefined ? undefined : ids.get(about);
-      encoded = await (id === undefined ? callNative(name, json) : callNative(name, json, id));
+      encoded = await (id === undefined ? callNative(name, json) : callNative(name, json, [id]));
     } catch (refusal) {
       throw new Error(String(refusal));
     }
     return decode(encoded);
   };
+  const call = (name, argument, about) => {
+    if (effects !== null) throw new Error(`${name}: a callback has no side effects; use effect()`);
+    return callAsync(name, argument, about);
+  };
+
+  // The functions a script passed to its views, by handler id.
+  const callbacks = new Map();
+  // The id of each function already passed to a view.
+  const handlers = new Map();
+  // The arguments of a view function as JSON. A view becomes
+  // `{$view: index}` into `passed`, a function `{$handler: id}`.
+  const viewArguments = (argument, passed) =>
+    JSON.stringify(argument, (key, value) => {
+      if (value instanceof View) return { $view: passed.push(ids.get(value)) - 1 };
+      if (typeof value === "function") {
+        let id = handlers.get(value);
+        if (id === undefined) {
+          id = callbacks.size + 1;
+          callbacks.set(id, value);
+          handlers.set(value, id);
+        }
+        return { $handler: id };
+      }
+      return value;
+    });
+  const viewCall = (name, argument, passed) => decode(uiNative(name, viewArguments(argument, passed), passed));
+  // A view a script built: a value held in Rust. `get` reads a member,
+  // `with` returns a copy with one member replaced.
+  class View {
+    constructor(id) {
+      track(this, id);
+    }
+    get kind() {
+      return viewCall("kind", null, [ids.get(this)]);
+    }
+    get(key) {
+      return viewCall("get", { key }, [ids.get(this)]);
+    }
+    with(key, value) {
+      return viewCall("with", { key, value }, [ids.get(this)]);
+    }
+  }
+
+  // Call a callback for an event. The callback computes the next view
+  // from the view as it is shown; its result is committed only if
+  // that view is still the one shown, and then its effects run.
+  // Otherwise it is called again with the current view.
+  const dispatch = async (id, event, view, revision) => {
+    const callback = callbacks.get(id);
+    if (callback === undefined) return;
+    for (;;) {
+      const collected = [];
+      let next;
+      effects = collected;
+      try {
+        next = callback(event, view);
+      } finally {
+        effects = null;
+      }
+      if (next !== undefined && !(next instanceof View)) {
+        throw new TypeError("a callback returns a view or nothing");
+      }
+      const reply = await call("ui.commit", { revision }, next);
+      if (reply.accepted) {
+        for (const each of collected) await each();
+        return;
+      }
+      view = reply.view;
+      revision = reply.revision;
+    }
+  };
+  globalThis.__dispatch = (id, payload, view, revision) => {
+    dispatch(id, JSON.parse(payload), decode(view), revision).catch((error) =>
+      logNative(`callback failed: ${(error && error.message) || error}`),
+    );
+  };
+
+  // Inside a callback: run `work` after the callback's result is
+  // accepted. Store writes and changes of the script's own state go
+  // here.
+  globalThis.effect = (work) => {
+    if (effects === null) throw new TypeError("effect() is called inside a callback");
+    if (typeof work !== "function") throw new TypeError("effect() takes a function");
+    effects.push(work);
+  };
+
+  const build = (kind, members) => viewCall("build", { kind, ...members }, []);
+  const ui = env.ui
+    ? {
+        view: build,
+        text: (text, style) => build("text", { text: String(text), style }),
+        column: (children, options) => build("column", { children, ...options }),
+        row: (children, options) => build("row", { children, ...options }),
+        pad: (child, space) => build("pad", { child, space }),
+        button: (label, onClick, options) => build("button", { label: String(label), onClick, ...options }),
+        // A text editor over a document of its own: `{ text }`.
+        editor: (options) => build("editor", { ...options }),
+        // Show a view under the script; the run stays alive for its
+        // callbacks.
+        async show(view) {
+          if (!(view instanceof View)) throw new TypeError("show() takes a view");
+          keepAlive();
+          await call("ui.show", null, view);
+        },
+      }
+    : null;
 
   // An object with `read()` and `next()`: `read()` returns the current
   // snapshot, `next()` the first snapshot that differs from the last
@@ -329,6 +442,7 @@
     },
     workbench,
     docs,
+    ui,
     log: (...values) => logNative(values.map(toLogText).join(" ")),
   };
 })();

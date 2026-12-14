@@ -201,6 +201,7 @@ fn derive(input: &EnrichInput) -> Enrichment {
                 ScriptRecordView {
                     name: fence.name,
                     displayed: None,
+                    shown: None,
                 },
             ),
         );
@@ -491,17 +492,26 @@ impl DisplayedRecord {
 pub struct ScriptRecordView {
     name: Arc<str>,
     displayed: Option<DisplayedRecord>,
+    /// The view the run shows (`ui.show`), as last read from
+    /// `ScriptPlaces`; laid out under the record.
+    shown: Option<crate::ui::Place>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum RecordCommand {
-    /// Read the record from `ScriptRuns`.
+    /// Read the record from `ScriptRuns` and the view from
+    /// `ScriptPlaces`.
     Refresh,
+    /// A command of the shown view.
+    View(imba::dyn_view::DynCommand),
 }
 
 impl std::fmt::Display for RecordCommand {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("script record refresh")
+        match self {
+            RecordCommand::Refresh => out.write_str("script record refresh"),
+            RecordCommand::View(command) => write!(out, "script view: {command}"),
+        }
     }
 }
 
@@ -530,24 +540,67 @@ impl ScriptRecordView {
                 .displayed
                 .as_ref()
                 .map(|displayed| displayed.version.clone())
+            || crate::ui::ScriptPlaces::revision(store, &self.name)
+                != self.shown.as_ref().map(|place| place.revision)
     }
 }
 
 impl View for ScriptRecordView {
     type Command = RecordCommand;
 
+    /// The keyboard goes to the shown view.
+    fn focus_data<'w>(
+        &'w self,
+        store: &'w Store,
+        ui: &'w UiCtx,
+    ) -> imba::focus::FocusData<'w, Self::Command> {
+        match &self.shown {
+            Some(place) => place
+                .view
+                .view()
+                .focus_data_dyn(store, ui)
+                .map(RecordCommand::View),
+            None => Default::default(),
+        }
+    }
+
     fn perform(
         &mut self,
         store: &mut Store,
-        _ui: &UiCtx,
+        ui: &UiCtx,
         command: Self::Command,
-        _fx: &mut imba::effect::Effects<'_, Self::Command>,
+        fx: &mut imba::effect::Effects<'_, Self::Command>,
     ) {
         match command {
             RecordCommand::Refresh => {
                 let chrome = Themes::of(store).part(ScriptChrome::KEY);
                 self.displayed = ScriptRuns::of(store, &self.name)
                     .map(|record| DisplayedRecord::of(&record, &chrome));
+                self.shown = crate::ui::ScriptPlaces::of(store, &self.name);
+            }
+            RecordCommand::View(command) => {
+                let performed = fx.scope(RecordCommand::View, |fx| {
+                    crate::ui::ScriptPlaces::perform(store, ui, &self.name, command, fx)
+                });
+                let Some((place, events)) = performed else {
+                    return;
+                };
+                // Each event goes to the run with the view as it is
+                // shown after the command.
+                for (handler, payload) in events {
+                    crate::plugin::RunningScripts::send(
+                        store,
+                        &self.name,
+                        place.serial,
+                        crate::run::ScriptEvent {
+                            handler,
+                            payload,
+                            view: crate::ui::view_value(Arc::clone(&place.view)),
+                            revision: place.revision,
+                        },
+                    );
+                }
+                self.shown = Some(place);
             }
         }
     }
@@ -587,6 +640,13 @@ impl View for ScriptRecordView {
                 .child(lines.pad_xy(chrome.pad_x, chrome.pad_y)),
             None => Column::new(arena).child(rule),
         };
+        let record = match &self.shown {
+            Some(place) => record.child(
+                crate::ui::child_layout(&*place.view, arena, store, ui, RecordCommand::View)
+                    .pad_xy(chrome.pad_x, chrome.pad_y),
+            ),
+            None => record,
+        };
         let stale = self.stale(store);
         imba::layout::laid(move |arena: &'a Arena, constraints| {
             record
@@ -615,16 +675,22 @@ impl InlayEditing for ScriptRecordView {
         let same = self.name == previous.name;
         if same {
             self.displayed = previous.displayed.clone();
+            self.shown = previous.shown.clone();
         }
         same
     }
 
-    /// A refresh is the view following the store; it takes no focus.
+    /// A refresh is the view following the store, and the shown
+    /// view has upkeep of its own; neither takes focus.
     fn passive(&self, command: &InlayCommand) -> bool {
-        matches!(
-            command.downcast_ref::<RecordCommand>(),
-            Some(RecordCommand::Refresh)
-        )
+        match command.downcast_ref::<RecordCommand>() {
+            Some(RecordCommand::Refresh) => true,
+            Some(RecordCommand::View(command)) => self
+                .shown
+                .as_ref()
+                .is_some_and(|place| place.view.passive(command)),
+            None => false,
+        }
     }
 }
 

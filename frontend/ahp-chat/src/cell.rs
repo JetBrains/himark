@@ -810,7 +810,11 @@ impl View for Cell {
                     return;
                 };
 
-                if !landing {
+                // A cell that is acted on takes the keyboard. An inlay
+                // that holds it keeps it: its own upkeep commands come
+                // this way too.
+                if !landing && !matches!(editor.focus(), editor::editor_view::EditorFocus::Inlay(_))
+                {
                     editor.focus_text();
                 }
                 fx.scope(CellCommand::Editor, |fx| {

@@ -482,11 +482,9 @@ fn a_run_that_said_more_than_it_keeps_shows_its_tail_under_the_true_count() {
         Some("line 9999"),
         "the last line kept is the last said"
     );
-    assert!(kept
-        .result
-        .as_deref()
-        .is_some_and(|result| result.len() < hiscript::plugin::MAX_RESULT_BYTES + 64
-            && result.ends_with("more bytes)")));
+    assert!(kept.result.as_deref().is_some_and(|result| result.len()
+        < hiscript::plugin::MAX_RESULT_BYTES + 64
+        && result.ends_with("more bytes)")));
 
     draw(&mut pane);
     let lines = record_lines(&pane);
@@ -567,15 +565,30 @@ mod in_chat {
         settle(app, surface);
     }
 
-    #[test]
-    fn a_script_in_a_chat_answer_runs_from_its_header_and_shows_its_record() {
+    type Arriving = std::sync::mpsc::Receiver<AppCommand>;
+
+    const SIZE: (i32, i32) = (1600, 1600);
+
+    /// The app with a chat open whose only answer is `answer`, drawn.
+    fn chat_answering(
+        answer: &str,
+    ) -> (
+        Himark,
+        workbench::window::WindowId,
+        gfx_raster::Surface,
+        himark::effects::BackgroundRunner,
+        Arriving,
+    ) {
         let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
         let _ = app.add_window();
         let window = app.sole_window();
         let mut languages = ::editor::reparse::SyntaxLanguages::new();
         himark::plugin::Plugin::languages(&himarkdown::MarkdownPlugin, &mut languages);
         let mut enrichers = ::editor::enrich::Enrichers::new();
-        himark::plugin::Plugin::enrichers(&hiscript::plugin::ScriptPlugin, &mut enrichers);
+        himark::plugin::Plugin::enrichers(
+            &hiscript::plugin::ScriptPlugin::default(),
+            &mut enrichers,
+        );
         app.perform_batch(vec![
             AppCommand::RegisterLanguages(languages.clone()),
             AppCommand::RegisterEnrichers(enrichers),
@@ -584,7 +597,7 @@ mod in_chat {
         let diff_policy: Arc<dyn ::editor::diff::DiffPolicy> = Arc::new(::editor::diff::ReplaceAll);
         hiahp::install_build_handler(&mut app, Arc::clone(&languages), Arc::clone(&diff_policy));
         himark::plugin::Plugin::install(
-            &hiscript::plugin::ScriptPlugin,
+            &hiscript::plugin::ScriptPlugin::default(),
             &mut app,
             &himark::plugin::PluginContext {
                 languages,
@@ -598,7 +611,7 @@ mod in_chat {
             }),
             Arc::new(|| {}),
         );
-        let (width, height) = (1600, 1200);
+        let (width, height) = SIZE;
         let mut surface = gfx_raster::raster_tuple((width, height)).expect("surface");
         app.draw_window(window, &surface.canvas());
         assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
@@ -632,7 +645,7 @@ mod in_chat {
             "turns": [{
                 "id": "t1",
                 "message": { "text": "give me a script", "origin": { "kind": "user" } },
-                "responseParts": [{ "kind": "markdown", "id": "p1", "content": ANSWER }],
+                "responseParts": [{ "kind": "markdown", "id": "p1", "content": answer }],
                 "state": "complete",
             }],
         }))
@@ -647,25 +660,47 @@ mod in_chat {
         for _ in 0..20 {
             pump(&mut app, &mut surface, &runner, &arriving);
         }
+        (app, window, surface, runner, arriving)
+    }
+
+    fn shot(surface: &mut gfx_raster::Surface, name: &str) {
         if let Ok(dir) = std::env::var("HIMARK_SHOT") {
             let data = surface.snapshot().encode_png().expect("png");
-            std::fs::write(format!("{dir}/script-fence-idle.png"), &data[..]).expect("write");
+            std::fs::write(format!("{dir}/{name}.png"), &data[..]).expect("write");
         }
-        assert!(ScriptRuns::of(app.store(), "demo").is_none());
+    }
 
-        // Press where the header's button answers: no other press in
-        // the transcript starts a run.
-        // The scan stays in the transcript, between the toolbar and
-        // the composer, where a press that misses only sets a caret.
-        let pressed = (15..100)
+    /// Press down the transcript from `top` until `done`: between
+    /// the toolbar and the composer a press that misses only sets a
+    /// caret. Hands back where the press that did it landed.
+    fn press_until(
+        app: &mut Himark,
+        top: f32,
+        mut done: impl FnMut(&Himark) -> bool,
+    ) -> Option<(f32, f32)> {
+        let (width, height) = SIZE;
+        (15..height / 8 - 40)
             .flat_map(|row| {
                 (10..width / 16).map(move |column| (column as f32 * 16.0, row as f32 * 8.0))
             })
+            .filter(|(_, y)| *y >= top)
             .find(|(x, y)| {
-                test_driver::click(&mut app, *x, *y, width as f32, height as f32);
-                test_driver::mouse_up(&mut app, *x, *y);
-                ScriptRuns::of(app.store(), "demo").is_some()
-            });
+                test_driver::click(app, *x, *y, width as f32, height as f32);
+                test_driver::mouse_up(app, *x, *y);
+                done(app)
+            })
+    }
+
+    #[test]
+    fn a_script_in_a_chat_answer_runs_from_its_header_and_shows_its_record() {
+        let (mut app, window, mut surface, runner, arriving) = chat_answering(ANSWER);
+        shot(&mut surface, "script-fence-idle");
+        assert!(ScriptRuns::of(app.store(), "demo").is_none());
+
+        // No other press in the transcript starts a run.
+        let pressed = press_until(&mut app, 0.0, |app| {
+            ScriptRuns::of(app.store(), "demo").is_some()
+        });
         assert!(pressed.is_some(), "a press on the header starts the run");
 
         for _ in 0..200 {
@@ -677,10 +712,7 @@ mod in_chat {
         for _ in 0..5 {
             pump(&mut app, &mut surface, &runner, &arriving);
         }
-        if let Ok(dir) = std::env::var("HIMARK_SHOT") {
-            let data = surface.snapshot().encode_png().expect("png");
-            std::fs::write(format!("{dir}/script-fence-done.png"), &data[..]).expect("write");
-        }
+        shot(&mut surface, "script-fence-done");
         let record = ScriptRuns::of(app.store(), "demo").expect("the record");
         assert_eq!(record.error, None);
         assert_eq!(
@@ -691,6 +723,179 @@ mod in_chat {
             record.result.as_deref(),
             Some(window.raw().to_string().as_str()),
             "the run kept the window its header was pressed in"
+        );
+    }
+
+    /// The counter example, as a fence in a chat answer.
+    fn counter_answer() -> String {
+        format!(
+            "```js himark:counter\n{}```",
+            include_str!("../../../hiscript/examples/counter.js")
+        )
+    }
+
+    fn shown_text(app: &Himark) -> Option<(u64, String)> {
+        let place = hiscript::ui::ScriptPlaces::of(app.store(), "counter")?;
+        let Some(hiscript::ui::Member::Views(children)) = place.view.get("children") else {
+            panic!("the script shows a column");
+        };
+        let Some(hiscript::ui::Member::Json(text)) = children.first()?.get("text") else {
+            panic!("the column starts with a text");
+        };
+        Some((place.revision, text.as_str()?.to_owned()))
+    }
+
+    #[test]
+    fn a_script_shows_a_view_whose_button_calls_it_back() {
+        let (mut app, _, mut surface, runner, arriving) = chat_answering(&counter_answer());
+        shot(&mut surface, "script-view-idle");
+        let header = press_until(&mut app, 0.0, |app| {
+            ScriptRuns::of(app.store(), "counter").is_some()
+        })
+        .expect("a press on the header starts the run");
+        for _ in 0..200 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+            if shown_text(&app).is_some() {
+                break;
+            }
+        }
+        for _ in 0..5 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+        }
+        shot(&mut surface, "script-view-shown");
+        let (shown, text) = shown_text(&app).expect("the script showed its view");
+        assert_eq!(text, "count 0");
+        let record = ScriptRuns::of(app.store(), "counter").expect("the record");
+        assert!(
+            record.running,
+            "a run that shows a view stays for its callbacks"
+        );
+
+        // The view's button is under the fence, so under the header.
+        let mut at = None;
+        for presses in 1..=2 {
+            let (before, _) = shown_text(&app).expect("the view");
+            let (x, y) = match at {
+                Some(at) => at,
+                None => press_until(&mut app, header.1 + 16.0, |app| {
+                    shown_text(app).is_some_and(|(revision, _)| revision != before)
+                })
+                .expect("a press on the view's button"),
+            };
+            if at.is_some() {
+                test_driver::click(&mut app, x, y, SIZE.0 as f32, SIZE.1 as f32);
+                test_driver::mouse_up(&mut app, x, y);
+            }
+            at = Some((x, y));
+            let expected = format!("count {presses}");
+            for _ in 0..200 {
+                pump(&mut app, &mut surface, &runner, &arriving);
+                let logged = ScriptRuns::of(app.store(), "counter")
+                    .is_some_and(|record| record.log.len() == presses);
+                if logged && shown_text(&app).is_some_and(|(_, text)| text == expected) {
+                    break;
+                }
+            }
+            assert_eq!(shown_text(&app).map(|(_, text)| text), Some(expected));
+        }
+        shot(&mut surface, "script-view-pressed");
+        assert!(shown_text(&app).is_some_and(|(revision, _)| revision != shown));
+        let record = ScriptRuns::of(app.store(), "counter").expect("the record");
+        assert_eq!(record.error, None);
+        assert_eq!(
+            record.log.iter().map(|line| &**line).collect::<Vec<_>>(),
+            ["add one: 1", "add one: 2"]
+        );
+    }
+
+    const NOTE: &str = r#"```js himark:note
+export default async (himark) => {
+  const { ui } = himark;
+  const read = (event, shown) => {
+    const text = shown.get("children")[0].get("text");
+    effect(() => himark.log(text));
+  };
+  await ui.show(ui.column([ui.editor({ text: "ab" }), ui.button("read", read)]));
+};
+```"#;
+
+    fn place_revision(app: &Himark, name: &str) -> Option<u64> {
+        hiscript::ui::ScriptPlaces::revision(app.store(), name)
+    }
+
+    #[test]
+    fn a_callback_reads_what_the_user_typed_into_a_shown_editor() {
+        let (mut app, _, mut surface, runner, arriving) = chat_answering(NOTE);
+        let header = press_until(&mut app, 0.0, |app| {
+            ScriptRuns::of(app.store(), "note").is_some()
+        })
+        .expect("a press on the header starts the run");
+        for _ in 0..200 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+            if place_revision(&app, "note").is_some() {
+                break;
+            }
+        }
+        // The first paints give the editor its width.
+        for _ in 0..10 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+        }
+        shot(&mut surface, "script-editor-shown");
+
+        // The editor is the first of the view under the fence: a
+        // press in it is a command of the view.
+        let settled = place_revision(&app, "note").expect("the script showed its view");
+        for _ in 0..10 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+        }
+        assert_eq!(
+            place_revision(&app, "note"),
+            Some(settled),
+            "a view nobody touches does not change"
+        );
+        let focused = |app: &Himark| {
+            let place = hiscript::ui::ScriptPlaces::of(app.store(), "note").expect("the view");
+            let Some(hiscript::ui::Member::Views(children)) = place.view.get("children") else {
+                panic!("the script shows a column");
+            };
+            let editor = children.first().expect("the editor");
+            matches!(
+                editor.get("focused"),
+                Some(hiscript::ui::Member::Json(serde_json::Value::Bool(true)))
+            )
+        };
+        assert!(!focused(&app));
+        let editor =
+            press_until(&mut app, header.1 + 16.0, focused).expect("a press in the editor");
+        test_driver::type_text(&mut app, "xyz");
+        for _ in 0..5 {
+            pump(&mut app, &mut surface, &runner, &arriving);
+        }
+        shot(&mut surface, "script-editor-typed");
+
+        // The button is under the editor.
+        let logged = |app: &Himark| {
+            ScriptRuns::of(app.store(), "note")
+                .map(|record| record.log.iter().map(|line| line.to_string()).collect())
+                .unwrap_or_else(Vec::new)
+        };
+        for step in 3..20 {
+            let (x, y) = (editor.0 + 48.0, editor.1 + step as f32 * 8.0);
+            test_driver::click(&mut app, x, y, SIZE.0 as f32, SIZE.1 as f32);
+            test_driver::mouse_up(&mut app, x, y);
+            for _ in 0..10 {
+                pump(&mut app, &mut surface, &runner, &arriving);
+            }
+            if !logged(&app).is_empty() {
+                break;
+            }
+        }
+        shot(&mut surface, "script-editor-read");
+        let log = logged(&app);
+        assert_eq!(log.len(), 1, "the button called back once: {log:?}");
+        assert!(
+            log[0].contains("xyz") && log[0].len() == 5 && log[0].replace("xyz", "") == "ab",
+            "the callback read the typed text: {log:?}"
         );
     }
 }

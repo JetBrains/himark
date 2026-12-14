@@ -38,6 +38,8 @@ interface Himark {
   workbench: Workbench | null;
   /** Null in a client without documents. */
   docs: Docs | null;
+  /** Views the script builds and shows (docs/scripting-ui.md). Null in a client without windows. */
+  ui: Ui | null;
   /** A line in the run record. Strings and texts as they are, other values as JSON. */
   log(...values: unknown[]): void;
 }
@@ -310,4 +312,55 @@ interface Docs {
   write(path: string, text: string | TextModel): Promise<void>;
   /** Opens the document in a pane. */
   show(path: string): Promise<void>;
+}
+
+// Views
+
+/**
+ * A view of the client: a value that never changes. A script builds
+ * views, passes them to other views as children, and shows one.
+ */
+interface View {
+  /** The name the view was built under: "text", "column", "editor", ... */
+  readonly kind: string;
+  /** A member of the view, or null: a value, a view, or a list of views. */
+  get(key: string): unknown;
+  /** A copy of the view with one member replaced. */
+  with(key: string, value: unknown): View;
+}
+
+/**
+ * Called on the worker for an event of a view, with the whole view
+ * as it is shown now. Returns the view to show next, or nothing.
+ * It may be called again for the same event when the shown view
+ * changed meanwhile, so it changes nothing itself: writes and changes
+ * of the script's own state go in `effect`.
+ */
+type Callback<E> = (event: E, shown: View) => View | void;
+
+/**
+ * Inside a callback: run `work` once the callback's result is
+ * accepted. Effects of one callback run in order.
+ */
+declare function effect(work: () => void | Promise<void>): void;
+
+type Space = "none" | "xs" | "s" | "m" | "l" | "xl";
+type TextStyle = "reading" | "label" | "caption" | "caps" | "heading" | "title" | "code";
+
+interface Ui {
+  /** Any registered view by name; the functions below are shorthands. */
+  view(kind: string, members?: Record<string, unknown>): View;
+  text(text: string, style?: TextStyle): View;
+  column(children: View[], options?: { gap?: Space }): View;
+  row(children: View[], options?: { gap?: Space }): View;
+  pad(child: View, space?: Space): View;
+  button(label: string, onClick?: Callback<{ label: string }>, options?: { primary?: boolean }): View;
+  /** A text editor over a document of its own. Members: `text`, `focused` (read only). */
+  editor(options?: { text?: string }): View;
+  /**
+   * Shows the view under the script's fence, in place of the one
+   * shown before. The run then stays alive for its callbacks until
+   * it is stopped.
+   */
+  show(view: View): Promise<void>;
 }

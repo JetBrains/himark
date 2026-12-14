@@ -31,7 +31,7 @@ use ahp_wire::client::{
 use editor::location::ResourceLocation;
 use himark::app::{AppCommand, AppFonts, Himark};
 use himark::opening::OpenedDocument;
-use hiscript::plugin::{StartScript, Script, ScriptRecord, ScriptRuns, StopScript};
+use hiscript::plugin::{Script, ScriptRecord, ScriptRuns, StartScript, StopScript};
 use imba::anim::AnimationClock;
 use imba::command::Verb;
 use imba::event::{Event, Key, Modifiers};
@@ -463,7 +463,7 @@ impl Bench {
         app.install_host_loop();
         let plugins: Vec<Box<dyn himark::plugin::Plugin>> = vec![
             Box::new(hiahp::AhpPlugin),
-            Box::new(hiscript::plugin::ScriptPlugin),
+            Box::new(hiscript::plugin::ScriptPlugin::default()),
         ];
         himark::plugin::install_all(&mut app, &plugins);
         let files = Arc::new(HostFiles::default());

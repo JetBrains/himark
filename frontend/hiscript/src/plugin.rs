@@ -146,15 +146,37 @@ impl ScriptRuns {
 
 /// One live run per name: its effect and the flag its engine polls.
 #[derive(Clone, Default)]
-struct RunningScripts(rpds::HashTrieMapSync<String, (CancellationToken, Arc<AtomicBool>)>);
+pub(crate) struct RunningScripts(rpds::HashTrieMapSync<String, RunningScript>);
+
+/// One live run: the token of its effect, the flag its engine polls,
+/// and the sender of the events for its callbacks.
+#[derive(Clone)]
+pub(crate) struct RunningScript {
+    token: CancellationToken,
+    cancelled: Arc<AtomicBool>,
+    serial: u64,
+    events: tokio::sync::mpsc::UnboundedSender<crate::run::ScriptEvent>,
+}
+
+impl RunningScripts {
+    /// Send an event to run `serial` of `name`, if it is live.
+    pub(crate) fn send(store: &Store, name: &str, serial: u64, event: crate::run::ScriptEvent) {
+        let running = store
+            .get::<RunningScripts>()
+            .and_then(|running| running.0.get(name));
+        if let Some(running) = running.filter(|running| running.serial == serial) {
+            let _ = running.events.send(event);
+        }
+    }
+}
 
 fn cancel_running(store: &mut Store, name: &str, fx: &mut Fx<'_>) {
     let Some(mut running) = store.get::<RunningScripts>().cloned() else {
         return;
     };
-    if let Some((token, cancelled)) = running.0.get(name).cloned() {
-        cancelled.store(true, Ordering::Relaxed);
-        fx.cancel(token);
+    if let Some(live) = running.0.get(name).cloned() {
+        live.cancelled.store(true, Ordering::Relaxed);
+        fx.cancel(live.token);
         running.0.remove_mut(name);
         store.put(running);
     }
@@ -211,13 +233,16 @@ fn start_script(store: &mut Store, mut script: Script, window: Option<WindowId>,
     let name = script.name.clone();
     cancel_running(store, &name, fx);
     let serial = ScriptRuns::begin(store, &name);
+    crate::ui::ScriptPlaces::clear(store, &name);
     let cancelled = Arc::new(AtomicBool::new(false));
+    let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
     let token = fx.push(
         AnyEffect::new(RunScriptEffect {
             script,
             window,
             serial,
             cancelled: Arc::clone(&cancelled),
+            events: std::sync::Mutex::new(Some(receiver)),
         })
         .map({
             let name = name.clone();
@@ -231,7 +256,15 @@ fn start_script(store: &mut Store, mut script: Script, window: Option<WindowId>,
         }),
     );
     let mut running = store.get::<RunningScripts>().cloned().unwrap_or_default();
-    running.0.insert_mut(name, (token, cancelled));
+    running.0.insert_mut(
+        name,
+        RunningScript {
+            token,
+            cancelled,
+            serial,
+            events,
+        },
+    );
     store.put(running);
 }
 
@@ -354,6 +387,9 @@ pub struct RunScriptEffect {
     pub window: Option<WindowId>,
     pub serial: u64,
     pub cancelled: Arc<AtomicBool>,
+    /// The events for the script's callbacks; the handler takes it.
+    pub events:
+        std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::run::ScriptEvent>>>,
 }
 
 impl std::fmt::Display for RunScriptEffect {
@@ -376,6 +412,8 @@ pub struct Client {
     pub changes: tokio::sync::watch::Receiver<u64>,
     /// The window the run was started in.
     pub window: Option<WindowId>,
+    /// The name and the serial of the run.
+    pub run: Option<(String, u64)>,
 }
 
 /// A closure run once on the UI thread.
@@ -489,8 +527,9 @@ impl Client {
         base: Option<&ResourceLocation>,
         name: String,
         argument: serde_json::Value,
-        attachment: Option<Attachment>,
+        passed: Vec<Attachment>,
     ) -> CallResult {
+        let attachment = passed.first().cloned();
         match name.as_str() {
             "session.read" => self.read_snapshot("session", argument).await,
             "workbench.read" => self.read_snapshot("workbench", argument).await,
@@ -551,6 +590,47 @@ impl Client {
                     }),
                 ));
                 Ok(Reply::Json(serde_json::Value::Null))
+            }
+            "ui.show" => {
+                let (name, serial) = self.run.clone().ok_or("the run shows no views")?;
+                let view = shown_view(attachment)?;
+                self.perform_on_ui(move |store, _ui, done, _fx| {
+                    let revision = crate::ui::ScriptPlaces::show(store, &name, serial, view);
+                    done(Ok(revision.into()));
+                })
+                .await
+                .map(Reply::Json)
+            }
+            "ui.commit" => {
+                let (name, serial) = self.run.clone().ok_or("the run shows no views")?;
+                let commit: Commit = parse_argument(argument)?;
+                let view = attachment.map(|view| shown_view(Some(view))).transpose()?;
+                let (answer, answered) = tokio::sync::oneshot::channel();
+                self.run_on_ui(move |store, _ui, fx| {
+                    // A check that swaps nothing changes nothing.
+                    if view.is_none() {
+                        fx.quiet();
+                    }
+                    let _ = answer.send(crate::ui::ScriptPlaces::commit(
+                        store,
+                        &name,
+                        serial,
+                        commit.revision,
+                        view,
+                    ));
+                });
+                match answered.await.map_err(|_| CLIENT_CLOSED.to_owned())? {
+                    Ok(()) => Ok(Reply::Json(serde_json::json!({ "accepted": true }))),
+                    Err(Some(place)) => Ok(Reply::Reference {
+                        value: hisnapshot::Value::node(hisnapshot::Fields(vec![
+                            ("accepted", hisnapshot::Value::json(false)),
+                            ("view", crate::ui::view_value(place.view)),
+                            ("revision", hisnapshot::Value::json(place.revision)),
+                        ])),
+                        attachment: None,
+                    }),
+                    Err(None) => Err("the run shows no view".to_owned()),
+                }
             }
             other => Err(format!("no such call: {other}")),
         }
@@ -909,6 +989,19 @@ struct WaitArgument {
 }
 
 #[derive(serde::Deserialize)]
+struct Commit {
+    revision: u64,
+}
+
+fn shown_view(passed: Option<Attachment>) -> Result<Arc<dyn crate::ui::ScriptView>, String> {
+    passed
+        .as_ref()
+        .and_then(|value| value.downcast_ref::<crate::ui::ViewHandle>())
+        .map(|handle| Arc::clone(&handle.0))
+        .ok_or_else(|| "a view is shown".to_owned())
+}
+
+#[derive(serde::Deserialize)]
 struct DocArgument {
     path: String,
     text: Option<String>,
@@ -1030,6 +1123,9 @@ pub fn resolve(base: &ResourceLocation, path: &str) -> Option<ResourceLocation> 
 
 pub struct RunScriptHandler {
     pub client: Client,
+    pub kinds: crate::ui::ViewKinds,
+    /// The store and `UiCtx` views are built with on the worker.
+    pub background_layout: Arc<editor::env::BackgroundLayout>,
 }
 
 impl imba::effect::EffectHandler<RunScriptEffect> for RunScriptHandler {
@@ -1039,21 +1135,46 @@ impl imba::effect::EffectHandler<RunScriptEffect> for RunScriptHandler {
             window,
             serial,
             cancelled,
+            events,
         } = effect;
         let client = Client {
             window,
+            run: Some((script.name.clone(), serial)),
             ..self.client.clone()
         };
+        let events = events.lock().expect("events").take();
+        let kinds = self.kinds.clone();
+        let background_layout = Arc::clone(&self.background_layout);
         let world = crate::run::ScriptCallbacks {
             call: Box::new({
                 let base = script.base.clone();
-                move |name, argument, attachment| {
+                move |name, argument, passed| {
                     let client = client.clone();
                     let base = base.clone();
                     Box::pin(
-                        async move { client.call(base.as_ref(), name, argument, attachment).await },
+                        async move { client.call(base.as_ref(), name, argument, passed).await },
                     )
                 }
+            }),
+            ui: Some(Box::new(move |name, argument, passed| {
+                let theme = background_layout.theme();
+                background_layout.with_ctx(|store, ui| {
+                    let cx = crate::ui::BuildContext {
+                        store,
+                        ui,
+                        theme: &theme,
+                    };
+                    kinds.call(&cx, name, argument, passed)
+                })
+            })),
+            next_event: events.map(|events| {
+                let events = Arc::new(tokio::sync::Mutex::new(events));
+                Box::new(move || {
+                    let events = Arc::clone(&events);
+                    Box::pin(async move { events.lock().await.recv().await })
+                        as crate::run::CallFuture<Option<crate::run::ScriptEvent>>
+                })
+                    as Box<dyn FnMut() -> crate::run::CallFuture<Option<crate::run::ScriptEvent>>>
             }),
             on_log: Box::new({
                 let poster = self.client.poster.clone();
@@ -1087,7 +1208,12 @@ impl imba::effect::EffectHandler<RunScriptEffect> for RunScriptHandler {
 /// The script runner as a plugin: the editor command, the
 /// `StartScript` command, the run effect, and the change count
 /// `next()` waits on.
-pub struct ScriptPlugin;
+#[derive(Default)]
+pub struct ScriptPlugin {
+    /// The kinds of view a script can build. A plugin that has a
+    /// view to offer registers it here before the app is built.
+    pub kinds: crate::ui::ViewKinds,
+}
 
 impl himark::plugin::Plugin for ScriptPlugin {
     fn enrichers(&self, enrichers: &mut ::editor::enrich::Enrichers) {
@@ -1103,7 +1229,10 @@ impl himark::plugin::Plugin for ScriptPlugin {
                 caller: app.effect_caller(),
                 changes,
                 window: None,
+                run: None,
             },
+            kinds: self.kinds.clone(),
+            background_layout: Arc::clone(app.background_layout()),
         });
         // Every batch that changed something counts; a quiet batch
         // (a script's own read among them) does not.

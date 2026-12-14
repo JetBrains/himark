@@ -18,6 +18,8 @@ pub enum Value {
     Json(serde_json::Value),
     Text(Arc<dyn TextModel>),
     Node(Arc<dyn Node>),
+    /// A value a script holds and passes back but cannot read.
+    Opaque(Arc<dyn std::any::Any + Send + Sync>),
 }
 
 impl Value {
@@ -31,6 +33,39 @@ impl Value {
 
     pub fn text(text: impl TextModel + 'static) -> Self {
         Value::Text(Arc::new(text))
+    }
+
+    pub fn opaque(value: impl std::any::Any + Send + Sync) -> Self {
+        Value::Opaque(Arc::new(value))
+    }
+}
+
+/// A record with a fixed set of fields.
+pub struct Fields(pub Vec<(&'static str, Value)>);
+
+impl Node for Fields {
+    fn keys(&self) -> Vec<&'static str> {
+        self.0.iter().map(|(key, _)| *key).collect()
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        self.0
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// A list of values.
+pub struct Items(pub Vec<Value>);
+
+impl Node for Items {
+    fn len(&self) -> Option<usize> {
+        Some(self.0.len())
+    }
+
+    fn at(&self, index: usize) -> Option<Value> {
+        self.0.get(index).cloned()
     }
 }
 
@@ -93,6 +128,7 @@ pub fn materialize(value: &Value) -> serde_json::Value {
     match value {
         Value::Json(value) => value.clone(),
         Value::Text(text) => text.value().into(),
+        Value::Opaque(_) => serde_json::Value::Null,
         Value::Node(node) => match node.len() {
             Some(len) => (0..len)
                 .filter_map(|index| node.at(index))

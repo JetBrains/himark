@@ -37,6 +37,18 @@ impl From<serde_json::Value> for Reply {
     }
 }
 
+/// The result of a synchronous view function.
+pub type UiResult = Result<hisnapshot::Value, String>;
+
+/// An event for one of the script's callbacks: the handler's id, the
+/// event's data, and the view as it is shown, with its revision.
+pub struct ScriptEvent {
+    pub handler: u32,
+    pub payload: serde_json::Value,
+    pub view: hisnapshot::Value,
+    pub revision: u64,
+}
+
 /// A reply, or an error message.
 pub type CallResult = Result<Reply, String>;
 
@@ -46,8 +58,18 @@ pub type CallResult = Result<Reply, String>;
 /// a value an earlier call returned. A `Reply::Reference` is read
 /// through synchronous accessor functions on the worker thread.
 pub struct ScriptCallbacks {
-    pub call:
-        Box<dyn FnMut(String, serde_json::Value, Option<Attachment>) -> CallFuture<CallResult>>,
+    pub call: Box<dyn FnMut(String, serde_json::Value, Vec<Attachment>) -> CallFuture<CallResult>>,
+
+    /// The synchronous view functions (`himark.ui`): build a view,
+    /// read or change one of its members. `None` when the client
+    /// shows no script views.
+    pub ui: Option<Box<dyn Fn(&str, serde_json::Value, Vec<Attachment>) -> UiResult>>,
+
+    /// Waits for the next event for one of the script's callbacks;
+    /// resolves to `None` when no more will come. A run that called
+    /// `ui.show` stays alive for these after its default export
+    /// returned.
+    pub next_event: Option<Box<dyn FnMut() -> CallFuture<Option<ScriptEvent>>>>,
 
     /// Called with each log line as the script logs it. The outcome
     /// also carries the last lines.
@@ -71,6 +93,8 @@ impl ScriptCallbacks {
                     "{name}: nothing answers calls in this run"
                 ))))
             }),
+            ui: None,
+            next_event: None,
             on_log: Box::new(|_| {}),
             cancelled: Arc::default(),
             workbench: false,
@@ -122,8 +146,8 @@ pub struct ScriptOutcome {
 struct QueuedCall {
     name: String,
     argument: String,
-    /// The id of the value passed with the call, if any.
-    value_id: Option<u32>,
+    /// The ids of the values passed with the call.
+    value_ids: Vec<u32>,
     resolve: Persistent<Function<'static>>,
     reject: Persistent<Function<'static>>,
 }
@@ -150,6 +174,8 @@ pub async fn run_script(
 ) -> ScriptOutcome {
     let ScriptCallbacks {
         mut call,
+        ui,
+        mut next_event,
         on_log,
         cancelled,
         workbench,
@@ -158,6 +184,7 @@ pub async fn run_script(
     let log: Rc<RefCell<LogBuffer>> = Rc::default();
     let queue: Rc<RefCell<Vec<QueuedCall>>> = Rc::default();
     let values: Rc<RefCell<ValueTable>> = Rc::default();
+    let alive: Rc<std::cell::Cell<bool>> = Rc::default();
 
     let runtime = match Runtime::new() {
         Ok(runtime) => runtime,
@@ -179,17 +206,20 @@ pub async fn run_script(
         Err(error) => return error_outcome(&log, format!("engine: {error}")),
     };
 
-    let env = serde_json::json!({ "workbench": workbench, "docs": docs }).to_string();
+    let env =
+        serde_json::json!({ "workbench": workbench, "docs": docs, "ui": ui.is_some() }).to_string();
     let staged: Result<
         (
             Persistent<Object<'static>>,
             Persistent<Promise<'static>>,
             Persistent<Object<'static>>,
+            Persistent<Function<'static>>,
         ),
         String,
     > = context.with(|ctx| {
-        let himark = himark_object(&ctx, &log, on_log, &queue, &values, env)
-            .map_err(|e| error_text(&ctx, e))?;
+        let (himark, dispatch) =
+            himark_object(&ctx, &log, on_log, &queue, &values, ui, &alive, env)
+                .map_err(|e| error_text(&ctx, e))?;
         let (module, evaluated) = Module::declare(ctx.clone(), name, source)
             .and_then(|module| module.eval())
             .map_err(|e| error_text(&ctx, e))?;
@@ -198,9 +228,10 @@ pub async fn run_script(
             Persistent::save(&ctx, himark),
             Persistent::save(&ctx, evaluated),
             Persistent::save(&ctx, namespace),
+            Persistent::save(&ctx, dispatch),
         ))
     });
-    let (himark, evaluated, namespace) = match staged {
+    let (himark, evaluated, namespace, dispatch) = match staged {
         Ok(staged) => staged,
         Err(error) => return error_outcome(&log, error),
     };
@@ -226,104 +257,160 @@ pub async fn run_script(
     };
 
     let mut running: Vec<RunningCall> = Vec::new();
+    // The default export's result, once it returned. The run goes on
+    // after that only while it waits for events.
+    let mut finished: Option<Option<serde_json::Value>> = None;
+    let mut event: Option<CallFuture<Option<ScriptEvent>>> = None;
+    let outcome = |log: &Rc<RefCell<LogBuffer>>, result| {
+        let log = log.take();
+        ScriptOutcome {
+            logged: log.logged,
+            log: log.lines.into(),
+            result,
+            error: None,
+        }
+    };
     loop {
         run_pending_jobs(&runtime);
-        let step = context.with(|ctx| {
-            let root = match root.clone().restore(&ctx) {
-                Ok(root) => root,
-                Err(error) => return Step::Done(Err(error.to_string())),
-            };
-            match root.state() {
-                rquickjs::promise::PromiseState::Resolved => Step::Done(result_of(&ctx, &root)),
-                rquickjs::promise::PromiseState::Rejected => {
-                    Step::Done(Err(rejection_text(&ctx, &root)))
-                }
-                rquickjs::promise::PromiseState::Pending => {
-                    Step::Calls(queue.borrow_mut().drain(..).collect())
-                }
-            }
-        });
-        match step {
-            Step::Done(Ok(result)) => {
-                let log = log.take();
-                return ScriptOutcome {
-                    logged: log.logged,
-                    log: log.lines.into(),
-                    result,
-                    error: None,
+        let step = match finished {
+            Some(_) => Step::Calls(queue.borrow_mut().drain(..).collect()),
+            None => context.with(|ctx| {
+                let root = match root.clone().restore(&ctx) {
+                    Ok(root) => root,
+                    Err(error) => return Step::Done(Err(error.to_string())),
                 };
+                match root.state() {
+                    rquickjs::promise::PromiseState::Resolved => Step::Done(result_of(&ctx, &root)),
+                    rquickjs::promise::PromiseState::Rejected => {
+                        Step::Done(Err(rejection_text(&ctx, &root)))
+                    }
+                    rquickjs::promise::PromiseState::Pending => {
+                        Step::Calls(queue.borrow_mut().drain(..).collect())
+                    }
+                }
+            }),
+        };
+        let calls = match step {
+            Step::Done(Ok(result)) => {
+                finished = Some(result);
+                queue.borrow_mut().drain(..).collect()
             }
             Step::Done(Err(error)) => return error_outcome(&log, error),
-            Step::Calls(calls) => {
-                for pending in calls {
-                    let argument =
-                        serde_json::from_str(&pending.argument).unwrap_or(serde_json::Value::Null);
-                    let attachment = pending
-                        .value_id
-                        .and_then(|id| values.borrow().entries.get(&id)?.1.clone());
-                    let future: CallFuture<CallResult> = match running.len() < MAX_CONCURRENT_CALLS
-                    {
-                        true => call(pending.name, argument, attachment),
-                        false => Box::pin(std::future::ready(Err(format!(
-                            "more than {MAX_CONCURRENT_CALLS} calls in flight"
-                        )))),
-                    };
-                    running.push(RunningCall {
-                        resolve: pending.resolve,
-                        reject: pending.reject,
-                        future,
-                    });
-                }
+            Step::Calls(calls) => calls,
+        };
+        for pending in calls {
+            let argument =
+                serde_json::from_str(&pending.argument).unwrap_or(serde_json::Value::Null);
+            let attachments = attachments_of(&values, &pending.value_ids);
+            let future: CallFuture<CallResult> = match running.len() < MAX_CONCURRENT_CALLS {
+                true => call(pending.name, argument, attachments),
+                false => Box::pin(std::future::ready(Err(format!(
+                    "more than {MAX_CONCURRENT_CALLS} calls in flight"
+                )))),
+            };
+            running.push(RunningCall {
+                resolve: pending.resolve,
+                reject: pending.reject,
+                future,
+            });
+        }
+        // A run that showed a view waits for its callbacks' events.
+        if event.is_none() && alive.get() {
+            event = next_event.as_mut().map(|next| next());
+        }
+        // The run ends when its default export returned and no event
+        // can come; calls still running then are dropped.
+        if event.is_none() {
+            if let Some(result) = finished.take() {
+                return outcome(&log, result);
+            }
+            if running.is_empty() {
+                return error_outcome(
+                    &log,
+                    "the script awaits something no call will answer".to_owned(),
+                );
             }
         }
-        if running.is_empty() {
-            return error_outcome(
-                &log,
-                "the script awaits something no call will answer".to_owned(),
-            );
+        // All running calls and the next event are polled together;
+        // the first to finish resumes the script.
+        enum Woke {
+            Call(usize, CallResult),
+            Event(Option<ScriptEvent>),
         }
-        // All running calls are polled together; the first to
-        // finish resumes the script.
-        let (index, answer) = std::future::poll_fn(|cx| {
+        let woke = std::future::poll_fn(|cx| {
             for (index, each) in running.iter_mut().enumerate() {
                 if let Poll::Ready(answer) = each.future.as_mut().poll(cx) {
-                    return Poll::Ready((index, answer));
+                    return Poll::Ready(Woke::Call(index, answer));
+                }
+            }
+            if let Some(next) = event.as_mut() {
+                if let Poll::Ready(next) = next.as_mut().poll(cx) {
+                    return Poll::Ready(Woke::Event(next));
                 }
             }
             Poll::Pending
         })
         .await;
-        let RunningCall {
-            resolve, reject, ..
-        } = running.swap_remove(index);
         if cancelled.load(Ordering::Relaxed) {
             return error_outcome(&log, "cancelled".to_owned());
         }
         *deadline.lock().expect("deadline") = Instant::now() + limits.compute;
-        let landed: Result<(), String> = context.with(|ctx| {
-            match answer {
-                Ok(reply) => {
-                    let encoded = match reply {
-                        Reply::Json(value) => {
-                            to_js(&ctx, &values, hisnapshot::Value::Json(value), None)
+        let landed: Result<(), String> = match woke {
+            Woke::Call(index, answer) => {
+                let RunningCall {
+                    resolve, reject, ..
+                } = running.swap_remove(index);
+                context.with(|ctx| {
+                    match answer {
+                        Ok(reply) => {
+                            let encoded = match reply {
+                                Reply::Json(value) => {
+                                    to_js(&ctx, &values, hisnapshot::Value::Json(value), None)
+                                }
+                                Reply::Reference { value, attachment } => {
+                                    to_js(&ctx, &values, value, attachment)
+                                }
+                            };
+                            let encoded = encoded.map_err(|e| error_text(&ctx, e))?;
+                            resolve
+                                .restore(&ctx)
+                                .map_err(|e| e.to_string())?
+                                .call::<_, ()>((encoded,))
                         }
-                        Reply::Reference { value, attachment } => {
-                            to_js(&ctx, &values, value, attachment)
-                        }
-                    };
-                    let encoded = encoded.map_err(|e| error_text(&ctx, e))?;
-                    resolve
+                        Err(refusal) => reject
+                            .restore(&ctx)
+                            .map_err(|e| e.to_string())?
+                            .call::<_, ()>((refusal,)),
+                    }
+                    .map_err(|e| error_text(&ctx, e))
+                })
+            }
+            Woke::Event(None) => {
+                // No more events will come: the run ends when its
+                // running calls do.
+                event = None;
+                next_event = None;
+                Ok(())
+            }
+            Woke::Event(Some(next)) => {
+                event = None;
+                context.with(|ctx| {
+                    let view =
+                        to_js(&ctx, &values, next.view, None).map_err(|e| error_text(&ctx, e))?;
+                    dispatch
+                        .clone()
                         .restore(&ctx)
                         .map_err(|e| e.to_string())?
-                        .call::<_, ()>((encoded,))
-                }
-                Err(refusal) => reject
-                    .restore(&ctx)
-                    .map_err(|e| e.to_string())?
-                    .call::<_, ()>((refusal,)),
+                        .call::<_, ()>((
+                            next.handler,
+                            next.payload.to_string(),
+                            view,
+                            next.revision as f64,
+                        ))
+                        .map_err(|e| error_text(&ctx, e))
+                })
             }
-            .map_err(|e| error_text(&ctx, e))
-        });
+        };
         if let Err(error) = landed {
             return error_outcome(&log, error);
         }
@@ -394,6 +481,7 @@ fn to_js<'js>(
                 0,
                 match in_place {
                     hisnapshot::Value::Text(_) => 2,
+                    hisnapshot::Value::Opaque(_) => 3,
                     _ => 1,
                 },
             )?;
@@ -402,6 +490,19 @@ fn to_js<'js>(
         }
     }
     Ok(encoded.into_value())
+}
+
+/// What a call receives for each value passed to it: the value's
+/// attachment, or the value itself when it is opaque.
+fn attachments_of(values: &Rc<RefCell<ValueTable>>, ids: &[u32]) -> Vec<Attachment> {
+    let values = values.borrow();
+    ids.iter()
+        .filter_map(|id| match values.entries.get(id)? {
+            (_, Some(attachment)) => Some(Arc::clone(attachment)),
+            (hisnapshot::Value::Opaque(value), None) => Some(Arc::clone(value)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Install the synchronous accessor functions. Each reads one member
@@ -551,8 +652,10 @@ fn himark_object<'js>(
     on_log: Box<dyn FnMut(&str)>,
     queue: &Rc<RefCell<Vec<QueuedCall>>>,
     values: &Rc<RefCell<ValueTable>>,
+    ui: Option<Box<dyn Fn(&str, serde_json::Value, Vec<Attachment>) -> UiResult>>,
+    alive: &Rc<std::cell::Cell<bool>>,
     env: String,
-) -> rquickjs::Result<Object<'js>> {
+) -> rquickjs::Result<(Object<'js>, Function<'js>)> {
     let globals = ctx.globals();
     globals.set("__log", {
         let log = Rc::clone(log);
@@ -569,13 +672,13 @@ fn himark_object<'js>(
             move |ctx: Ctx<'js>,
                   name: String,
                   argument: String,
-                  value_id: rquickjs::function::Opt<u32>|
+                  value_ids: rquickjs::function::Opt<Vec<u32>>|
                   -> rquickjs::Result<Promise<'js>> {
                 let (promise, resolve, reject) = Promise::new(&ctx)?;
                 queue.borrow_mut().push(QueuedCall {
                     name,
                     argument,
-                    value_id: value_id.0,
+                    value_ids: value_ids.0.unwrap_or_default(),
                     resolve: Persistent::save(&ctx, resolve),
                     reject: Persistent::save(&ctx, reject),
                 });
@@ -583,12 +686,44 @@ fn himark_object<'js>(
             },
         )?
     })?;
+    // A synchronous view function: the result is converted like a
+    // call's, an error is thrown.
+    globals.set("__ui", {
+        let values = Rc::clone(values);
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>,
+                  name: String,
+                  argument: String,
+                  value_ids: rquickjs::function::Opt<Vec<u32>>|
+                  -> rquickjs::Result<Value<'js>> {
+                let Some(ui) = &ui else {
+                    return Err(rquickjs::Exception::throw_message(
+                        &ctx,
+                        "this client shows no script views",
+                    ));
+                };
+                let argument = serde_json::from_str(&argument).unwrap_or(serde_json::Value::Null);
+                let attachments = attachments_of(&values, &value_ids.0.unwrap_or_default());
+                match ui(&name, argument, attachments) {
+                    Ok(value) => to_js(&ctx, &values, value, None),
+                    Err(error) => Err(rquickjs::Exception::throw_message(&ctx, &error)),
+                }
+            },
+        )?
+    })?;
+    globals.set("__keep_alive", {
+        let alive = Rc::clone(alive);
+        Function::new(ctx.clone(), move || alive.set(true))?
+    })?;
     globals.set("__env", env)?;
     install_accessors(ctx, values)?;
     ctx.eval::<(), _>(PRELUDE)?;
     let himark: Object = globals.get("__himark")?;
     globals.remove("__himark")?;
-    Ok(himark)
+    let dispatch: Function = globals.get("__dispatch")?;
+    globals.remove("__dispatch")?;
+    Ok((himark, dispatch))
 }
 
 fn error_text(ctx: &Ctx<'_>, error: rquickjs::Error) -> String {
@@ -790,7 +925,9 @@ mod tests {
         ScriptCallbacks {
             call: Box::new(move |_, _, attachment| {
                 seen.borrow_mut().push(
-                    attachment.and_then(|attachment| attachment.downcast_ref::<usize>().copied()),
+                    attachment
+                        .first()
+                        .and_then(|attachment| attachment.downcast_ref::<usize>().copied()),
                 );
                 calls += 1;
                 let reply = Reply::Reference {
@@ -1232,6 +1369,110 @@ mod tests {
             run(probe, ScriptCallbacks::disconnected(), Limits::default()).log,
             vec!["undefined"],
             "the second run started from zero"
+        );
+    }
+
+    /// A callback's result computed from a view that is no longer
+    /// shown is not committed: the callback is called again with the
+    /// current view, and its effects run once, after the commit.
+    #[test]
+    fn a_callback_is_called_again_until_its_view_is_current() {
+        let text = |value: &Attachment| value.downcast_ref::<String>().cloned().unwrap_or_default();
+        let commits: Rc<RefCell<Vec<(u64, String)>>> = Rc::default();
+        let events = Rc::new(RefCell::new(std::collections::VecDeque::from([
+            ScriptEvent {
+                handler: 1,
+                payload: serde_json::json!({ "n": 1 }),
+                view: hisnapshot::Value::opaque("shown".to_owned()),
+                revision: 7,
+            },
+        ])));
+        let outcome = run(
+            r#"export default async function (himark) {
+                let clicks = 0;
+                const button = himark.ui.button("go", (event, view) => {
+                    himark.log("callback " + event.n);
+                    try { himark.hosts(); } catch (error) { himark.log("blocked"); }
+                    effect(() => { clicks += 1; himark.log("effect " + clicks); });
+                    return view.with("label", "pressed");
+                });
+                await himark.ui.show(button);
+                return "shown";
+            }"#,
+            ScriptCallbacks {
+                call: Box::new({
+                    let commits = Rc::clone(&commits);
+                    move |name, argument, passed| {
+                        let reply = match name.as_str() {
+                            "ui.commit" => {
+                                let revision = argument["revision"].as_u64().unwrap_or_default();
+                                commits
+                                    .borrow_mut()
+                                    .push((revision, passed.first().map(text).unwrap_or_default()));
+                                match revision {
+                                    7 => Reply::Reference {
+                                        value: hisnapshot::Value::node(hisnapshot::Fields(vec![
+                                            ("accepted", hisnapshot::Value::json(false)),
+                                            ("view", hisnapshot::Value::opaque("fresh".to_owned())),
+                                            ("revision", hisnapshot::Value::json(8)),
+                                        ])),
+                                        attachment: None,
+                                    },
+                                    _ => Reply::Json(serde_json::json!({ "accepted": true })),
+                                }
+                            }
+                            _ => Reply::Json(serde_json::Value::Null),
+                        };
+                        Box::pin(std::future::ready(Ok(reply)))
+                    }
+                }),
+                ui: Some(Box::new(move |name, argument, passed| {
+                    Ok(hisnapshot::Value::opaque(match name {
+                        "with" => format!(
+                            "{} with {}",
+                            passed.first().map(text).unwrap_or_default(),
+                            argument["value"]
+                        ),
+                        _ => argument.to_string(),
+                    }))
+                })),
+                next_event: Some(Box::new(move || {
+                    let next = events.borrow_mut().pop_front();
+                    Box::pin(std::future::ready(next))
+                })),
+                ..ScriptCallbacks::disconnected()
+            },
+            Limits::default(),
+        );
+        assert_eq!(outcome.error, None, "log: {:?}", outcome.log);
+        assert_eq!(outcome.result, Some(serde_json::json!("shown")));
+        assert_eq!(
+            outcome.log,
+            ["callback 1", "blocked", "callback 1", "blocked", "effect 1"]
+        );
+        assert_eq!(
+            *commits.borrow(),
+            [
+                (7, "shown with \"pressed\"".to_owned()),
+                (8, "fresh with \"pressed\"".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn effect_outside_a_callback_is_an_error() {
+        let outcome = run(
+            "export default async function () { effect(() => {}); }",
+            ScriptCallbacks::disconnected(),
+            Limits::default(),
+        );
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("inside a callback")),
+            "error: {:?}",
+            outcome.error
         );
     }
 }

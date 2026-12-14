@@ -17,5 +17,10 @@ window's session. Documents a script writes land next to the script.
 | `second-opinion.js` | Has a fresh chat critique the last answer and sends the critique back to the first chat. | yes |
 | `ask-everywhere.js` | Asks every connected host one question in parallel, each in a new session, and collects the answers. | yes |
 
+`counter.js` builds UI (docs/scripting-ui.md): a count and a button
+under its fence. It shows only when run as a fence;
+`a_script_shows_a_view_whose_button_calls_it_back` in
+`himark-tests/tests/shell/script_fence.rs` runs it in a chat.
+
 `the_example_scripts_run` in `himark-tests/tests/shell/scripts.rs`
 runs each of them against a scripted host.

@@ -413,6 +413,13 @@ A chat's transcript needs no helper: it is `(await chat.read()).turns`.
 `(await (await himark.here()).newChat()).ask(prompt)`, and
 `vcs.changes()` is `(await himark.here()).changes()`.
 
+## Views
+
+`himark.ui` builds views and shows one under the script's fence;
+`effect()` is the only place a callback may write from. The design and
+what is built are in docs/scripting-ui.md, the types in
+`hiscript/himark.d.ts`.
+
 ## Reading and waiting
 
 - **A read captures; the script walks.** The store is persistent, so

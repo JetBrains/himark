@@ -460,7 +460,9 @@ impl BeforeCommand {
         }
     }
 
-    fn passive_editor(command: &crate::editor_view::EditorCommand) -> bool {
+    /// Whether an editor's command is its own upkeep (a repair, a
+    /// reparse, a new theme) and not the user's doing.
+    pub fn passive_editor(command: &crate::editor_view::EditorCommand) -> bool {
         use crate::editor_view::EditorCommand;
         matches!(
             command,
