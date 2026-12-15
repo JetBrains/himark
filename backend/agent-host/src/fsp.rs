@@ -32,9 +32,11 @@ const RESPAWN_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
 
 // ------------------------------------------------------------- discovery
 
-/// The discovery ladder (docs/file-search.md §5): env override, a
+/// The host's own discovery (docs/file-search.md §5): env override, a
 /// sibling of the running binary, PATH, then the sibling checkout's
-/// build output — both profiles probed, the newer build wins.
+/// build output — both profiles probed, the newer build wins. It is
+/// the last step of the ladder: the answer of the Code Engine Host
+/// comes first (`ladder`).
 pub(crate) fn discover_binary() -> Option<String> {
     if std::env::var("HIMARK_FSP").is_ok_and(|flag| flag == "0") {
         return None;
@@ -153,10 +155,127 @@ struct EngineState {
     last_spawn: Option<std::time::Instant>,
     stillborn: u32,
     demoted: bool,
+    /// What the Code Engine Host said of the search server.
+    ceh: CehSearch,
+    /// The shared daemon answered the dial and died before the
+    /// handshake: the ladder skips it until CEH answers again.
+    daemon_refused: bool,
+}
+
+/// The answer of the Code Engine Host about the search server
+/// (docs/file-search.md §5). `Pending` holds the first connection
+/// back: a private server that starts before the answer lands would
+/// index beside the shared daemon.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CehSearch {
+    Pending,
+    Known(crate::ceh::SearchAnswer),
+}
+
+impl CehSearch {
+    /// No Code Engine Host on this machine: nothing to wait for.
+    pub(crate) fn absent() -> CehSearch {
+        CehSearch::Known(crate::ceh::SearchAnswer::default())
+    }
+}
+
+/// One way to a search server, a step of the ladder.
+#[derive(Clone, Debug, PartialEq)]
+enum Peer {
+    /// The shared daemon of idecli: himark dials its socket and never
+    /// starts it.
+    Daemon(PathBuf),
+    /// A private server on stdio, started from this command.
+    Child(String),
+}
+
+/// The write half of a daemon connection. Its drop closes the socket
+/// in both directions, so the reader thread, which holds a clone,
+/// ends too. A private server needs no such step: it exits when its
+/// stdin closes.
+struct DaemonWriter(std::os::unix::net::UnixStream);
+
+impl Write for DaemonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for DaemonWriter {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// The byte streams of a connection, whichever peer gave them.
+struct Transport {
+    writer: Box<dyn Write + Send>,
+    reader: Box<dyn std::io::Read + Send>,
+}
+
+impl Peer {
+    fn open(&self, data_dir: &Path) -> Option<Transport> {
+        match self {
+            Peer::Daemon(socket) => {
+                let stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
+                let reader = stream.try_clone().ok()?;
+                Some(Transport {
+                    writer: Box::new(DaemonWriter(stream)),
+                    reader: Box::new(reader),
+                })
+            }
+            Peer::Child(command) => {
+                let _ = std::fs::create_dir_all(data_dir);
+                // The command may carry an interpreter ("python3
+                // stub.py"), as language-server commands do.
+                let mut parts = command.split_whitespace();
+                let mut child = std::process::Command::new(parts.next()?)
+                    .args(parts)
+                    .env("FSP_DATA_DIR", data_dir)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .ok()?;
+                let stdin = child.stdin.take()?;
+                let stdout = child.stdout.take()?;
+                std::thread::spawn(move || {
+                    let _ = child.wait(); // reap; the child exits on stdin EOF
+                });
+                Some(Transport {
+                    writer: Box::new(stdin),
+                    reader: Box::new(stdout),
+                })
+            }
+        }
+    }
+}
+
+/// The ladder: the shared daemon that CEH names, the `fsp-server` of
+/// the tools bundle of CEH, then the binary of the host's own
+/// discovery.
+fn ladder(state: &EngineState, binary: Option<&str>) -> Vec<Peer> {
+    let known = match &state.ceh {
+        CehSearch::Known(answer) => Some(answer),
+        CehSearch::Pending => None,
+    };
+    let daemon = known
+        .and_then(|answer| answer.daemon.clone())
+        .filter(|_| !state.daemon_refused)
+        .map(Peer::Daemon);
+    let bundled = known
+        .and_then(|answer| answer.binary.clone())
+        .map(Peer::Child);
+    let own = binary.map(|command| Peer::Child(command.to_owned()));
+    daemon.into_iter().chain(bundled).chain(own).collect()
 }
 
 pub(crate) struct Engine {
-    binary: String,
+    binary: Option<String>,
     data_dir: PathBuf,
     overlay_source: OverlaySource,
     /// The swap latch — never a region to think inside.
@@ -165,9 +284,10 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn new(
-        binary: String,
+        binary: Option<String>,
         data_dir: PathBuf,
         overlay_source: OverlaySource,
+        ceh: CehSearch,
     ) -> Arc<Engine> {
         Arc::new(Engine {
             binary,
@@ -180,8 +300,24 @@ impl Engine {
                 last_spawn: None,
                 stillborn: 0,
                 demoted: false,
+                ceh,
+                daemon_refused: false,
             })),
         })
+    }
+
+    /// The Code Engine Host answered. The ladder starts over: a
+    /// refused daemon gets a new dial, and a private server leaves
+    /// for a daemon that CEH names now.
+    pub(crate) fn learn(&self, answer: crate::ceh::SearchAnswer) {
+        self.update(|state| {
+            let private = live(state).is_some_and(|held| !matches!(held.peer, Peer::Daemon(_)));
+            if answer.daemon.is_some() && private {
+                state.connection = None;
+            }
+            state.ceh = CehSearch::Known(answer);
+            state.daemon_refused = false;
+        });
     }
 
     fn snapshot(&self) -> Arc<EngineState> {
@@ -204,8 +340,13 @@ impl Engine {
         result
     }
 
+    /// Whether the engine serves: not demoted, and with a way to a
+    /// server, known or still asked for.
     pub(crate) fn available(&self) -> bool {
-        !self.snapshot().demoted
+        let state = self.snapshot();
+        !state.demoted
+            && (state.ceh == CehSearch::Pending
+                || !ladder(&state, self.binary.as_deref()).is_empty())
     }
 
     /// Reconcile the folder set from session lifecycle. The diff rides
@@ -244,7 +385,7 @@ impl Engine {
     pub(crate) fn ensure(self: &Arc<Self>) -> Option<Arc<Connection>> {
         {
             let state = self.snapshot();
-            if state.demoted {
+            if state.demoted || state.ceh == CehSearch::Pending {
                 return None;
             }
             if let Some(connection) = live(&state) {
@@ -278,7 +419,7 @@ impl Engine {
             }
             None => {
                 state.last_spawn = Some(std::time::Instant::now());
-                count_stillborn(state, &self.binary);
+                count_stillborn(state);
                 None
             }
         })
@@ -488,12 +629,12 @@ fn live(state: &EngineState) -> Option<Arc<Connection>> {
         .cloned()
 }
 
-fn count_stillborn(state: &mut EngineState, binary: &str) {
+fn count_stillborn(state: &mut EngineState) {
     state.stillborn += 1;
     if state.stillborn >= DEMOTE_AFTER && !state.demoted {
         state.demoted = true;
         eprintln!(
-            "[fsp] {} stillborn spawns of {binary} — demoting to the naive search engine for this host's lifetime",
+            "[fsp] {} stillborn search servers — demoting to the naive search engine for this host's lifetime",
             state.stillborn
         );
     }
@@ -553,6 +694,8 @@ enum Out {
 }
 
 pub(crate) struct Connection {
+    /// The step of the ladder that gave this connection.
+    peer: Peer,
     out: std::sync::mpsc::Sender<Out>,
     next_id: AtomicI64,
     /// The in-flight table — the one live-mutable end, held only for
@@ -563,7 +706,9 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    /// Spawns the server, writes `initialize` (current folders), queues
+    /// Opens the first peer of the ladder that answers: a dial of the
+    /// shared daemon, else a private server. Writes `initialize`
+    /// (current folders), queues
     /// the overlay replay behind the handshake, and starts the writer,
     /// reaper and reader threads. Answers the connection and the
     /// replayed overlay versions.
@@ -572,23 +717,18 @@ impl Connection {
         folders: &[PathBuf],
         overlays: &[(String, String)],
     ) -> Option<(Arc<Connection>, rpds::HashTrieMapSync<String, i64>)> {
-        let _ = std::fs::create_dir_all(&engine.data_dir);
-        // The command may carry an interpreter ("python3 stub.py"), as
-        // language-server commands do.
-        let mut parts = engine.binary.split_whitespace();
-        let mut child = std::process::Command::new(parts.next()?)
-            .args(parts)
-            .env("FSP_DATA_DIR", &engine.data_dir)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut stdin = child.stdin.take()?;
-        let stdout = child.stdout.take()?;
-        std::thread::spawn(move || {
-            let _ = child.wait(); // reap; the child exits on stdin EOF
-        });
+        // The first step of the ladder that opens wins.
+        let (peer, transport) = ladder(&engine.snapshot(), engine.binary.as_deref())
+            .into_iter()
+            .find_map(|peer| {
+                peer.open(&engine.data_dir)
+                    .map(|transport| (peer, transport))
+            })?;
+        eprintln!("[fsp] search server: {peer:?}");
+        let Transport {
+            writer: mut stdin,
+            reader: stdout,
+        } = transport;
 
         // The handshake bypasses the writer's buffering; everything
         // else queues behind `Ready`.
@@ -635,6 +775,7 @@ impl Connection {
             .ok()?;
 
         let connection = Arc::new(Connection {
+            peer,
             out,
             next_id: AtomicI64::new(INIT_ID + 1),
             callers: Mutex::new(std::collections::HashMap::new()),
@@ -771,7 +912,7 @@ impl Connection {
 fn reader_loop(
     connection: &Arc<Connection>,
     engine: std::sync::Weak<Engine>,
-    stdout: std::process::ChildStdout,
+    stdout: Box<dyn std::io::Read + Send>,
 ) {
     let mut reader = BufReader::new(stdout);
     let mut ready = false;
@@ -841,9 +982,14 @@ fn reader_loop(
     for caller in drained {
         let _ = caller.answer.send(Answer::Gone);
     }
+    // A daemon that dies before the handshake is skipped, not
+    // counted: the private server is the next step of the ladder.
     if !ready {
         if let Some(engine) = engine.upgrade() {
-            engine.update(|state| count_stillborn(state, &engine.binary));
+            engine.update(|state| match connection.peer {
+                Peer::Daemon(_) => state.daemon_refused = true,
+                Peer::Child(_) => count_stillborn(state),
+            });
         }
     }
 }
@@ -1169,12 +1315,57 @@ mod tests {
         assert_eq!(map_symbol(&bare, true).expect("maps").context, "getLayer");
     }
 
+    /// The ladder: the daemon of CEH, the binary of CEH, the binary
+    /// of the host. A refused daemon leaves it, and a new answer of
+    /// CEH brings it back.
+    #[test]
+    fn the_ladder_starts_at_the_answer_of_ceh() {
+        let engine = Engine::new(
+            Some("own".to_owned()),
+            std::env::temp_dir().join("fsp-none"),
+            Arc::new(Vec::new),
+            CehSearch::Pending,
+        );
+        let steps = |engine: &Engine| ladder(&engine.snapshot(), engine.binary.as_deref());
+        let own = Peer::Child("own".to_owned());
+        assert_eq!(steps(&engine), vec![own.clone()]);
+        assert!(engine.ensure().is_none(), "no server before CEH answers");
+        assert!(engine.available());
+
+        let answer = crate::ceh::SearchAnswer {
+            daemon: Some(PathBuf::from("/s/daemon.sock")),
+            binary: Some("bundled".to_owned()),
+        };
+        engine.learn(answer.clone());
+        let daemon = Peer::Daemon(PathBuf::from("/s/daemon.sock"));
+        let bundled = Peer::Child("bundled".to_owned());
+        assert_eq!(
+            steps(&engine),
+            vec![daemon.clone(), bundled.clone(), own.clone()]
+        );
+
+        engine.update(|state| state.daemon_refused = true);
+        assert_eq!(steps(&engine), vec![bundled.clone(), own.clone()]);
+        engine.learn(answer);
+        assert_eq!(steps(&engine), vec![daemon, bundled, own]);
+
+        // An engine with no way to a server does not serve.
+        let none = Engine::new(
+            None,
+            std::env::temp_dir().join("fsp-none"),
+            Arc::new(Vec::new),
+            CehSearch::absent(),
+        );
+        assert!(!none.available());
+    }
+
     #[test]
     fn folder_reconciliation() {
         let engine = Engine::new(
-            "false".to_owned(),
+            Some("false".to_owned()),
             std::env::temp_dir().join("fsp-none"),
             Arc::new(Vec::new),
+            CehSearch::absent(),
         );
         let a = PathBuf::from("/w/a");
         let b = PathBuf::from("/w/b");

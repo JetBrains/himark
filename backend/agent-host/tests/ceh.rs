@@ -107,6 +107,9 @@ struct StubCeh {
     endpoint: std::path::PathBuf,
     set: Arc<std::sync::Mutex<Value>>,
     reports: Arc<std::sync::Mutex<Vec<Value>>>,
+    /// The answer of `GET /v1/search/daemon`; `Null` answers as a
+    /// host below the level of the route does.
+    search: Arc<std::sync::Mutex<Value>>,
 }
 
 impl StubCeh {
@@ -119,13 +122,17 @@ impl StubCeh {
         let kept = Arc::clone(&reports);
         let set = Arc::new(std::sync::Mutex::new(set));
         let answered = Arc::clone(&set);
+        let search = Arc::new(std::sync::Mutex::new(Value::Null));
+        let searched = Arc::clone(&search);
         tokio::spawn(async move {
             let set = answered;
             while let Ok((stream, _)) = listener.accept().await {
                 let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
+                let searched = Arc::clone(&searched);
                 let service = hyper::service::service_fn(
                     move |request: hyper::Request<hyper::body::Incoming>| {
                         let (root, set, kept) = (root.clone(), set.clone(), Arc::clone(&kept));
+                        let searched = Arc::clone(&searched);
                         async move {
                             let method = request.method().as_str().to_owned();
                             let path = request.uri().path().to_owned();
@@ -157,6 +164,11 @@ impl StubCeh {
                                 "code": "not-found", "message": "no .idecli project configuration governs it",
                                 "details": {"reason": "not-configured", "path": body["path"]}}),
                                 ),
+                                ("GET", "/v1/search/daemon")
+                                    if !searched.lock().expect("search").is_null() =>
+                                {
+                                    (200, searched.lock().expect("search").clone())
+                                }
                                 ("POST", path) if path.ends_with("/reports") => {
                                     kept.lock().expect("reports").push(body);
                                     (200, Value::Null)
@@ -189,6 +201,7 @@ impl StubCeh {
             endpoint,
             set,
             reports,
+            search,
         }
     }
 
@@ -613,5 +626,94 @@ async fn the_intellij_server_of_a_configured_root_answers() {
         capabilities["capabilities"]["hoverProvider"].is_boolean()
             || capabilities["capabilities"]["hoverProvider"].is_object(),
         "{capabilities}"
+    );
+}
+
+/// A search daemon on a Unix socket: every connection gets a fake FSP
+/// server of its own on the socket. Answers the count of connections.
+fn fake_search_daemon(
+    dir: &std::path::Path,
+    socket: &std::path::Path,
+) -> Arc<std::sync::atomic::AtomicUsize> {
+    let listener = std::os::unix::net::UnixListener::bind(socket).expect("bind");
+    let command = agent_host::testing::fake_fsp_command(dir);
+    let dialed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&dialed);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let read = std::os::fd::OwnedFd::from(stream.try_clone().expect("clone"));
+            let write = std::os::fd::OwnedFd::from(stream);
+            let mut parts = command.split_whitespace();
+            let mut child = std::process::Command::new(parts.next().expect("command"))
+                .args(parts)
+                .stdin(std::process::Stdio::from(read))
+                .stdout(std::process::Stdio::from(write))
+                .spawn()
+                .expect("fake fsp");
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    });
+    dialed
+}
+
+/// The host has no `fsp-server` of its own. CEH names the socket of
+/// the shared daemon, and the engine dials it: the daemon gets the
+/// `initialize` with the folder of the session, and no private server
+/// starts.
+#[tokio::test]
+async fn the_search_engine_dials_the_daemon_that_ceh_names() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("ws");
+    std::fs::create_dir_all(root.join(".git")).expect("mkdir");
+    let root = root.canonicalize().expect("canonical");
+    let socket = dir.path().join("daemon.sock");
+    let dialed = fake_search_daemon(dir.path(), &socket);
+
+    let stub = StubCeh::start(dir.path(), root.display().to_string(), Value::Null);
+    *stub.search.lock().expect("search") = json!({
+        "transport": "unix", "address": socket, "dataDir": dir.path().join("shared")});
+    let host = agent_host::server::Host::new(host_config(
+        dir.path(),
+        agent_host::ceh::CehConfig {
+            binary: None,
+            state_dir: dir.path().to_path_buf(),
+            endpoint: stub.endpoint.clone(),
+        },
+    ));
+    let mut client = Client::connect(host).await;
+    open_session(&mut client, &root).await;
+
+    let folder = format!("file://{}", root.display());
+    let mut initialized = false;
+    for _ in 0..200 {
+        initialized = agent_host::testing::fsp_log(dir.path())
+            .iter()
+            .any(|message| {
+                message["method"] == "initialize"
+                    && message["params"]["searchFolders"]
+                        .as_array()
+                        .is_some_and(|folders| folders.iter().any(|entry| entry["uri"] == folder))
+            });
+        if initialized {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        initialized,
+        "the daemon got no initialize with the folder: {:?}",
+        agent_host::testing::fsp_log(dir.path())
+    );
+    assert_eq!(
+        dialed.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "one dial of the daemon"
+    );
+    assert!(
+        !dir.path().join("fsp").exists(),
+        "no private server made its data directory"
     );
 }

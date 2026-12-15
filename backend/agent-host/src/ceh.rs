@@ -253,6 +253,44 @@ impl LaunchEntry {
     }
 }
 
+// -------------------------------------------------------------- search
+
+/// The tools service of idecli in the registry of CEH, and the
+/// workspace that every client of it attaches with
+/// (`code-engine/ceh/client/tools.go`). Its bundle holds the
+/// `fsp-server` that idecli runs as the shared daemon.
+const TOOLS_SERVICE: &str = "com.jetbrains.idecli-tools";
+const TOOLS_WORKSPACE: &str = "idecli-tools";
+
+/// What the Code Engine Host says of the search server
+/// (docs/file-search.md §5).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SearchAnswer {
+    /// The socket of the shared daemon of idecli
+    /// (`GET /v1/search/daemon`). CEH names it whether a daemon runs
+    /// or not: the dial tells.
+    pub daemon: Option<PathBuf>,
+    /// The `fsp-server` of the installed tools bundle
+    /// (`bundleDirectories` of `GET /v1/services`).
+    pub binary: Option<String>,
+}
+
+/// The `fsp-server` of the tools bundle in a services answer: the
+/// version that serves, else the default one.
+fn tools_fsp_server(services: &Value) -> Option<String> {
+    let tools = services["services"]
+        .as_array()?
+        .iter()
+        .find(|service| service["id"] == TOOLS_SERVICE)?;
+    let version = tools["serving"]["version"]
+        .as_str()
+        .or_else(|| tools["default"].as_str())?;
+    let binary = PathBuf::from(tools["bundleDirectories"][version].as_str()?)
+        .join("bin")
+        .join("fsp-server");
+    crate::claude::is_executable(&binary).then(|| binary.to_string_lossy().into_owned())
+}
+
 // -------------------------------------------------------------- client
 
 /// One answer of the control protocol: the status and the JSON body
@@ -596,6 +634,43 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    /// What CEH knows of the search server. Best effort: a host that
+    /// does not answer, or one below the level of the route, names
+    /// nothing, and the caller uses its own discovery.
+    pub(crate) async fn search(self: &Arc<Self>) -> SearchAnswer {
+        match self.open_session().await {
+            Err(message) => {
+                tracing::warn!(target: "ahp_host", %message, "ceh search discovery");
+                SearchAnswer::default()
+            }
+            Ok(session) => {
+                let token = Some(session.token.as_str());
+                let daemon = self
+                    .request("GET", "/v1/search/daemon", token, None)
+                    .await
+                    .ok()
+                    .filter(|answer| answer.status == 200)
+                    .filter(|answer| answer.body["transport"] == "unix")
+                    .and_then(|answer| answer.body["address"].as_str().map(PathBuf::from));
+                let services = self
+                    .request(
+                        "GET",
+                        &format!("/v1/services?workspace={TOOLS_WORKSPACE}"),
+                        token,
+                        None,
+                    )
+                    .await
+                    .ok()
+                    .filter(|answer| answer.status == 200);
+                self.close_session(session).await;
+                SearchAnswer {
+                    daemon,
+                    binary: services.and_then(|answer| tools_fsp_server(&answer.body)),
+                }
+            }
+        }
     }
 
     /// Best effort: a failed report is logged and changes nothing.
@@ -1099,6 +1174,55 @@ fn glob_matches(glob: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `fsp-server` of the tools bundle: the serving version
+    /// first, else the default one, and only an executable file.
+    #[test]
+    fn the_tools_bundle_names_the_fsp_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bundle = |version: &str| dir.path().join(version).join("bundle");
+        for version in ["1.0.0", "2.0.0"] {
+            let bin = bundle(version).join("bin");
+            std::fs::create_dir_all(&bin).expect("mkdir");
+            std::fs::write(bin.join("fsp-server"), "").expect("write");
+        }
+        let executable = |version: &str| {
+            std::fs::set_permissions(
+                bundle(version).join("bin/fsp-server"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .expect("chmod")
+        };
+        let services = |serving: Value| {
+            json!({"services": [
+                {"id": "com.jetbrains.other", "default": "9.0.0", "bundleDirectories": {}},
+                {"id": TOOLS_SERVICE, "default": "2.0.0", "serving": serving,
+                 "bundleDirectories": {"1.0.0": bundle("1.0.0"), "2.0.0": bundle("2.0.0")}},
+            ]})
+        };
+        let path = |version: &str| {
+            Some(
+                bundle(version)
+                    .join("bin/fsp-server")
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        assert_eq!(
+            tools_fsp_server(&services(Value::Null)),
+            None,
+            "not executable"
+        );
+        executable("1.0.0");
+        executable("2.0.0");
+        assert_eq!(tools_fsp_server(&services(Value::Null)), path("2.0.0"));
+        assert_eq!(
+            tools_fsp_server(&services(json!({"version": "1.0.0", "runId": "r1"}))),
+            path("1.0.0")
+        );
+        assert_eq!(tools_fsp_server(&json!({"services": []})), None);
+    }
 
     fn set() -> LaunchSet {
         serde_json::from_value(json!({

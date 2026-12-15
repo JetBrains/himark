@@ -132,7 +132,36 @@ exists; stdio pins the binary per spawn and removes socket
 discovery, daemon liveness, and client/daemon version skew from the
 failure table.
 
-**Discovery**: `$HIMARK_FSP_BIN`, then a sibling of the daemon
+**The Code Engine Host comes first** (2026-12-15). idecli runs one
+shared `fsp-server` daemon per machine. A private server beside it
+indexes the same tree a second time. So the engine asks CEH before
+it uses its own discovery (`Client::search`, `ceh.rs`):
+
+- `GET /v1/search/daemon` (API level 12) names the socket of the
+  shared daemon. CEH names it whether a daemon runs or not. The
+  engine dials it. A refused dial means that no daemon runs.
+- `GET /v1/services` names the bundle of the tools service
+  `com.jetbrains.idecli-tools`. Its `bin/fsp-server` is the binary
+  of a private server.
+
+The ladder of a connection (`ladder`, `fsp.rs`) has three steps: the
+dial of the daemon, a private stdio child from the binary of CEH,
+then a private child from the host's own discovery below. The engine
+never starts the shared daemon: idecli holds its lock, its record
+and its pin. A private child keeps `FSP_DATA_DIR` of the host and
+never uses the data directory of the daemon.
+
+The answer of CEH lands once, after the start of the host. Until it
+lands the engine opens no connection and the walk serves search. A
+daemon that dies before the handshake leaves the ladder until CEH
+answers again. A host of CEH below level 12 names no daemon, and the
+ladder starts at the binary.
+
+Not done: the engine does not ask CEH again later. A private child
+that started because no daemon ran stays until it ends, so two
+servers can still run when idecli starts its daemon afterwards.
+
+**Discovery of the host's own binary**: `$HIMARK_FSP_BIN`, then a sibling of the daemon
 binary (the `resolve_daemon_binary` recipe — internal bundles ship
 the server beside the host), then `fsp-server` on `PATH`, then the
 sibling repository's build output — a
@@ -365,7 +394,10 @@ bare cargo pipe false-greens on the web target).
   watcher, an index, and (on macOS) possibly a permission prompt;
   a folder earns that by being a repo someone is working in right
   now. Search over everything else still works — it scans.
-- **stdio child over daemon mode, for now** — one client exists;
+- **The daemon of idecli first, since 2026-12-15** — the second
+  client exists. CEH names the socket and the engine dials it; the
+  stdio child below is the fallback (§5).
+- **stdio child over daemon mode, for the fallback** — one client exists;
   pinning the binary per spawn deletes discovery, liveness, and
   version-skew failure modes. `FSP_DATA_DIR` keeps the index warm
   across restarts, which is the property that matters. Daemon mode

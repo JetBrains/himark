@@ -981,17 +981,6 @@ impl Host {
                     eprintln!("[fsp] no fsp-server found — the walk serves search");
                 }
             }
-            let fsp = config.fsp_binary.clone().map(|binary| {
-                let overlays_host = weak.clone();
-                crate::fsp::Engine::new(
-                    binary,
-                    config.fsp_data_dir.clone(),
-                    Arc::new(move || match overlays_host.upgrade() {
-                        Some(host) => host.overlay_snapshot(),
-                        None => Vec::new(),
-                    }),
-                )
-            });
             let runtime = tokio::runtime::Handle::try_current().ok();
             let ceh = config
                 .ceh
@@ -1006,6 +995,38 @@ impl Host {
                     );
                     Arc::new(crate::ceh::Sets::new(ceh))
                 });
+            // The engine exists with a binary of the host's own
+            // discovery, or with a Code Engine Host to ask
+            // (docs/file-search.md §5). The answer of CEH lands on
+            // the engine; until then the walk serves search.
+            let fsp = (config.fsp_binary.is_some() || ceh.is_some()).then(|| {
+                let overlays_host = weak.clone();
+                crate::fsp::Engine::new(
+                    config.fsp_binary.clone(),
+                    config.fsp_data_dir.clone(),
+                    Arc::new(move || match overlays_host.upgrade() {
+                        Some(host) => host.overlay_snapshot(),
+                        None => Vec::new(),
+                    }),
+                    match ceh {
+                        Some(_) => crate::fsp::CehSearch::Pending,
+                        None => crate::fsp::CehSearch::absent(),
+                    },
+                )
+            });
+            if let (Some(engine), Some(sets), Some(runtime)) = (&fsp, &ceh, &runtime) {
+                let engine = Arc::clone(engine);
+                let client = Arc::clone(&sets.client);
+                let warmed = weak.clone();
+                runtime.spawn(async move {
+                    engine.learn(client.search().await);
+                    // The folders that registered before the answer
+                    // warm the server now.
+                    if let Some(host) = warmed.upgrade() {
+                        host.fsp_sync_folders();
+                    }
+                });
+            }
             if ceh.is_none() {
                 eprintln!("[ceh] no code engine host — the built-in table serves lsp");
             }

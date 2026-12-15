@@ -168,8 +168,10 @@ fails under himark is quarantined for himark and not for idecli.
 | `openLaunch` | `POST /v2/workspaces/open` | the launch set, §5 |
 | `getJob` | `GET /v1/jobs/{job}` | the progress of an install |
 | `postReport` | `POST /v1/services/{service}/versions/{version}/reports` | §8 |
+| `getSearchDaemon` | `GET /v1/search/daemon` | the socket of the shared search daemon, `docs/file-search.md` §5 |
+| `listServices` | `GET /v1/services` | the bundle of the tools service, for its `fsp-server` |
 
-The structs are written by hand in `ceh.rs`. Seven operations do not
+The structs are written by hand in `ceh.rs`. Nine operations do not
 justify a generator, and the `CONNECT` channel is not used.
 
 ## 5. The launch set
@@ -537,6 +539,7 @@ Built and tested on 2026-12-09:
 | The fallback to the built-in table (§3) | `tests/ceh.rs` |
 | `lsp/reload` and the palette command "Restart Language Servers" (§5.3) | `tests/ceh.rs`; `the_restart_command_starts_a_new_language_server` in `himark-plugins` |
 | The report of the readiness gate (§8) | `tests/ceh.rs`; the real host recorded `served` for `himark` |
+| The search server from CEH: the dial of the shared daemon, the binary of the tools bundle (`docs/file-search.md` §5) | `the_search_engine_dials_the_daemon_that_ceh_names` in `tests/ceh.rs`; unit tests in `src/ceh.rs` and `src/fsp.rs` |
 
 `the_intellij_server_of_a_configured_root_answers` in `tests/ceh.rs`
 runs against a real host when `HIMARK_CEH_E2E_ROOT`, `_FILE` and
