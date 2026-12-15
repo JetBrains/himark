@@ -2036,12 +2036,14 @@ where
     T::Command: Send + 'static,
     K: Clone + Eq + Hash + Send + Sync + 'static,
 {
-    fn layout(
-        self,
+    type Thunk = crate::ThunkBox<'a, ListCommand<T::Command>>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, ListCommand<T::Command>> {
-        let ListLayout { list, store, ui } = self;
+        let ListLayout { list, store, ui } = *self;
         // A panning scroll does not constrain the width: the list
         // is then as wide as its widest row, and never narrower
         // than the viewport.
@@ -2050,11 +2052,6 @@ where
             true => list.widest_row().max(constraints.min.width),
             false => constraints.max.width,
         };
-        list.laid_width
-            .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
-        list.panned
-            .store(panned, std::sync::atomic::Ordering::Relaxed);
-
         let rect_of = |key: &K| -> Option<Rect> {
             let index = list.own_row_index(key)?;
             let mut cursor = list.items.cursor();
@@ -2111,30 +2108,38 @@ where
             .then(|| Rect::from_xywh(0.0, (total - 2.0).max(0.0), width.max(1.0), 1.0));
         crate::ThunkBox::new(
             arena,
-            ListWidget {
-                items: &list.items,
-                structure: &list.structure,
-                selectable: list.selection.is_some(),
-                selection: list.selection.as_ref(),
-                matches: &list.matches,
-                settle_to: list.settle_to,
-                viewport_top: list.viewport_top,
-                reveal,
-                reveal_lost,
-                tail_ask,
-                reveal_stall: list.reveal_stall,
-                animations: &list.animations,
-                separators: list.separators,
-                sticky: list.sticky.as_ref().map(|source| source(store)),
-                store,
-                ui,
-                child_constraints: Constraints {
-                    min: Size::default(),
-                    max: Size::new(width, f32::MAX),
+            crate::thunk_ext::recording(
+                ListWidget {
+                    items: &list.items,
+                    structure: &list.structure,
+                    selectable: list.selection.is_some(),
+                    selection: list.selection.as_ref(),
+                    matches: &list.matches,
+                    settle_to: list.settle_to,
+                    viewport_top: list.viewport_top,
+                    reveal,
+                    reveal_lost,
+                    tail_ask,
+                    reveal_stall: list.reveal_stall,
+                    animations: &list.animations,
+                    separators: list.separators,
+                    sticky: list.sticky.as_ref().map(|source| source(store)),
+                    store,
+                    ui,
+                    child_constraints: Constraints {
+                        min: Size::default(),
+                        max: Size::new(width, f32::MAX),
+                    },
+                    size: Size::new(width, list.items.metrics().metric_at(ROW_PX) as f32),
+                    focused: list.focused,
                 },
-                size: Size::new(width, list.items.metrics().metric_at(ROW_PX) as f32),
-                focused: list.focused,
-            },
+                move || {
+                    list.laid_width
+                        .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                    list.panned
+                        .store(panned, std::sync::atomic::Ordering::Relaxed);
+                },
+            ),
         )
     }
 }
@@ -2349,7 +2354,7 @@ where
                     self.child_constraints,
                 )
                 .focus_scope(false)
-                .realize(arena, child_viewport)
+                .realize((), arena, child_viewport)
                 .handle_event(arena, event, child_viewport)
                 .map(move |command| ListCommand::Child(index, command))
             };
@@ -2434,6 +2439,7 @@ where
     /// separators are leaves of their own.
     fn realize(
         self,
+        _: (),
         arena: &'a Arena,
         viewport: Rect,
     ) -> crate::WidgetBox<'a, ListCommand<T::Command>> {

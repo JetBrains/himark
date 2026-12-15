@@ -1782,11 +1782,11 @@ impl<'a> imba::layout::LayoutValue for SessionTreeViewLayout<'a> {}
 
 impl<'a> SessionTreeViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <SessionTreeView as imba::View>::Command> + 'a {
-        let SessionTreeViewLayout { this, store, ui } = self;
+        let SessionTreeViewLayout { this, store, ui } = *self;
         // SCROLLER-FREE: the view lays its content height; the
         // scroll sits where the view is MOUNTED — the workbench
         // pane's ScrollView, a native shell's scroller. Reveals
@@ -1870,7 +1870,7 @@ impl<'a> SessionTreeViewLayout<'a> {
                     overlay.place(
                         0.0,
                         rows_top + top,
-                        CurrentRow::new(store, ui, &this.tree.members(&location), depth)
+                        CurrentRow::new(arena, store, ui, &this.tree.members(&location), depth)
                             .layout(arena, Constraints::tight(Size::new(width, height))),
                     );
                 }
@@ -1897,12 +1897,13 @@ impl<'a> SessionTreeViewLayout<'a> {
                 .position(|member| member == edit.row_key())
                 .unwrap_or(0);
             let lead = &members[..before];
-            let lead_width = CurrentRow::new(store, ui, lead, depth).names_width(arena);
+            let lead_width =
+                CurrentRow::<TreeCommand>::new(arena, store, ui, lead, depth).names_width(arena);
             if matches!(edit.target, EditTarget::Rename(_)) {
                 overlay.place(
                     0.0,
                     rows_top + top,
-                    CurrentRow::new(store, ui, lead, depth)
+                    CurrentRow::new(arena, store, ui, lead, depth)
                         .layout(arena, Constraints::tight(Size::new(width, height))),
                 );
             }
@@ -1983,8 +1984,10 @@ impl<'a> SessionTreeViewLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <SessionTreeView as imba::View>::Command>
     for SessionTreeViewLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <SessionTreeView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SessionTreeView as imba::View>::Command> {
@@ -2022,18 +2025,24 @@ fn text_x(store: &Store, depth: f32) -> f32 {
 /// The cursor's row restated over the selection wash: the name in
 /// the title weight and brightest ink, a directory's dim "/" kept.
 /// The wash alone says "current" — no mark.
-struct CurrentRow {
+struct CurrentRow<'a, Command> {
     /// A name and the dim "/" after it, for each directory of the
-    /// row. A file is one name with no "/".
-    parts: Vec<(imba::layout::Text, Option<imba::layout::Text>)>,
+    /// row, in one row. A file is one name with no "/".
+    names: imba::layout::LayoutBox<'a, Command>,
     lead: f32,
     wash: gfx::Color,
 }
 
-impl CurrentRow {
+impl<'a, Command: 'a> CurrentRow<'a, Command> {
     /// `members` are the directories of a compact row, or the one
     /// location of a plain row.
-    fn new(store: &Store, ui: &UiCtx, members: &[ResourceLocation], depth: f32) -> Self {
+    fn new(
+        arena: &'a Arena,
+        store: &Store,
+        ui: &UiCtx,
+        members: &[ResourceLocation],
+        depth: f32,
+    ) -> Self {
         let theme = editor::env::Themes::of(store);
         let files = theme.part(crate::chrome::FilesChrome::KEY);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
@@ -2041,59 +2050,43 @@ impl CurrentRow {
         let row = hikit::ui::row(store, ui).sized(tree.font_size);
         let name = role_style(ui, &files.current, ink.ink_bright.0);
         let slash = row.colored(ink.ink_3.0);
+        let names = members
+            .iter()
+            .fold(imba::layout::Row::new(arena), |row, member| {
+                let row = row.child_by_baseline(hikit::ui::text(&name, member.name()));
+                match member.kind().is_directory() {
+                    true => row.child_by_baseline(hikit::ui::text(&slash, "/")),
+                    false => row,
+                }
+            });
         Self {
-            parts: members
-                .iter()
-                .map(|member| {
-                    (
-                        hikit::ui::text(&name, member.name()),
-                        member
-                            .kind()
-                            .is_directory()
-                            .then(|| hikit::ui::text(&slash, "/")),
-                    )
-                })
-                .collect(),
+            names: imba::layout::LayoutBox::new(arena, names),
             lead: text_x(store, depth),
             wash: ink.selected.0,
         }
     }
-}
-
-impl CurrentRow {
-    fn names<'a, Command: 'a>(
-        parts: Vec<(imba::layout::Text, Option<imba::layout::Text>)>,
-        arena: &'a Arena,
-    ) -> imba::layout::Row<'a, Command> {
-        parts
-            .into_iter()
-            .fold(imba::layout::Row::new(arena), |row, (name, slash)| {
-                let row = row.child_by_baseline(name);
-                match slash {
-                    Some(slash) => row.child_by_baseline(slash),
-                    None => row,
-                }
-            })
-    }
 
     /// The width of the names and their "/", without the lead.
-    fn names_width(self, arena: &Arena) -> f32 {
-        let names: imba::ThunkBox<'_, ()> = Self::names(self.parts, arena).layout(
+    fn names_width(&self, arena: &'a Arena) -> f32 {
+        let names = self.names.measure(
             arena,
             Constraints {
                 min: Size::default(),
                 max: Size::new(f32::INFINITY, f32::INFINITY),
             },
         );
-        imba::Thunk::size(&names).width
+        names.size().width
     }
 }
 
-impl imba::layout::LayoutValue for CurrentRow {}
+impl<Command> imba::layout::LayoutValue for CurrentRow<'_, Command> {}
 
-impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
-        Self::names(self.parts, arena)
+impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+        imba::layout::Row::new(arena)
+            .child_by_baseline(self.names)
             .weighted(1.0, imba::layout::Fill::new().height(0.0))
             .pad_insets(imba::layout::Insets {
                 left: self.lead,

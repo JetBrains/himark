@@ -1323,11 +1323,11 @@ impl<'a> imba::layout::LayoutValue for SplitDiffViewLayout<'a> {}
 
 impl<'a> SplitDiffViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <SplitDiffView as imba::View>::Command> + 'a {
-        let SplitDiffViewLayout { this, store, ui } = self;
+        let SplitDiffViewLayout { this, store, ui } = *self;
         let width = constraints.max.width;
         let half = ((width - CENTER_GAP) * 0.5).max(1.0);
         let half_constraints = Constraints {
@@ -1380,8 +1380,10 @@ impl<'a> SplitDiffViewLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <SplitDiffView as imba::View>::Command>
     for SplitDiffViewLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <SplitDiffView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SplitDiffView as imba::View>::Command> {

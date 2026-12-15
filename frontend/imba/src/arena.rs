@@ -33,9 +33,11 @@ unsafe fn drop_value<T>(value: *mut u8) {
 /// views pinning old document versions — 2026-10-10.)
 ///
 /// `boxed` values are NOT registered: their `ArenaBox` is the owner
-/// and runs the drop itself — it exists because the erasure types
-/// MOVE values out of their slots (`Slot::take`), which a reset
-/// finalizer could never know about. Both `boxed` and `ArenaBox`
+/// and runs the drop itself — it exists because `ThunkBox` and
+/// `WidgetBox` MOVE values out of their slots (`Slot::take`), which
+/// a reset finalizer could never know about. (`LayoutBox` parks its
+/// layout with `alloc`, in a `Cell<Option<_>>`: `realize` takes the
+/// layout out, and the finalizer then drops an empty cell.) Both `boxed` and `ArenaBox`
 /// are crate-private for exactly that reason: outside this crate
 /// the arena has one verb, `alloc`, and drops are never a question.
 #[derive(Default)]

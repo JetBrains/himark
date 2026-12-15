@@ -241,11 +241,11 @@ impl<'a> imba::layout::LayoutValue for CompletionRowLayout<'a> {}
 
 impl<'a> CompletionRowLayout<'a> {
     fn lay(
-        self,
+        &self,
         _arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <CompletionRow as imba::View>::Command> + 'a {
-        let CompletionRowLayout { this, store, ui } = self;
+        let CompletionRowLayout { this, store, ui } = *self;
         let theme = crate::env::Themes::of(store);
         let chrome = theme.part(crate::theme::PopupChrome::KEY).as_ref().clone();
         let height = chrome.row_height.max(1.0);
@@ -292,8 +292,10 @@ impl<'a> CompletionRowLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <CompletionRow as imba::View>::Command>
     for CompletionRowLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <CompletionRow as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <CompletionRow as imba::View>::Command> {

@@ -122,7 +122,13 @@ pub trait View {
     }
 }
 
-pub trait Thunk<'a, Command> {
+/// What measuring a layout answers (docs/ui/UI.md): the size the
+/// layout takes under the constraints it was measured at, and the way
+/// to the widget. `L` is the layout it was measured from; `realize`
+/// takes that layout by value, so closures, handlers and children move
+/// into the widget there. A thunk that needs no layout (a leaf, a
+/// container of placed thunks, a `ThunkBox`) has `L = ()`.
+pub trait Thunk<'a, Command, L = ()> {
     fn size(&self) -> Size;
 
     /// Compose's `FirstBaseline` alignment line: distance from this
@@ -133,9 +139,65 @@ pub trait Thunk<'a, Command> {
         None
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
+    /// Once, with the layout this thunk was measured from.
+    fn realize(self, layout: L, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
     where
         Self: Sized;
+
+    /// This thunk with its layout bound, as one erased thunk.
+    /// `layout` is asked for the layout at `realize`, at most once.
+    fn bind(self, layout: impl FnOnce() -> L + 'a, arena: &'a Arena) -> ThunkBox<'a, Command>
+    where
+        Self: Sized + 'a,
+        Command: 'a,
+        L: 'a,
+    {
+        ThunkBox::new(
+            arena,
+            Bound {
+                layout,
+                thunk: self,
+                _layout: std::marker::PhantomData,
+            },
+        )
+    }
+}
+
+/// `thunk` with `layout` bound to it: a thunk that needs nothing more.
+pub(crate) fn bound<'a, Command: 'a, L: layout::Layout<'a, Command> + 'a>(
+    layout: L,
+    thunk: L::Thunk,
+) -> impl Thunk<'a, Command> + 'a {
+    Bound {
+        layout: move || layout,
+        thunk,
+        _layout: std::marker::PhantomData,
+    }
+}
+
+/// A thunk and the way to its layout: a thunk that needs nothing more.
+struct Bound<F, T, L> {
+    layout: F,
+    thunk: T,
+    _layout: std::marker::PhantomData<fn() -> L>,
+}
+
+impl<'a, Command, L, F, T> Thunk<'a, Command> for Bound<F, T, L>
+where
+    F: FnOnce() -> L,
+    T: Thunk<'a, Command, L>,
+{
+    fn size(&self) -> Size {
+        self.thunk.size()
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.thunk.first_baseline()
+    }
+
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        self.thunk.realize((self.layout)(), arena, viewport)
+    }
 }
 
 pub struct ThunkBox<'a, Command>(arena::ArenaBox<'a, dyn DynThunk<'a, Command> + 'a>);
@@ -161,7 +223,19 @@ impl<'a, Command: 'a> ThunkBox<'a, Command> {
     }
 }
 
-impl<'a, Command: 'a> Thunk<'a, Command> for ThunkBox<'a, Command> {
+impl<'a, Command: 'a> ThunkBox<'a, Command> {
+    pub fn size(&self) -> Size {
+        self.0.size()
+    }
+
+    pub fn first_baseline(&self) -> Option<f32> {
+        self.0.first_baseline()
+    }
+}
+
+/// A boxed thunk has its layout bound already: it is a thunk for any
+/// layout, and the layout it is handed at `realize` is dropped.
+impl<'a, Command: 'a, L> Thunk<'a, Command, L> for ThunkBox<'a, Command> {
     fn size(&self) -> Size {
         self.0.size()
     }
@@ -170,8 +244,12 @@ impl<'a, Command: 'a> Thunk<'a, Command> for ThunkBox<'a, Command> {
         self.0.first_baseline()
     }
 
-    fn realize(mut self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(mut self, _layout: L, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         self.0.realize_dyn(arena, viewport)
+    }
+
+    fn bind(self, _layout: impl FnOnce() -> L + 'a, _arena: &'a Arena) -> ThunkBox<'a, Command> {
+        self
     }
 }
 
@@ -196,7 +274,7 @@ impl<'a, Command: 'a, T: Thunk<'a, Command>> DynThunk<'a, Command> for Slot<T> {
         self.0
             .take()
             .expect("realized twice")
-            .realize(arena, viewport)
+            .realize((), arena, viewport)
     }
 }
 
@@ -274,7 +352,7 @@ impl<'a, Command: 'a, W: Widget<'a, Command> + 'a> Thunk<'a, Command> for Eager<
         Widget::size(self)
     }
 
-    fn realize(self, arena: &'a Arena, _viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, _viewport: Rect) -> WidgetBox<'a, Command> {
         WidgetBox::new(arena, self.0)
     }
 }

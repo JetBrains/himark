@@ -349,11 +349,11 @@ impl<'a> imba::layout::LayoutValue for ResultLabelLayout<'a> {}
 
 impl<'a> ResultLabelLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ResultLabel as imba::View>::Command> + 'a {
-        let ResultLabelLayout { this, store, ui } = self;
+        let ResultLabelLayout { this, store, ui } = *self;
         use imba::layout::{Layout as _, LayoutExt as _};
         use imba::View as _;
         let theme = editor::env::Themes::of(store);
@@ -396,7 +396,10 @@ impl<'a> ResultLabelLayout<'a> {
                                 .child_by_baseline(hikit::ui::text(&plain, &words[..span.start]));
                         }
                         hit = hit.child_by_baseline(MatchUnderline {
-                            text: hikit::ui::text(&strong, &words[span.clone()]),
+                            text: imba::layout::LayoutBox::new(
+                                arena,
+                                hikit::ui::text(&strong, &words[span.clone()]),
+                            ),
                             color: ink.live.0,
                             thickness: find.underline,
                             offset: find.underline_offset,
@@ -443,8 +446,10 @@ impl<'a> ResultLabelLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <ResultLabel as imba::View>::Command> for ResultLabelLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ResultLabel as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ResultLabel as imba::View>::Command> {
@@ -455,18 +460,20 @@ impl<'a> imba::layout::Layout<'a, <ResultLabel as imba::View>::Command> for Resu
 /// The match's LIVE underline, as a modifier on the matched words:
 /// the words lay as they are, the rule rides `offset` under their
 /// baseline — inside the words' own box, which grows to hold it.
-struct MatchUnderline {
-    text: imba::layout::Text,
+struct MatchUnderline<'a, Command> {
+    text: imba::layout::LayoutBox<'a, Command>,
     color: gfx::Color,
     thickness: f32,
     offset: f32,
 }
 
-impl imba::layout::LayoutValue for MatchUnderline {}
+impl<Command> imba::layout::LayoutValue for MatchUnderline<'_, Command> {}
 
-impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline {
-    fn layout(
-        self,
+impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {
@@ -477,7 +484,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline {
             color,
             thickness,
             offset,
-        } = self;
+        } = *self;
         let words = imba::layout::Layout::layout(
             text.pad_insets(imba::layout::Insets {
                 bottom: offset + thickness,
@@ -486,7 +493,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline {
             arena,
             constraints,
         );
-        let baseline = imba::Thunk::first_baseline(&words).unwrap_or(0.0);
+        let baseline = words.first_baseline().unwrap_or(0.0);
         imba::ThunkBox::new(
             arena,
             words.paint_above(move |_arena, canvas, rect| {

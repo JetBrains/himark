@@ -16,7 +16,7 @@ use crate::event::{Event, EventResult};
 use crate::store::Store;
 use crate::thunk_ext::ThunkExt;
 use crate::with_overlay::Placement;
-use crate::{Thunk, ThunkBox, View};
+use crate::{ThunkBox, View};
 
 const HOVER_DELAY_MS: f32 = 450.0;
 
@@ -213,6 +213,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Thunk as _;
     use crate::anim::AnimationClock;
     use crate::leaf::leaf;
     use crate::Widget;
@@ -271,7 +272,7 @@ mod tests {
                 &arena,
                 Constraints::tight(Size::new(200.0, 40.0)),
             )
-            .realize(&arena, Rect::from_wh(200.0, 40.0));
+            .realize((), &arena, Rect::from_wh(200.0, 40.0));
             widget
                 .handle_event(&arena, &event, Rect::from_wh(200.0, 40.0))
                 .into_commands()
@@ -292,7 +293,7 @@ mod tests {
             &arena,
             Constraints::tight(Size::new(200.0, 40.0)),
         )
-        .realize(&arena, Rect::from_wh(200.0, 40.0));
+        .realize((), &arena, Rect::from_wh(200.0, 40.0));
         let count = widget.overlays().len();
         drop(widget);
         count

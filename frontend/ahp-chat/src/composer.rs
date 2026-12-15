@@ -493,7 +493,7 @@ impl<'a> imba::layout::LayoutValue for ComposerBandLayout<'a> {}
 
 impl<'a> ComposerBandLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, crate::chat::ChatPanelCommand> + 'a {
@@ -501,13 +501,12 @@ impl<'a> ComposerBandLayout<'a> {
             this,
             store,
             ui,
-            props,
-        } = self;
+            ref props,
+        } = *self;
         use crate::chat::ChatPanelCommand;
         use imba::layout::Layout as _;
         use imba::layout::LayoutExt as _;
         use imba::thunk_ext::ThunkExt as _;
-        use imba::Thunk as _;
 
         let (band_h, stack_h, toolbar_h) = this.heights(store, props.stack, props.nominal_height);
         let theme = env::Themes::of(store);
@@ -652,8 +651,10 @@ impl<'a> ComposerBandLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, crate::chat::ChatPanelCommand> for ComposerBandLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, crate::chat::ChatPanelCommand>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, crate::chat::ChatPanelCommand> {

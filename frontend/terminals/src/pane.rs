@@ -203,11 +203,11 @@ impl<'a> imba::layout::LayoutValue for TerminalViewLayout<'a> {}
 
 impl<'a> TerminalViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <TerminalView as imba::View>::Command> + 'a {
-        let TerminalViewLayout { this, store, ui } = self;
+        let TerminalViewLayout { this, store, ui } = *self;
         let Some(session) = Terminals::session_ref(store, this.terminals, this.id) else {
             let blank = imba::ThunkBox::new(
                 arena,
@@ -216,23 +216,27 @@ impl<'a> TerminalViewLayout<'a> {
             return blank;
         };
         let chrome = editor::env::Themes::of(store).part(crate::chrome::TerminalChrome::KEY);
-        session.set_colors(Colors::from_chrome(&chrome));
         let fonts = grid_fonts(ui, &chrome);
         let cell = cell_metrics(&fonts.normal);
         let fallbacks = ui.env(|| FallbackFaces {
             by_char: Default::default(),
         });
+        // The theme's colours reach the terminal when it is placed.
+        let colors = Colors::from_chrome(&chrome);
         imba::ThunkBox::new(
             arena,
-            imba::eager(TerminalWidget {
-                session,
-                size: constraints.max,
-                chrome,
-                fonts,
-                cell,
-                fallbacks,
-                surface: imba::event::ScrollSurfaceId::keyed(this.id.raw()),
-            }),
+            imba::thunk_ext::recording(
+                imba::eager(TerminalWidget {
+                    session,
+                    size: constraints.max,
+                    chrome,
+                    fonts,
+                    cell,
+                    fallbacks,
+                    surface: imba::event::ScrollSurfaceId::keyed(this.id.raw()),
+                }),
+                move || session.set_colors(colors),
+            ),
         )
     }
 }
@@ -240,8 +244,10 @@ impl<'a> TerminalViewLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <TerminalView as imba::View>::Command>
     for TerminalViewLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <TerminalView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <TerminalView as imba::View>::Command> {

@@ -20,7 +20,7 @@ use crate::{
     store::Store,
     thunk_ext::ThunkExt,
     ui::UiCtx,
-    Thunk, ThunkBox, View,
+    ThunkBox, View,
 };
 
 const GAP: f32 = 8.0;
@@ -240,6 +240,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Thunk as _;
     use crate::Widget;
 
     #[test]
@@ -299,7 +300,7 @@ mod tests {
             &arena,
             Constraints::tight(Size::new(200.0, 40.0)),
         )
-        .realize(&arena, Rect::from_wh(200.0, 40.0));
+        .realize((), &arena, Rect::from_wh(200.0, 40.0));
         let count = widget.overlays().len();
         drop(widget);
         count

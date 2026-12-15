@@ -66,16 +66,17 @@ impl HeaderStyles {
 }
 
 pub struct ColumnHeader<'a, Command> {
+    arena: &'a Arena,
     chrome: std::sync::Arc<crate::chrome::ToolbarChrome>,
     ground: gfx::Color,
     styles: HeaderStyles,
     /// The first word's x — the column's text edge.
     lead: f32,
     /// (gap before, item): the leading group, left to right.
-    leading: Vec<(f32, Item<'a, Command>)>,
+    leading: Vec<imba::layout::LayoutBox<'a, Command>>,
     /// The trailing group, left to right, ending `trailing_inset`
     /// short of the right edge.
-    trailing: Vec<(f32, Item<'a, Command>)>,
+    trailing: Vec<imba::layout::LayoutBox<'a, Command>>,
     /// How far short of the right edge the trailing group ends —
     /// the chrome's own inset unless host chrome stands there.
     trailing_inset: f32,
@@ -84,9 +85,9 @@ pub struct ColumnHeader<'a, Command> {
 impl<'a, Command: 'a> ColumnHeader<'a, Command> {
     pub fn new(arena: &'a Arena, store: &Store, ui: &UiCtx, lead: f32) -> Self {
         let theme = editor::env::Themes::of(store);
-        let _ = arena;
         let chrome = theme.part(crate::chrome::ToolbarChrome::KEY);
         Self {
+            arena,
             trailing_inset: chrome.trailing_inset,
             chrome,
             ground: theme.part(::editor::theme::InkChrome::KEY).ground.0,
@@ -108,26 +109,54 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
         &self.styles
     }
 
-    fn push(items: &mut Vec<(f32, Item<'a, Command>)>, gap: f32, item: Item<'a, Command>) {
-        let gap = match items.is_empty() {
-            true => 0.0,
-            false => gap,
+    /// `item` at the end of `items`, `gap` after the item before it.
+    fn push(
+        arena: &'a Arena,
+        items: &mut Vec<imba::layout::LayoutBox<'a, Command>>,
+        gap: f32,
+        item: Item<'a, Command>,
+    ) {
+        let insets = |reserve: f32| imba::layout::Insets {
+            left: match items.is_empty() {
+                true => 0.0,
+                false => gap,
+            },
+            right: reserve,
+            ..Default::default()
         };
-        items.push((gap, item));
+        let item = match item {
+            Item::Text(text) => imba::layout::LayoutBox::new(arena, text.pad_insets(insets(0.0))),
+            Item::Button(text, reserve, on_press) => imba::layout::LayoutBox::new(
+                arena,
+                text.on_click(move || on_press())
+                    .pad_insets(insets(reserve)),
+            ),
+        };
+        items.push(item);
     }
 
     /// The title — the column's name. After tabs it stands the tabs'
     /// title gap off them; first, it leads.
     pub fn title(mut self, label: impl Into<String>) -> Self {
         let item = Item::Text(text(&self.styles.title, label));
-        Self::push(&mut self.leading, self.chrome.tabs_title_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.leading,
+            self.chrome.tabs_title_gap,
+            item,
+        );
         self
     }
 
     /// The subtitle, `subtitle_gap` after the title.
     pub fn subtitle(mut self, label: impl Into<String>) -> Self {
         let item = Item::Text(text(&self.styles.subtitle, label));
-        Self::push(&mut self.leading, self.chrome.subtitle_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.leading,
+            self.chrome.subtitle_gap,
+            item,
+        );
         self
     }
 
@@ -148,7 +177,7 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
         let slot = self.styles.tab_width(&label);
         let reserve = (slot - style.shaper.advance(&style.font, &label)).max(0.0);
         let item = Item::Button(text(style, label), reserve, Box::new(on_press));
-        Self::push(&mut self.leading, self.chrome.tab_gap, item);
+        Self::push(self.arena, &mut self.leading, self.chrome.tab_gap, item);
         self
     }
 
@@ -168,14 +197,24 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
         let slot = self.styles.tab_width(&label);
         let reserve = (slot - style.shaper.advance(&style.font, &label)).max(0.0);
         let item = Item::Button(text(style, label), reserve, Box::new(on_press));
-        Self::push(&mut self.trailing, self.chrome.button_text_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.trailing,
+            self.chrome.button_text_gap,
+            item,
+        );
         self
     }
 
     /// A trailing text button in the quiet rank.
     pub fn button(mut self, label: impl Into<String>, on_press: impl Fn() -> Command + 'a) -> Self {
         let item = Item::Button(text(&self.styles.button, label), 0.0, Box::new(on_press));
-        Self::push(&mut self.trailing, self.chrome.button_text_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.trailing,
+            self.chrome.button_text_gap,
+            item,
+        );
         self
     }
 
@@ -187,7 +226,7 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
         on_press: impl Fn() -> Command + 'a,
     ) -> Self {
         let item = Item::Button(text(&self.styles.dim, label), 0.0, Box::new(on_press));
-        Self::push(&mut self.trailing, self.chrome.tab_gap, item);
+        Self::push(self.arena, &mut self.trailing, self.chrome.tab_gap, item);
         self
     }
 
@@ -199,14 +238,24 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
         on_press: impl Fn() -> Command + 'a,
     ) -> Self {
         let item = Item::Button(text(&self.styles.display, label), 0.0, Box::new(on_press));
-        Self::push(&mut self.trailing, self.chrome.button_text_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.trailing,
+            self.chrome.button_text_gap,
+            item,
+        );
         self
     }
 
     /// A trailing inert text (a count, a status).
     pub fn trailing_text(mut self, label: impl Into<String>) -> Self {
         let item = Item::Text(text(&self.styles.subtitle, label));
-        Self::push(&mut self.trailing, self.chrome.button_text_gap, item);
+        Self::push(
+            self.arena,
+            &mut self.trailing,
+            self.chrome.button_text_gap,
+            item,
+        );
         self
     }
 
@@ -217,40 +266,29 @@ impl<'a, Command: 'a> ColumnHeader<'a, Command> {
 
     fn group(
         arena: &'a Arena,
-        items: Vec<(f32, Item<'a, Command>)>,
+        items: &[imba::layout::LayoutBox<'a, Command>],
     ) -> imba::layout::Row<'a, Command> {
-        let mut row = imba::layout::Row::new(arena);
-        for (gap, item) in items {
-            let insets = |reserve: f32| imba::layout::Insets {
-                left: gap,
-                right: reserve,
-                ..Default::default()
-            };
-            row = match item {
-                Item::Text(text) => row.child_by_baseline(text.pad_insets(insets(0.0))),
-                Item::Button(text, reserve, on_press) => row.child_by_baseline(
-                    text.on_click(move || on_press())
-                        .pad_insets(insets(reserve)),
-                ),
-            };
-        }
-        row
+        items
+            .iter()
+            .fold(imba::layout::Row::new(arena), |row, item| {
+                row.child_by_baseline(*item)
+            })
     }
 }
 
 impl<'a, Command> imba::layout::LayoutValue for ColumnHeader<'a, Command> {}
 
 impl<'a, Command: 'a> Layout<'a, Command> for ColumnHeader<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let ColumnHeader {
             chrome,
-            ground,
-            styles: _,
-            lead,
             leading,
             trailing,
-            trailing_inset,
+            ..
         } = self;
+        let (ground, lead, trailing_inset) = (self.ground, self.lead, self.trailing_inset);
         let width = constraints.max.width.max(1.0);
         let height = chrome.height;
         let room = (width - lead - trailing_inset).max(1.0);
@@ -270,7 +308,7 @@ impl<'a, Command: 'a> Layout<'a, Command> for ColumnHeader<'a, Command> {
             );
         // The group's line lands on the chrome's baseline — the same
         // y in every header, whatever each one's largest word.
-        let baseline = imba::Thunk::first_baseline(&words).unwrap_or(0.0);
+        let baseline = words.first_baseline().unwrap_or(0.0);
         let mut band = imba::container::container(arena, Size::new(width, height));
         band.place_boxed(lead, chrome.title_baseline - baseline, words);
         // A press on the band's bare ground is NOBODY's: it falls

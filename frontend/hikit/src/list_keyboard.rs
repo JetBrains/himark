@@ -636,18 +636,18 @@ where
     S: Searcher<View = T, Key = T::Key>,
 {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ListKeyboardController<T, S> as imba::View>::Command> + 'a {
-        let ListKeyboardLayout { this, store, ui } = self;
+        let ListKeyboardLayout { this, store, ui } = *self;
         let inner =
             imba::layout::Layout::layout(this.inner.display(arena, store, ui), arena, constraints)
                 .map(ListKeyCommand::Inner);
         // A KEYBOARD controller has no layout opinion: the
         // container mirrors whatever the inner answered — the
         // sizing law (ThunkBox) guarantees that is a real size.
-        let size = imba::Thunk::size(&inner);
+        let size = imba::Thunk::<_, ()>::size(&inner);
         let mut root = imba::container::container(arena, size);
         root.place(0.0, 0.0, inner);
 
@@ -735,8 +735,10 @@ where
     T::Command: Send + 'static,
     S: Searcher<View = T, Key = T::Key>,
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ListKeyboardController<T, S> as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ListKeyboardController<T, S> as imba::View>::Command> {

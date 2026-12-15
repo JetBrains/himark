@@ -8,52 +8,97 @@
 //! lives HERE, as reusable values (`Column`, `Row`, … — stage 2),
 //! instead of being hand-rolled inside every composite view.
 
-use crate::arena::{self, Arena};
+use crate::arena::Arena;
 use crate::constraints::Constraints;
-use crate::{Thunk, ThunkBox};
+use crate::{Thunk, ThunkBox, WidgetBox};
+use gfx::Rect;
 
 /// A structured, unsized subtree: state read, geometry pending.
-/// Consumed by sizing (single-shot, like every frame artifact). The
-/// erased return keeps one method surface for static and boxed
-/// children alike — the measured default (docs/ui/UI.md: the perf gate
-/// decides whether the RPITIT form replaces it).
-pub trait Layout<'a, Command> {
+///
+/// `measure` borrows: a parent may ask a child several times, under
+/// different constraints, and keeps one of the thunks. It writes
+/// nothing; what it computes travels in the thunk. `Thunk::realize`
+/// then takes the layout by value. A thunk that is never realized was
+/// only measured.
+pub trait Layout<'a, Command: 'a>: Sized {
+    type Thunk: Thunk<'a, Command, Self> + 'a;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk;
+
+    /// Measure once and bind the layout to its thunk: the road for a
+    /// parent that asks once.
     fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>
     where
-        Self: Sized;
+        Self: 'a,
+    {
+        self.measure(arena, constraints).bind(move || self, arena)
+    }
 }
 
-/// Type erasure — the same arena-box story as `ThunkBox`/`WidgetBox`:
-/// a bump pointer, destructors riding the frame arena.
-pub struct LayoutBox<'a, Command>(arena::ArenaBox<'a, dyn DynLayout<'a, Command> + 'a>);
+/// Type erasure: a layout parked in the frame arena. Measuring it
+/// answers a boxed thunk that holds the slot and takes the layout out
+/// at `realize`.
+pub struct LayoutBox<'a, Command>(&'a (dyn DynLayout<'a, Command> + 'a));
+
+impl<'a, Command> Clone for LayoutBox<'a, Command> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<'a, Command> Copy for LayoutBox<'a, Command> {}
 
 impl<'a, Command: 'a> LayoutBox<'a, Command> {
     pub fn new<L: Layout<'a, Command> + 'a>(arena: &'a Arena, layout: L) -> Self {
-        let slot = arena.boxed(Slot(Some(layout)));
-        let raw: *mut Slot<L> = arena::ArenaBox::into_raw(slot);
-
-        Self(unsafe { arena::ArenaBox::from_raw(raw as *mut (dyn DynLayout<'a, Command> + 'a)) })
+        Self(arena.alloc(Slot(std::cell::Cell::new(Some(layout)))))
     }
 }
 
 impl<'a, Command: 'a> Layout<'a, Command> for LayoutBox<'a, Command> {
-    fn layout(mut self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        self.0.layout_dyn(arena, constraints)
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        self.0.measure_dyn(arena, constraints)
     }
 }
 
 trait DynLayout<'a, Command> {
-    fn layout_dyn(&mut self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>;
+    fn measure_dyn(&'a self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>;
 }
 
-struct Slot<L>(Option<L>);
+struct Slot<L>(std::cell::Cell<Option<L>>);
 
-impl<'a, Command: 'a, L: Layout<'a, Command>> DynLayout<'a, Command> for Slot<L> {
-    fn layout_dyn(&mut self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        self.0
-            .take()
-            .expect("laid out twice")
-            .layout(arena, constraints)
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> DynLayout<'a, Command> for Slot<L> {
+    fn measure_dyn(&'a self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        let layout = self.0.take().expect("measured after it was realized");
+        let thunk = layout.measure(arena, constraints);
+        self.0.set(Some(layout));
+        thunk.bind(move || self.0.take().expect("realized twice"), arena)
+    }
+}
+
+/// The thunk of a layout with one child: the layout's own size and
+/// baseline, the child's thunk, and what `realize` needs from
+/// measuring.
+pub struct Measured<T, D = ()> {
+    size: Size,
+    baseline: Option<f32>,
+    inner: T,
+    data: D,
+}
+
+impl<T> Measured<T> {
+    /// The child's size and baseline, unchanged.
+    fn through<'a, Command, L>(inner: T) -> Self
+    where
+        T: Thunk<'a, Command, L>,
+    {
+        Self {
+            size: inner.size(),
+            baseline: inner.first_baseline(),
+            inner,
+            data: (),
+        }
     }
 }
 
@@ -82,12 +127,16 @@ pub enum CrossAlign {
     Start,
     Center,
     End,
+    /// As tall as the tallest child of a row, as wide as the widest
+    /// of a column: a child that came out smaller is measured again
+    /// at exactly that extent.
+    Stretch,
 }
 
 impl CrossAlign {
     fn offset(self, room: f32, child: f32) -> f32 {
         match self {
-            CrossAlign::Start => 0.0,
+            CrossAlign::Start | CrossAlign::Stretch => 0.0,
             CrossAlign::Center => ((room - child) * 0.5).max(0.0),
             CrossAlign::End => (room - child).max(0.0),
         }
@@ -134,7 +183,7 @@ struct Flex<'a, Command> {
 }
 
 impl<'a, Command: 'a> Flex<'a, Command> {
-    fn lay(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    fn lay(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         let (main_max, cross_max) = match self.horizontal {
             true => (constraints.max.width, constraints.max.height),
             false => (constraints.max.height, constraints.max.width),
@@ -168,9 +217,10 @@ impl<'a, Command: 'a> Flex<'a, Command> {
 
         let mut thunks: Vec<Option<ThunkBox<'a, Command>>> =
             self.children.iter().map(|_| None).collect();
-        // Measure passes need ownership of the children's layouts;
-        // both passes run over a drained vec keyed by index.
-        let mut children = self.children;
+        let children = &self.children;
+        // The main-axis constraints each child was measured at, for
+        // the stretch pass.
+        let mut asked: Vec<(Option<f32>, bool)> = vec![(None, false); children.len()];
         let mut order: Vec<(usize, Option<f32>)> = children
             .iter()
             .enumerate()
@@ -188,9 +238,12 @@ impl<'a, Command: 'a> Flex<'a, Command> {
         let mut leftover_for_weights = 0.0f32;
         let mut weighted_started = false;
         for (index, weight) in order {
-            let slot = std::mem::replace(&mut children[index].layout, LayoutBox::tombstone(arena));
+            let slot = children[index].layout;
             let thunk = match weight {
-                None => slot.layout(arena, child_constraints(leftover_at(used), false)),
+                None => {
+                    asked[index] = (leftover_at(used), false);
+                    slot.measure(arena, child_constraints(leftover_at(used), false))
+                }
                 Some(weight) => {
                     if !weighted_started {
                         leftover_for_weights = leftover_at(used).unwrap_or(0.0);
@@ -200,7 +253,8 @@ impl<'a, Command: 'a> Flex<'a, Command> {
                         true => leftover_for_weights * weight / total_weight,
                         false => 0.0,
                     };
-                    slot.layout(arena, child_constraints(Some(share), true))
+                    asked[index] = (Some(share), true);
+                    slot.measure(arena, child_constraints(Some(share), true))
                 }
             };
             let size = thunk.size();
@@ -252,6 +306,39 @@ impl<'a, Command: 'a> Flex<'a, Command> {
             .max(cross_min)
             .min(cross_max);
 
+        // The stretch pass: a stretching child that came out smaller
+        // than the cross extent is measured again, at exactly that
+        // extent. The first thunk is dropped.
+        for index in 0..children.len() {
+            let stretches = match children[index].cross {
+                ChildCross::Inherit => self.cross == CrossAlign::Stretch,
+                ChildCross::Align(cross) => cross == CrossAlign::Stretch,
+                ChildCross::Baseline => false,
+            };
+            if !stretches || cross_sizes[index] >= cross_extent {
+                continue;
+            }
+            let (main, tight) = asked[index];
+            let mut again = child_constraints(main, tight);
+            match self.horizontal {
+                true => {
+                    again.min.height = cross_extent;
+                    again.max.height = cross_extent;
+                }
+                false => {
+                    again.min.width = cross_extent;
+                    again.max.width = cross_extent;
+                }
+            }
+            let thunk = children[index].layout.measure(arena, again);
+            let size = thunk.size();
+            (main_sizes[index], cross_sizes[index]) = match self.horizontal {
+                true => (size.width, size.height),
+                false => (size.height, size.width),
+            };
+            thunks[index] = Some(thunk);
+        }
+
         let size = match self.horizontal {
             true => Size::new(main_extent, cross_extent),
             false => Size::new(cross_extent, main_extent),
@@ -275,14 +362,6 @@ impl<'a, Command: 'a> Flex<'a, Command> {
             frame.place_boxed(x, y, thunk);
         }
         ThunkBox::new(arena, frame)
-    }
-}
-
-impl<'a, Command: 'a> LayoutBox<'a, Command> {
-    /// A zero-size placeholder for slots being drained during a
-    /// measure pass — never laid out.
-    fn tombstone(arena: &'a Arena) -> Self {
-        LayoutBox::new(arena, Fixed(crate::leaf::leaf::<Command>(0.0, 0.0)))
     }
 }
 
@@ -350,7 +429,9 @@ impl<'a, Command: 'a> Column<'a, Command> {
 }
 
 impl<'a, Command: 'a> Layout<'a, Command> for Column<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         self.flex.lay(arena, constraints)
     }
 }
@@ -449,7 +530,9 @@ impl<'a, Command: 'a> Row<'a, Command> {
 }
 
 impl<'a, Command: 'a> Layout<'a, Command> for Row<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         self.flex.lay(arena, constraints)
     }
 }
@@ -466,7 +549,9 @@ impl<Command> Fill<Command> {
 }
 
 impl<'a, Command: 'a> Layout<'a, Command> for Fill<Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         // Compose's `fillMaxSize`: an UNBOUNDED axis is not filled —
         // it falls back to the minimum. Filling to f32::MAX would
         // poison any measured parent (a list row's height metric
@@ -487,8 +572,29 @@ pub fn fixed<T>(thunk: T) -> Fixed<T> {
 }
 
 impl<'a, Command: 'a, T: Thunk<'a, Command> + 'a> Layout<'a, Command> for Fixed<T> {
-    fn layout(self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(arena, self.0)
+    type Thunk = Measured<()>;
+
+    fn measure(&self, _arena: &'a Arena, _constraints: Constraints) -> Measured<()> {
+        Measured {
+            size: self.0.size(),
+            baseline: self.0.first_baseline(),
+            inner: (),
+            data: (),
+        }
+    }
+}
+
+impl<'a, Command: 'a, T: Thunk<'a, Command> + 'a> Thunk<'a, Command, Fixed<T>> for Measured<()> {
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(self, layout: Fixed<T>, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        layout.0.realize((), arena, viewport)
     }
 }
 
@@ -528,7 +634,9 @@ pub struct Pad<L> {
 }
 
 impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Pad<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
         let x = self.insets.left + self.insets.right;
         let y = self.insets.top + self.insets.bottom;
         let deflated = Constraints {
@@ -541,11 +649,36 @@ impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Pad<L
                 (constraints.max.height - y).max(0.0),
             ),
         };
-        let child = self.inner.layout(arena, deflated);
-        let size = child.size();
-        let mut frame = container(arena, Size::new(size.width + x, size.height + y));
-        frame.place_boxed(self.insets.left, self.insets.top, child);
-        ThunkBox::new(arena, frame)
+        let inner = self.inner.measure(arena, deflated);
+        let size = inner.size();
+        Measured {
+            size: Size::new(size.width + x, size.height + y),
+            baseline: inner.first_baseline().map(|line| line + self.insets.top),
+            inner,
+            data: (),
+        }
+    }
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Thunk<'a, Command, Pad<L>>
+    for Measured<L::Thunk>
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(self, layout: Pad<L>, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        let mut frame = container(arena, self.size);
+        frame.place(
+            layout.insets.left,
+            layout.insets.top,
+            crate::bound(layout.inner, self.inner),
+        );
+        frame.realize((), arena, viewport)
     }
 }
 
@@ -594,9 +727,11 @@ pub struct Align<L> {
 }
 
 impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Align<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        let child = self.inner.layout(arena, constraints.loosen());
-        let size = child.size();
+    type Thunk = Measured<L::Thunk, (f32, f32)>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        let inner = self.inner.measure(arena, constraints.loosen());
+        let size = inner.size();
         let room = Size::new(
             match bounded(constraints.max.width) {
                 Some(width) => width,
@@ -608,9 +743,31 @@ impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Align
             },
         );
         let (x, y) = self.alignment.place(room, size);
-        let mut frame = container(arena, room);
-        frame.place_boxed(x, y, child);
-        ThunkBox::new(arena, frame)
+        Measured {
+            size: room,
+            baseline: inner.first_baseline().map(|line| line + y),
+            inner,
+            data: (x, y),
+        }
+    }
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Thunk<'a, Command, Align<L>>
+    for Measured<L::Thunk, (f32, f32)>
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(self, layout: Align<L>, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        let (x, y) = self.data;
+        let mut frame = container(arena, self.size);
+        frame.place(x, y, crate::bound(layout.inner, self.inner));
+        frame.realize((), arena, viewport)
     }
 }
 
@@ -623,7 +780,9 @@ pub struct SizedBox<L> {
 }
 
 impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for SizedBox<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
         let tightened = Constraints {
             min: Size::new(
                 if self.width.is_nan() {
@@ -650,7 +809,28 @@ impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Sized
                 },
             ),
         };
-        self.inner.layout(arena, tightened)
+        Measured::through(self.inner.measure(arena, tightened))
+    }
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Thunk<'a, Command, SizedBox<L>>
+    for Measured<L::Thunk>
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: SizedBox<L>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        self.inner.realize(layout.inner, arena, viewport)
     }
 }
 
@@ -666,8 +846,36 @@ where
     L: Layout<'a, Child> + 'a,
     F: Fn(Child) -> Parent + Clone + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Parent> {
-        ThunkBox::new(arena, self.inner.layout(arena, constraints).map(self.wrap))
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Child: 'a, Parent: 'a, L, F> Thunk<'a, Parent, MapLayout<L, F, Child>>
+    for Measured<L::Thunk>
+where
+    L: Layout<'a, Child> + 'a,
+    F: Fn(Child) -> Parent + Clone + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: MapLayout<L, F, Child>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Parent> {
+        crate::bound(layout.inner, self.inner)
+            .map(layout.wrap)
+            .realize((), arena, viewport)
     }
 }
 
@@ -909,11 +1117,45 @@ impl<L, F> LayoutValue for RecordConstraints<L, F> {}
 impl<'a, Command: 'a, L, F> Layout<'a, Command> for RecordConstraints<L, F>
 where
     L: Layout<'a, Command> + 'a,
-    F: FnOnce(Constraints),
+    F: FnOnce(Constraints) + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        (self.record)(constraints);
-        self.inner.layout(arena, constraints)
+    type Thunk = Measured<L::Thunk, Constraints>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        let inner = self.inner.measure(arena, constraints);
+        Measured {
+            size: inner.size(),
+            baseline: inner.first_baseline(),
+            inner,
+            data: constraints,
+        }
+    }
+}
+
+impl<'a, Command: 'a, L, F> Thunk<'a, Command, RecordConstraints<L, F>>
+    for Measured<L::Thunk, Constraints>
+where
+    L: Layout<'a, Command> + 'a,
+    F: FnOnce(Constraints) + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: RecordConstraints<L, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        // Recorded here, not in `measure`: only the constraints the
+        // parent kept are remembered.
+        (layout.record)(self.data);
+        self.inner.realize(layout.inner, arena, viewport)
     }
 }
 
@@ -935,10 +1177,37 @@ impl<'a, Command: 'a, L, W, F> Layout<'a, Command> for WrapWidget<L, F>
 where
     L: Layout<'a, Command> + 'a,
     W: crate::Widget<'a, Command> + 'a,
-    F: FnOnce(crate::WidgetBox<'a, Command>) -> W + 'a,
+    F: FnOnce(WidgetBox<'a, Command>) -> W + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(arena, self.inner.layout(arena, constraints).wrap(self.wrap))
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L, W, F> Thunk<'a, Command, WrapWidget<L, F>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+    W: crate::Widget<'a, Command> + 'a,
+    F: FnOnce(WidgetBox<'a, Command>) -> W + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: WrapWidget<L, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child.wrap(layout.wrap).realize((), arena, viewport)
     }
 }
 
@@ -947,14 +1216,37 @@ pub struct HostOverlays<L> {
     host: crate::overlay::OverlayHost,
 }
 
-impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for HostOverlays<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .overlay_host(self.host),
-        )
+impl<'a, Command: 'a, L> Layout<'a, Command> for HostOverlays<L>
+where
+    L: Layout<'a, Command> + 'a,
+{
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L> Thunk<'a, Command, HostOverlays<L>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: HostOverlays<L>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child.overlay_host(layout.host).realize((), arena, viewport)
     }
 }
 
@@ -969,13 +1261,36 @@ where
     L: Layout<'a, Command> + 'a,
     F: crate::overlay::OverlayContent<'a, Command> + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .overlay(self.host, self.content),
-        )
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L, F> Thunk<'a, Command, PlantOverlay<L, F>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+    F: crate::overlay::OverlayContent<'a, Command> + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: PlantOverlay<L, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child
+            .overlay(layout.host, layout.content)
+            .realize((), arena, viewport)
     }
 }
 
@@ -984,14 +1299,39 @@ pub struct FocusScope<L> {
     focused: bool,
 }
 
-impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for FocusScope<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .focus_scope(self.focused),
-        )
+impl<'a, Command: 'a, L> Layout<'a, Command> for FocusScope<L>
+where
+    L: Layout<'a, Command> + 'a,
+{
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L> Thunk<'a, Command, FocusScope<L>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: FocusScope<L>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child
+            .focus_scope(layout.focused)
+            .realize((), arena, viewport)
     }
 }
 
@@ -1005,13 +1345,36 @@ where
     L: Layout<'a, Command> + 'a,
     F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect) + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .paint_above(self.painter),
-        )
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L, F> Thunk<'a, Command, PaintAbove<L, F>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+    F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect) + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: PaintAbove<L, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child
+            .paint_above(layout.painter)
+            .realize((), arena, viewport)
     }
 }
 
@@ -1083,9 +1446,29 @@ impl<L> Limit<L> {
 }
 
 impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Limit<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        self.inner
-            .layout(arena, Self::apply(self.kind, constraints))
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(
+            self.inner
+                .measure(arena, Self::apply(self.kind, constraints)),
+        )
+    }
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Thunk<'a, Command, Limit<L>>
+    for Measured<L::Thunk>
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(self, layout: Limit<L>, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        self.inner.realize(layout.inner, arena, viewport)
     }
 }
 
@@ -1106,8 +1489,13 @@ impl<'a, Command: 'a, T: Thunk<'a, Command> + 'a> Thunk<'a, Command> for WithBas
         Some(self.baseline)
     }
 
-    fn realize(self, arena: &'a Arena, viewport: gfx::Rect) -> crate::WidgetBox<'a, Command> {
-        self.thunk.realize(arena, viewport)
+    fn realize(
+        self,
+        _: (),
+        arena: &'a Arena,
+        viewport: gfx::Rect,
+    ) -> crate::WidgetBox<'a, Command> {
+        self.thunk.realize((), arena, viewport)
     }
 }
 
@@ -1497,7 +1885,9 @@ pub fn text_advance(ui: &crate::ui::UiCtx, font: &gfx::Font, text: &str) -> f32 
 }
 
 impl<'a, Command: 'a> Layout<'a, Command> for Text {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         // The box keeps the BASE font's metrics — chrome baselines are
         // hand-computed from them everywhere; taller fallback faces
         // may overdraw the box rather than move a single baseline.
@@ -1689,7 +2079,9 @@ mod tests {
     impl LayoutValue for SizedProbe {}
 
     impl<'a> Layout<'a, ()> for SizedProbe {
-        fn layout(self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, ()> {
+        type Thunk = ThunkBox<'a, ()>;
+
+        fn measure(&self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, ()> {
             ThunkBox::new(arena, leaf::<()>(self.width, self.height))
         }
     }
@@ -1762,7 +2154,9 @@ mod tests {
             heights: Rc<RefCell<Vec<f32>>>,
         }
         impl<'a> Layout<'a, ()> for Probe {
-            fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, ()> {
+            type Thunk = ThunkBox<'a, ()>;
+
+            fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, ()> {
                 self.heights.borrow_mut().push(constraints.min.height);
                 ThunkBox::new(arena, leaf::<()>(10.0, constraints.min.height))
             }
@@ -1823,6 +2217,130 @@ mod tests {
             120.0,
             "the shrinking child takes what is left"
         );
+    }
+
+    #[test]
+    fn a_stretching_row_measures_a_short_child_again_at_the_tallest() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        /// As wide as asked, 20 tall unless the height is given.
+        struct Probe {
+            asked: Rc<RefCell<Vec<Constraints>>>,
+        }
+        impl<'a> Layout<'a, ()> for Probe {
+            type Thunk = ThunkBox<'a, ()>;
+
+            fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, ()> {
+                self.asked.borrow_mut().push(constraints);
+                ThunkBox::new(arena, leaf::<()>(30.0, constraints.min.height.max(20.0)))
+            }
+        }
+
+        let arena = arena();
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let thunk = Row::new(&arena)
+            .align_items(CrossAlign::Stretch)
+            .child(Probe {
+                asked: Rc::clone(&asked),
+            })
+            .child(sized(10.0, 50.0))
+            .layout(
+                &arena,
+                Constraints {
+                    min: Size::default(),
+                    max: Size::new(200.0, 300.0),
+                },
+            );
+        assert_eq!(thunk.size(), Size::new(40.0, 50.0));
+        let asked = asked.borrow();
+        assert_eq!(asked.len(), 2, "the short child is asked once more");
+        assert_eq!(asked[0].min.height, 0.0);
+        assert_eq!(
+            (asked[1].min.height, asked[1].max.height),
+            (50.0, 50.0),
+            "the second ask is exactly the tallest child's height"
+        );
+
+        // The kept thunk is the second one: the child is 50 tall.
+        let widget = thunk.realize((), &arena, Rect::from_wh(200.0, 300.0));
+        assert_eq!(crate::Widget::size(&widget), Size::new(40.0, 50.0));
+    }
+
+    /// A layout that counts its drops.
+    struct Counted(std::rc::Rc<std::cell::Cell<u32>>);
+
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    impl<'a> Layout<'a, ()> for Counted {
+        type Thunk = ThunkBox<'a, ()>;
+
+        fn measure(&self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, ()> {
+            ThunkBox::new(arena, leaf::<()>(10.0, 10.0))
+        }
+    }
+
+    impl LayoutValue for Counted {}
+
+    fn any() -> Constraints {
+        Constraints {
+            min: Size::default(),
+            max: Size::new(100.0, 100.0),
+        }
+    }
+
+    #[test]
+    fn a_parked_layout_that_is_only_measured_drops_once_at_reset() {
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut arena = Arena::default();
+        {
+            let parked = LayoutBox::new(&arena, Counted(std::rc::Rc::clone(&drops)));
+            // Measured twice, never realized: both thunks are dropped
+            // here, the layout stays in its slot.
+            let _ = parked.measure(&arena, any());
+            let _ = parked.measure(&arena, any());
+            // The same through a container and a modifier.
+            let column = Column::new(&arena).child(Counted(std::rc::Rc::clone(&drops)).pad(2.0));
+            let _ = column.measure(&arena, any());
+        }
+        assert_eq!(drops.get(), 0, "the layouts stand until the arena resets");
+        arena.reset();
+        assert_eq!(drops.get(), 2, "each parked layout drops exactly once");
+    }
+
+    #[test]
+    fn a_parked_layout_that_is_realized_drops_once() {
+        let drops = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut arena = Arena::default();
+        {
+            // Behind a modifier: the modifier's thunk takes the layout
+            // out of its slot at `realize`.
+            let parked = LayoutBox::new(&arena, Counted(std::rc::Rc::clone(&drops)).pad(2.0));
+            let abandoned = parked.measure(&arena, any());
+            let kept = parked.measure(&arena, any());
+            drop(abandoned);
+            assert_eq!(drops.get(), 0, "an abandoned measurement drops no layout");
+            let widget = kept.realize((), &arena, Rect::from_wh(100.0, 100.0));
+            assert_eq!(drops.get(), 1, "realizing consumed the layout");
+            drop(widget);
+        }
+        arena.reset();
+        assert_eq!(drops.get(), 1, "the emptied slot drops nothing more");
+
+        // Bare: its thunk is already boxed and needs no layout, so the
+        // layout stays parked and drops with the arena.
+        let parked = LayoutBox::new(&arena, Counted(std::rc::Rc::clone(&drops)));
+        let widget = parked
+            .measure(&arena, any())
+            .realize((), &arena, Rect::from_wh(100.0, 100.0));
+        drop(widget);
+        assert_eq!(drops.get(), 1);
+        arena.reset();
+        assert_eq!(drops.get(), 2, "dropped once, at reset");
     }
 
     #[test]
@@ -1896,7 +2414,9 @@ mod baseline_tests {
     impl LayoutValue for Lined {}
 
     impl<'a> Layout<'a, ()> for Lined {
-        fn layout(self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, ()> {
+        type Thunk = ThunkBox<'a, ()>;
+
+        fn measure(&self, arena: &'a Arena, _constraints: Constraints) -> ThunkBox<'a, ()> {
             ThunkBox::new(
                 arena,
                 WithBaseline {
@@ -2147,14 +2667,37 @@ where
     L: Layout<'a, Command> + 'a,
     H: EventHandler<Command> + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        let handler = self.handler;
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .event(move |arena, event, size| handler.handle(arena, event, size)),
-        )
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L, H> Thunk<'a, Command, OnEvent<L, H>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+    H: EventHandler<Command> + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: OnEvent<L, H>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        let handler = layout.handler;
+        child
+            .event(move |arena, event, size| handler.handle(arena, event, size))
+            .realize((), arena, viewport)
     }
 }
 
@@ -2222,7 +2765,9 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Button<'a, Command, F> {
 }
 
 impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a, Command, F> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = Measured<ThunkBox<'a, Command>>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
         let x = self.insets.left + self.insets.right;
         let y = self.insets.top + self.insets.bottom;
         let inner = Constraints {
@@ -2232,7 +2777,7 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a
                 (constraints.max.height - y).max(0.0),
             ),
         };
-        let content = self.content.layout(arena, inner);
+        let content = self.content.measure(arena, inner);
         let label = content.size();
         let size = Size::new(
             (label.width + x)
@@ -2240,11 +2785,35 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a
                 .min(constraints.max.width),
             (label.height + y).min(constraints.max.height),
         );
+        Measured {
+            size,
+            baseline: None,
+            inner: content,
+            data: (),
+        }
+    }
+}
+
+impl<'a, Command: 'a, F: Fn() -> Command + 'a> Thunk<'a, Command, Button<'a, Command, F>>
+    for Measured<ThunkBox<'a, Command>>
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn realize(
+        self,
+        button: Button<'a, Command, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let size = self.size;
+        let label = self.inner.size();
         let mut surface = container(arena, size);
         surface.place_boxed(
             ((size.width - label.width) * 0.5).max(0.0),
             ((size.height - label.height) * 0.5).max(0.0),
-            content,
+            self.inner,
         );
         let Button {
             fill,
@@ -2253,7 +2822,7 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a
             on_click,
             enabled,
             ..
-        } = self;
+        } = button;
         let chrome = surface.paint_below(move |_arena, canvas, rect| {
             let mut paint = gfx::Paint::default();
             paint.set_anti_alias(true);
@@ -2275,7 +2844,7 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a
             crate::event::Event::MouseDown { .. } => crate::event::EventResult::handled(),
             _ => crate::event::EventResult::Ignored,
         });
-        ThunkBox::new(arena, armed)
+        armed.realize((), arena, viewport)
     }
 }
 
@@ -2303,7 +2872,7 @@ mod button_tests {
         assert_eq!((size.width, size.height), (60.0, 18.0));
 
         let viewport = gfx::Rect::from_wh(60.0, 18.0);
-        let widget = thunk.realize(&arena, viewport);
+        let widget = thunk.realize((), &arena, viewport);
         let result = widget.handle_event(
             &arena,
             &Event::MouseDown {
@@ -2330,7 +2899,7 @@ mod button_tests {
                 },
             );
         let viewport = gfx::Rect::from_wh(60.0, 18.0);
-        let widget = thunk.realize(&arena, viewport);
+        let widget = thunk.realize((), &arena, viewport);
         let result = widget.handle_event(
             &arena,
             &Event::MouseDown {
@@ -2352,6 +2921,7 @@ mod button_tests {
 /// its largest child, clamped into the incoming constraints. Purely
 /// VISUAL stacking; the base+modal VIEW with routing semantics
 /// remains `imba::stack::Stack`.
+#[derive(Clone, Copy)]
 enum ZChild {
     Aligned(Alignment),
     /// Compose's `Modifier.matchParentSize`: measured AFTER the
@@ -2415,13 +2985,15 @@ impl<'a, Command: 'a> ZBox<'a, Command> {
 impl<'a, Command> LayoutValue for ZBox<'a, Command> {}
 
 impl<'a, Command: 'a> Layout<'a, Command> for ZBox<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         let loose = constraints.loosen();
         let mut slots: Vec<Option<(Alignment, ThunkBox<'a, Command>)>> =
             self.children.iter().map(|_| None).collect();
         let mut matchers: Vec<(usize, LayoutBox<'a, Command>)> = Vec::new();
         let mut extent = Size::new(constraints.min.width, constraints.min.height);
-        for (index, (kind, child)) in self.children.into_iter().enumerate() {
+        for (index, (kind, child)) in self.children.iter().copied().enumerate() {
             match kind {
                 ZChild::Aligned(alignment) => {
                     let thunk = child.layout(arena, loose);
@@ -2476,13 +3048,36 @@ where
     L: Layout<'a, Command> + 'a,
     F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect) + 'a,
 {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(
-            arena,
-            self.inner
-                .layout(arena, constraints)
-                .paint_below(self.painter),
-        )
+    type Thunk = Measured<L::Thunk>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk {
+        Measured::through(self.inner.measure(arena, constraints))
+    }
+}
+
+impl<'a, Command: 'a, L, F> Thunk<'a, Command, Backdrop<L, F>> for Measured<L::Thunk>
+where
+    L: Layout<'a, Command> + 'a,
+    F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect) + 'a,
+{
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.baseline
+    }
+
+    fn realize(
+        self,
+        layout: Backdrop<L, F>,
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> WidgetBox<'a, Command> {
+        let child = crate::bound(layout.inner, self.inner);
+        child
+            .paint_below(layout.painter)
+            .realize((), arena, viewport)
     }
 }
 

@@ -582,11 +582,11 @@ where
     T::Command: Send + 'static,
 {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <Combo<T> as imba::View>::Command> + 'a {
-        let ComboLayout { this, store, ui } = self;
+        let ComboLayout { this, store, ui } = *self;
         this.cell(arena, store, ui, constraints.max.height)
     }
 }
@@ -596,8 +596,10 @@ impl<'a, T: ComboItem> imba::layout::Layout<'a, <Combo<T> as imba::View>::Comman
 where
     T::Command: Send + 'static,
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <Combo<T> as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Combo<T> as imba::View>::Command> {

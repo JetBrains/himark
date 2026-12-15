@@ -329,6 +329,7 @@ impl View for TocView {
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
         let searching = self.search.searching();
         contents_column(
+            arena,
             store,
             imba::layout::LayoutBox::new(
                 arena,
@@ -891,6 +892,7 @@ impl View for OutlineView {
             });
         let searching = self.search.searching();
         contents_column(
+            arena,
             store,
             imba::layout::LayoutBox::new(
                 arena,
@@ -913,10 +915,11 @@ impl View for OutlineView {
 /// The drawer's column around a list — headerless: the band's
 /// Contents word names it.
 fn contents_column<'a, Command: 'a, Keys>(
+    arena: &'a Arena,
     store: &'a Store,
     content: imba::layout::LayoutBox<'a, Command>,
     keys: Keys,
-) -> chrome::ContentsColumn<'a, Command, Keys>
+) -> chrome::ContentsColumn<'a, Command>
 where
     Keys: imba::layout::EventHandler<Command> + 'a,
 {
@@ -930,7 +933,7 @@ where
             .top_gap,
         ground: theme.part(::editor::theme::InkChrome::KEY).ground.0,
         rule: window.divider.0,
-        keys,
+        keys: imba::layout::LayoutBox::new(arena, imba::layout::Fill::new().on_event(keys)),
     }
 }
 

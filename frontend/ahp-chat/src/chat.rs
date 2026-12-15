@@ -2014,7 +2014,7 @@ impl<'a> imba::layout::LayoutValue for ChatViewLayout<'a> {}
 
 impl<'a> ChatViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, ChatPanelCommand> + 'a {
@@ -2023,17 +2023,13 @@ impl<'a> ChatViewLayout<'a> {
             store,
             ui,
             view,
-        } = self;
+        } = *self;
         let size = constraints.max;
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
-        view.panel_width
-            .store(size.width.max(1.0).to_bits(), Ordering::Relaxed);
 
         let (band_h, stack_h, toolbar_h) = view.band.heights(store, &this.stack, size.height);
         let rows_height = (size.height - band_h - stack_h - toolbar_h).max(1.0);
-        view.rows_height
-            .store(rows_height.to_bits(), Ordering::Relaxed);
 
         let mut panel = container(arena, size);
 
@@ -2086,7 +2082,7 @@ impl<'a> ChatViewLayout<'a> {
         let focus = view.focus;
         let boot = matches!(this.state, Link::Idle);
         let strip_top = size.height - toolbar_h + chrome.options_top;
-        panel.wrap_realized(move |panel| ChatWidget {
+        let laid = panel.wrap_realized(move |panel| ChatWidget {
             panel,
             rows_height: rows_height_,
             focus,
@@ -2094,13 +2090,23 @@ impl<'a> ChatViewLayout<'a> {
             toolbar_stale,
             strip_origin,
             strip_top,
+        });
+        // The panel's width and the rows' height are remembered when
+        // the panel is placed, not each time it is measured.
+        imba::thunk_ext::recording(laid, move || {
+            view.panel_width
+                .store(size.width.max(1.0).to_bits(), Ordering::Relaxed);
+            view.rows_height
+                .store(rows_height.to_bits(), Ordering::Relaxed);
         })
     }
 }
 
 impl<'a> imba::layout::Layout<'a, ChatPanelCommand> for ChatViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, ChatPanelCommand>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, ChatPanelCommand> {

@@ -142,11 +142,11 @@ impl<'a> imba::layout::LayoutValue for PairPaneLayout<'a> {}
 
 impl<'a> PairPaneLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <PairPane as imba::View>::Command> + 'a {
-        let PairPaneLayout { this, store, ui } = self;
+        let PairPaneLayout { this, store, ui } = *self;
         // A real THUNK: the gathered view moves into the arena, and
         // `realize` lays it ONCE, bounded by the honest viewport —
         // the widget closes over the result and every later ask
@@ -169,8 +169,10 @@ impl<'a> PairPaneLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <PairPane as imba::View>::Command> for PairPaneLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <PairPane as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <PairPane as imba::View>::Command> {
@@ -200,7 +202,7 @@ impl<'a> imba::Thunk<'a, UnifiedDiffCommand> for GatheredThunk<'a> {
                     self.arena,
                     self.constraints,
                 );
-                gfx::Size::new(self.constraints.max.width, imba::Thunk::size(&inner).height)
+                gfx::Size::new(self.constraints.max.width, inner.size().height)
             }
             None => gfx::Size::default(),
         };
@@ -210,6 +212,7 @@ impl<'a> imba::Thunk<'a, UnifiedDiffCommand> for GatheredThunk<'a> {
 
     fn realize(
         self,
+        _: (),
         arena: &'a Arena,
         viewport: gfx::Rect,
     ) -> imba::WidgetBox<'a, UnifiedDiffCommand> {
@@ -219,7 +222,7 @@ impl<'a> imba::Thunk<'a, UnifiedDiffCommand> for GatheredThunk<'a> {
                 self.arena,
                 self.constraints,
             )
-            .realize(arena, viewport)
+            .realize((), arena, viewport)
         });
         imba::WidgetBox::new(
             arena,

@@ -485,8 +485,10 @@ struct FoldStripLayout<'a> {
 impl imba::layout::LayoutValue for FoldStripLayout<'_> {}
 
 impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, FoldCommand>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, FoldCommand> {
@@ -507,6 +509,7 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
             ui,
             ..
         } = self;
+        let (lines, place, ui) = (*lines, *place, *ui);
         let edge_h = chrome.fold_edge_height;
         let number_font = crate::editor_view::gutter_font(gutter.number_size);
         let number_ink = ink.mono_dim.0;
@@ -619,8 +622,10 @@ struct Chevron {
 impl imba::layout::LayoutValue for Chevron {}
 
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Chevron {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         _constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {
@@ -631,7 +636,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Chevron {
             stroke,
             color,
             down,
-        } = self;
+        } = *self;
         imba::ThunkBox::new(
             arena,
             imba::leaf::leaf::<Command>(hit, hit).paint_instead(move |_arena, canvas, rect| {

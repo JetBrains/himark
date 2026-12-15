@@ -85,7 +85,7 @@ impl<'a, Command: 'a> Thunk<'a, Command> for Container<'a, Command> {
         self.size
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         WidgetBox::new(arena, self.realize_into(viewport))
     }
 }
@@ -108,7 +108,7 @@ where
         self.container.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let ContainerWrap { container, wrap } = self;
         WidgetBox::new(arena, (wrap)(container.realize_into(viewport)))
     }
@@ -139,7 +139,7 @@ impl<'a, Command: 'a> RealizedContainer<'a, Command> {
         let rect = Rect::from_xywh(x, y, size.width, size.height);
 
         let child_viewport = viewport_for_child(viewport, rect).unwrap_or_default();
-        let mut widget = thunk.realize(self.arena, child_viewport);
+        let mut widget = thunk.realize((), self.arena, child_viewport);
 
         let mut overlays = widget.overlays();
         for overlay in &mut overlays {

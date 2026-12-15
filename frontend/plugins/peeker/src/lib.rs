@@ -1742,13 +1742,12 @@ impl<'a> imba::layout::LayoutValue for PeekerLayout<'a> {}
 
 impl<'a> PeekerLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <Peeker as imba::View>::Command> + 'a {
-        let PeekerLayout { this, store, ui } = self;
+        let PeekerLayout { this, store, ui } = *self;
         use imba::layout::{fixed, Column};
-        use imba::Thunk as _;
         let size = constraints.max;
         let themes = ::editor::env::Themes::of(store);
         let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
@@ -1994,8 +1993,10 @@ impl<'a> PeekerLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <Peeker as imba::View>::Command> for PeekerLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <Peeker as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Peeker as imba::View>::Command> {

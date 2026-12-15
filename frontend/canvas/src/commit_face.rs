@@ -349,11 +349,11 @@ impl<'a> imba::layout::LayoutValue for CommitFaceLayout<'a> {}
 
 impl<'a> CommitFaceLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <CommitFace as imba::View>::Command> + 'a {
-        let CommitFaceLayout { this, store, ui } = self;
+        let CommitFaceLayout { this, store, ui } = *self;
         use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
         let width = constraints.max.width.max(1.0);
         let theme = env::Themes::of(store);
@@ -474,8 +474,10 @@ impl<'a> CommitFaceLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <CommitFace as imba::View>::Command> for CommitFaceLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <CommitFace as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <CommitFace as imba::View>::Command> {

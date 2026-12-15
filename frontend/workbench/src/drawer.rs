@@ -180,11 +180,11 @@ impl<'a> imba::layout::LayoutValue for DrawerLayout<'a> {}
 
 impl<'a> DrawerLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <Drawer as imba::View>::Command> + 'a {
-        let DrawerLayout { this, store, ui } = self;
+        let DrawerLayout { this, store, ui } = *self;
         let size = constraints.max;
         let mut surface = container(arena, size);
         let content = this
@@ -210,8 +210,10 @@ impl<'a> DrawerLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <Drawer as imba::View>::Command> for DrawerLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <Drawer as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Drawer as imba::View>::Command> {

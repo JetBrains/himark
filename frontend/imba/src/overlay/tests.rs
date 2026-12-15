@@ -101,7 +101,7 @@ fn one<'a, C: 'a>(
 #[test]
 fn a_plain_widget_answers_no_overlays_and_allocates_nothing() {
     let arena = Arena::default();
-    let mut widget = leaf::<Cmd>(10.0, 10.0).realize(&arena, viewport());
+    let mut widget = leaf::<Cmd>(10.0, 10.0).realize((), &arena, viewport());
     let overlays = widget.overlays();
     assert!(overlays.is_empty());
     assert_eq!(overlays.capacity(), 0);
@@ -116,7 +116,7 @@ fn a_request_is_minted_at_realization_self_relative_and_drained_once() {
             recorded.borrow_mut().push((host_size, anchor));
             Vec::new()
         })
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
 
     let mut overlays = widget.overlays();
     assert_eq!(overlays.len(), 1);
@@ -148,7 +148,7 @@ fn placements_offset_anchors_through_nested_containers() {
     let mut root: Container<'_, Cmd> = Container::new(&arena, Size::new(100.0, 100.0));
     root.place(10.0, 20.0, inner);
 
-    let overlays = root.realize(&arena, viewport()).overlays();
+    let overlays = root.realize((), &arena, viewport()).overlays();
     assert_eq!(overlays.len(), 1);
 
     assert_eq!(overlays[0].anchor, Rect::from_xywh(15.0, 26.0, 7.0, 9.0));
@@ -164,7 +164,7 @@ fn unclaimed_requests_keep_bubbling_out_of_a_host() {
     let mut root: Container<'_, Cmd> = Container::new(&arena, Size::new(100.0, 100.0));
     root.place(30.0, 40.0, base);
 
-    let overlays = root.realize(&arena, viewport()).overlays();
+    let overlays = root.realize((), &arena, viewport()).overlays();
     assert_eq!(overlays.len(), 1);
     assert_eq!(overlays[0].host, OUTER);
     assert_eq!(overlays[0].anchor, Rect::from_xywh(30.0, 40.0, 40.0, 40.0));
@@ -176,8 +176,8 @@ fn a_host_with_no_requests_is_transparent() {
     let host = leaf::<Cmd>(80.0, 60.0)
         .event(|_, _, _| EventResult::command(Cmd::Text("base")))
         .overlay_host(HOST);
-    assert_eq!(Thunk::size(&host), Size::new(80.0, 60.0));
-    let mut host = host.realize(&arena, viewport());
+    assert_eq!(host.size(), Size::new(80.0, 60.0));
+    let mut host = host.realize((), &arena, viewport());
     assert_eq!(Widget::size(&host), Size::new(80.0, 60.0));
     assert!(host.overlays().is_empty());
     assert_eq!(
@@ -206,7 +206,7 @@ fn popups_stack_over_the_base_for_positional_events() {
         );
         root
     };
-    let host = base.overlay_host(HOST).realize(&arena, viewport());
+    let host = base.overlay_host(HOST).realize((), &arena, viewport());
 
     assert_eq!(
         command(host.handle_event(&arena, &press(25.0, 25.0), viewport())),
@@ -233,7 +233,7 @@ fn focus_routed_events_try_popups_first_and_fall_through_on_ignored() {
             )
         })
         .overlay_host(HOST)
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
     assert_eq!(
         command(host.handle_event(&arena, &Event::TextInput { text: "x" }, viewport())),
         Cmd::Text("popup")
@@ -249,7 +249,7 @@ fn focus_routed_events_try_popups_first_and_fall_through_on_ignored() {
             )
         })
         .overlay_host(HOST)
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
     assert_eq!(
         command(host.handle_event(&arena, &Event::TextInput { text: "x" }, viewport())),
         Cmd::Text("base")
@@ -278,7 +278,7 @@ fn one_request_answers_a_batch_of_thunks() {
             ]
         })
         .overlay_host(HOST)
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
 
     for (name, y) in [("a", 5.0), ("b", 45.0), ("c", 85.0)] {
         assert_eq!(
@@ -333,7 +333,7 @@ fn same_key_recursion_chains_submenus_with_anchors_at_each_placement() {
             )
         })
         .overlay_host(HOST)
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
 
     assert_eq!(
         *recorded.borrow(),
@@ -373,7 +373,7 @@ fn a_popup_can_ask_an_outer_host_for_more_room() {
 
     let mut root: Container<'_, Cmd> = Container::new(&arena, Size::new(200.0, 200.0));
     root.place(100.0, 50.0, inner);
-    let _outer = root.overlay_host(OUTER).realize(&arena, viewport());
+    let _outer = root.overlay_host(OUTER).realize((), &arena, viewport());
 
     assert_eq!(
         *recorded.borrow(),
@@ -411,7 +411,7 @@ fn recursion_crosses_map_boundaries_with_the_origin_scope() {
         })
         .map(Outer::Wrapped)
         .overlay_host(HOST)
-        .realize(&arena, viewport());
+        .realize((), &arena, viewport());
 
     assert_eq!(
         command(host.handle_event(&arena, &press(15.0, 15.0), viewport())),
@@ -435,7 +435,7 @@ fn a_lazy_subtree_mints_requests_only_for_what_realizes() {
             Size::new(100.0, 1000.0)
         }
 
-        fn realize(self, arena: &'a Arena, viewport: Rect) -> crate::WidgetBox<'a, Cmd> {
+        fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> crate::WidgetBox<'a, Cmd> {
             let mut content: Container<'_, Cmd> = Container::new(arena, Size::new(100.0, 1000.0));
             let first = (viewport.top / 100.0).floor() as i32;
             let last = (viewport.bottom / 100.0).ceil() as i32;
@@ -446,19 +446,19 @@ fn a_lazy_subtree_mints_requests_only_for_what_realizes() {
                     leaf::<Cmd>(10.0, 10.0).overlay(HOST, |_, _: Rect| Vec::new()),
                 );
             }
-            content.realize(arena, viewport)
+            content.realize((), arena, viewport)
         }
     }
 
     let arena = Arena::default();
 
-    let mut widget = LazyProducer.realize(&arena, Rect::from_xywh(0.0, 200.0, 100.0, 200.0));
+    let mut widget = LazyProducer.realize((), &arena, Rect::from_xywh(0.0, 200.0, 100.0, 200.0));
     let overlays = widget.overlays();
     assert_eq!(overlays.len(), 2);
     assert_eq!(overlays[0].anchor, Rect::from_xywh(0.0, 200.0, 10.0, 10.0));
     assert_eq!(overlays[1].anchor, Rect::from_xywh(0.0, 300.0, 10.0, 10.0));
 
-    let mut widget = LazyProducer.realize(&arena, Rect::default());
+    let mut widget = LazyProducer.realize((), &arena, Rect::default());
     assert!(widget.overlays().is_empty());
 }
 
@@ -519,7 +519,7 @@ fn scroll_carries_anchors_by_the_scroll_offset() {
             max: Size::new(100.0, 200.0),
         },
     )
-    .realize(&arena, Rect::from_wh(100.0, 200.0));
+    .realize((), &arena, Rect::from_wh(100.0, 200.0));
 
     let overlays = widget.overlays();
     assert_eq!(overlays.len(), 1);

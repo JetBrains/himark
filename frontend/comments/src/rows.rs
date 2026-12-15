@@ -197,16 +197,19 @@ struct QuoteLine<'a, Command> {
 impl<Command> LayoutValue for QuoteLine<'_, Command> {}
 
 impl<'a, Command: 'a> Layout<'a, Command> for QuoteLine<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let QuoteLine { quote, trail, gap } = self;
+        let gap = *gap;
         let loose = Constraints {
             min: Size::default(),
             max: constraints.max,
         };
-        let trail = trail.layout(arena, loose);
-        let reserved = imba::Thunk::size(&trail).width + gap;
+        let trail = trail.measure(arena, loose);
+        let reserved = trail.size().width + gap;
         let bounded = constraints.max.width < f32::MAX / 2.0;
-        let quote = Layout::<Command>::layout(
+        let quote = Layout::<Command>::measure(
             quote,
             arena,
             Constraints {

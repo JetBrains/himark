@@ -592,11 +592,11 @@ impl<'a> imba::layout::LayoutValue for PeekViewLayout<'a> {}
 
 impl<'a> PeekViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <PeekView as imba::View>::Command> + 'a {
-        let PeekViewLayout { this, store, ui } = self;
+        let PeekViewLayout { this, store, ui } = *self;
         let width = constraints.max.width.min(this.width).max(120.0);
         let size = Size::new(width, PEEK_HEIGHT);
         let chrome = editor::env::Themes::of(store).part(::hikit::chrome::PeekerChrome::KEY);
@@ -707,8 +707,10 @@ impl<'a> PeekViewLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <PeekView as imba::View>::Command> for PeekViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <PeekView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <PeekView as imba::View>::Command> {
@@ -1057,6 +1059,7 @@ mod tests {
                     &arena,
                     imba::constraints::Constraints::tight(gfx::Size::new(600.0, 500.0)),
                 ),
+                (),
                 &arena,
                 viewport,
             );

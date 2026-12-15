@@ -184,12 +184,19 @@ struct Scaled<'a>(&'a SvgView);
 impl crate::layout::LayoutValue for Scaled<'_> {}
 
 impl<'a> crate::layout::Layout<'a, SvgCommand> for Scaled<'a> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> crate::ThunkBox<'a, SvgCommand> {
-        let size = self.0.scaled(constraints.max.width);
+    type Thunk = crate::ThunkBox<'a, SvgCommand>;
+
+    fn measure(
+        &self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> crate::ThunkBox<'a, SvgCommand> {
+        let view = self.0;
+        let size = view.scaled(constraints.max.width);
         crate::ThunkBox::new(
             arena,
             crate::leaf::leaf(size.width, size.height)
-                .paint_instead(move |_, canvas, rect| self.0.paint(canvas, rect)),
+                .paint_instead(move |_, canvas, rect| view.paint(canvas, rect)),
         )
     }
 }

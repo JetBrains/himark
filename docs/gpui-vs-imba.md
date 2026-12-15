@@ -16,10 +16,10 @@ five modifiers and `Text`. GPUI's is CSS: flexbox and grid through
 taffy, with text that wraps inside layout. imba is weaker in four
 places that matter today:
 
-1. **A child cannot be measured without being placed.** There is no
-   way to ask "how wide do you want to be", so nothing can size to
-   content across siblings (equal-width buttons, table columns,
-   stretch to the tallest).
+1. **A child could not be measured without being placed.** Fixed
+   on 2026-12-15: `Layout::measure` borrows, so a parent can ask
+   "how wide do you want to be". Stretch to the tallest uses it;
+   equal-width buttons and table columns are not built on it yet.
 2. **The stock set is thin.** No stretch, no main-axis distribution,
    no min/max size, no shrink, no flex wrap, no grid.
 3. **Much of placement is still hand-written.** 31 views lay
@@ -85,14 +85,11 @@ wrap and content-sized tracks possible.
 
 ## Where imba's layout is weaker
 
-**No measurement without commitment.** This is the root limit. The
-visible symptoms:
+**No measurement without commitment.** This was the root limit
+until `measure`. The visible symptoms:
 
-- No `Stretch`. `Flex::lay` hands children a zero cross minimum and
-  sizes the stack to the widest child after the fact, when the
-  children are already laid. Dividers and backgrounds that should
-  span the row height need `ZBox::child_match_parent` or a known
-  height from the theme.
+- `Stretch` was missing until `measure` (below); `CrossAlign::Stretch`
+  now measures the short children again at the tallest.
 - No shrink and no priority. A row of a long title and a trailing
   button gives the title everything unless the author makes the
   title weighted. Getting it wrong clips the button silently.
@@ -103,21 +100,22 @@ visible symptoms:
 Compose has a separate intrinsic query, but its default answer
 re-runs the node's measure block against stand-in children, which
 works because the block and the children can be called again. imba
-cannot copy that: a child layout is moved into `layout(self)`. An optional query that answers "unknown"
+could not copy that while a child layout was moved into
+`layout(self)`. An optional query that answers "unknown"
 does not help either, since one unknown child makes every ancestor
 unknown.
 
 A separate `measure(&self, constraints) -> Size` beside the
 consuming `layout(self, ..)` would answer the query, but every
-layout would do the same work in two methods. The agreed design
-(2026-12-15, not built yet) changes the stage instead: measuring
-borrows, and the thunk is what measuring answers.
+layout would do the same work in two methods. The design built on
+2026-12-15 changes the stage instead: measuring borrows, and the
+thunk is what measuring answers.
 
 `Layout::measure(&self, ..)` answers the thunk, and
 `Thunk::realize` takes the layout by value. The pipeline stays
 `display → measure → realize`; a parent may measure a child under
 several constraints and keeps one thunk. The design is in
-`docs/ui/measure.md`.
+`docs/ui/UI.md`, "Measure".
 
 That ruled out the `laid` closure adapter: a closure has one body
 and cannot be asked twice. `laid` is gone and every layout is now
@@ -227,9 +225,9 @@ Of those structs:
   - not read yet: `SessionTreeViewLayout`, `CommentViewLayout`,
     `ListKeyboardLayout`, `ResultLabelLayout`.
 
-What moves when `measure` becomes pure:
+What moved when `measure` became pure:
 
-- **Writes go to `realize`.** `ListLayout` stores `laid_width` and
+- **Writes went to `realize`.** `ListLayout` stores `laid_width` and
   `panned`, `ChatViewLayout` stores `panel_width` and `rows_height`
   (the transcript through `record_constraints`),
   `TableEditorLayout` stores `available`, `TerminalViewLayout` sets
@@ -245,16 +243,15 @@ What moves when `measure` becomes pure:
   return a thunk (`composer.layout(.., width, height, ..)`,
   `find.layout(.., width)`, `face_row(.., width)`,
   `preview_header(.., width)`). They skip the layout stage and
-  have to become layouts before their callers can.
+  have to become layouts before a parent can ask them twice. Not
+  done.
 - **Thunk combinators.** `map`, `event`, `paint_below` and
-  `overlay_host` on `ThunkExt` and their `LayoutExt` twins become
-  one set: the thunk of `MapLayout` is the map thunk.
+  `overlay_host` on `ThunkExt` stay for hand-written bodies. Their
+  `LayoutExt` twins answer a typed thunk whose `realize` applies
+  the `ThunkExt` one, so the widget half exists once.
 
-Order of work from here: the two traits and `LayoutBox`, the stock
-layouts, the leaves, then the view layouts one at a time. A
-hand-written body boxes the children it builds (`LayoutBox`),
-measures them and places their thunks in a `container`, as it does
-today.
+A hand-written body holds the children it places as `LayoutBox`,
+measures them and places their thunks in a `container`.
 
 ## Where imba is weaker outside layout
 
@@ -319,9 +316,9 @@ today.
 5. Round placement offsets to whole pixels in `Flex`, `Align` and
    `ZBox`.
 6. `Layout::measure(&self, ..) -> Thunk` with `realize` taking the
-   layout, as described above (`laid` is retired, so nothing blocks
-   it); then `Stretch`, shrink and a `Table`/`Grid`
-   layout on top to retire `himarkdown/table.rs`.
+   layout, as described above (done, with `Stretch`); then shrink
+   priority and a `Table`/`Grid` layout on top to retire
+   `himarkdown/table.rs`.
 7. Accessibility is the largest gap and the only one that needs a
    design of its own: an AccessKit tree folded up the realized
    widgets the way `layout_data` is folded today, handed to GPUI's
@@ -329,5 +326,4 @@ today.
 
 Adopting taffy inside imba is the alternative to 1, 3 and 6. It
 would give CSS semantics at once, and it would cost the single-pass
-guarantee and the consumed-once `Layout` values, since taffy needs
-nodes it can measure again.
+guarantee, since taffy decides how often a node is measured.

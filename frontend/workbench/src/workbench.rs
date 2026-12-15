@@ -568,8 +568,10 @@ struct WorkbenchFrame<'a> {
 impl imba::layout::LayoutValue for WorkbenchFrame<'_> {}
 
 impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, WorkbenchCommand>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, WorkbenchCommand> {
@@ -705,10 +707,15 @@ struct ColumnsWidget<'a> {
 
 impl<'a> Thunk<'a, WorkbenchCommand> for ColumnsWidget<'a> {
     fn size(&self) -> Size {
-        Thunk::size(&self.panes)
+        self.panes.size()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> imba::WidgetBox<'a, WorkbenchCommand> {
+    fn realize(
+        self,
+        _: (),
+        arena: &'a Arena,
+        viewport: Rect,
+    ) -> imba::WidgetBox<'a, WorkbenchCommand> {
         let ColumnsWidget {
             background,
             panes,

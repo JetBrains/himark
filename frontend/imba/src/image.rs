@@ -123,16 +123,19 @@ struct Scaled<'a>(&'a ImageView);
 impl crate::layout::LayoutValue for Scaled<'_> {}
 
 impl<'a> crate::layout::Layout<'a, ImageCommand> for Scaled<'a> {
-    fn layout(
-        self,
+    type Thunk = crate::ThunkBox<'a, ImageCommand>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, ImageCommand> {
-        let size = self.0.scaled(constraints.max.width);
+        let view = self.0;
+        let size = view.scaled(constraints.max.width);
         crate::ThunkBox::new(
             arena,
             crate::leaf::leaf(size.width, size.height)
-                .paint_instead(move |_, canvas, rect| self.0.paint(canvas, rect)),
+                .paint_instead(move |_, canvas, rect| view.paint(canvas, rect)),
         )
     }
 }

@@ -295,11 +295,11 @@ impl<'a> imba::layout::LayoutValue for ChangesFaceLayout<'a> {}
 
 impl<'a> ChangesFaceLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ChangesFace as imba::View>::Command> + 'a {
-        let ChangesFaceLayout { this, store, ui } = self;
+        let ChangesFaceLayout { this, store, ui } = *self;
         use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
         let width = constraints.max.width.max(1.0);
         let totals = this.canvas.totals(store);
@@ -367,8 +367,10 @@ impl<'a> ChangesFaceLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <ChangesFace as imba::View>::Command> for ChangesFaceLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ChangesFace as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ChangesFace as imba::View>::Command> {

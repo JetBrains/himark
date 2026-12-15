@@ -452,11 +452,11 @@ impl<'a> imba::layout::LayoutValue for DemoInlayLayout<'a> {}
 
 impl<'a> DemoInlayLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <DemoInlay as imba::View>::Command> + 'a {
-        let DemoInlayLayout { this, ui } = self;
+        let DemoInlayLayout { this, ui } = *self;
         let size = this.size_for(constraints);
         let card = imba::leaf::leaf(size.width, size.height)
             .paint_instead(|_arena, canvas, rect| this.paint(canvas, rect))
@@ -499,8 +499,10 @@ impl<'a> DemoInlayLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <DemoInlay as imba::View>::Command> for DemoInlayLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <DemoInlay as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <DemoInlay as imba::View>::Command> {

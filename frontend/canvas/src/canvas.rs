@@ -26,8 +26,7 @@ use gfx::Size;
 use imba::effect::{AnyEffect, Effects};
 use imba::event::Placement;
 use imba::list::{ListCommand, ListSlice, ListView, StickyStyle};
-use imba::thunk_ext::ThunkExt;
-use imba::{arena::Arena, constraints::Constraints, store::Store, ui::UiCtx, Thunk, View};
+use imba::{arena::Arena, constraints::Constraints, store::Store, ui::UiCtx, View};
 
 /// The row key: the file's `new` side names the FILE node (the header
 /// row and its cover span — the reveal target), and the diff child
@@ -1581,7 +1580,7 @@ fn mounted(
                 max: Size::new(editor_width + gutter, f32::MAX),
             },
         );
-        Thunk::size(&thunk).height
+        thunk.size().height
     };
     Some((pane, height))
 }

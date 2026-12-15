@@ -533,11 +533,11 @@ impl<'a> imba::layout::LayoutValue for ChangesViewLayout<'a> {}
 
 impl<'a> ChangesViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ChangesView as imba::View>::Command> + 'a {
-        let ChangesViewLayout { this, store, ui } = self;
+        let ChangesViewLayout { this, store, ui } = *self;
         // SCROLLER-FREE: the view lays its content height; the
         // scroll sits where the view is MOUNTED — the workbench
         // pane's ScrollView, a native shell's scroller.
@@ -616,8 +616,10 @@ impl<'a> ChangesViewLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <ChangesView as imba::View>::Command> for ChangesViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ChangesView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ChangesView as imba::View>::Command> {

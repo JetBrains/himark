@@ -145,12 +145,12 @@ where
         self.inner.size()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, ParentCommand> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, ParentCommand> {
         let MappedThunk { inner, map } = self;
         WidgetBox::new(
             arena,
             MappedWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 map,
             },
         )
@@ -211,7 +211,7 @@ where
         self.inner.size()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let OverlayHostThunk { key, inner, .. } = self;
         let host_size = inner.size();
 

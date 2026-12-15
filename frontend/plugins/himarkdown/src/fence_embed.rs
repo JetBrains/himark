@@ -562,8 +562,10 @@ struct EmbedFrame<'a> {
 impl imba::layout::LayoutValue for EmbedFrame<'_> {}
 
 impl<'a> imba::layout::Layout<'a, editor::editor_view::EditorCommand> for EmbedFrame<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, editor::editor_view::EditorCommand>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, editor::editor_view::EditorCommand> {

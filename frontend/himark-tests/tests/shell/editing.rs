@@ -602,7 +602,7 @@ fn an_inlay_paints_focused_only_while_it_holds_the_editors_focus() {
         );
         let mut surface = gfx_raster::raster_tuple((420, 600)).expect("a surface");
         let viewport = gfx::Rect::from_wh(420.0, 600.0);
-        let widget = imba::Thunk::realize(widget, &arena, viewport);
+        let widget = imba::Thunk::realize(widget, (), &arena, viewport);
         widget
             .handle_event(
                 &arena,
@@ -1651,6 +1651,7 @@ fn double_and_triple_click_select_word_and_line() {
                 &arena,
                 Constraints::tight(Size::new(420.0, 400.0)),
             ),
+            (),
             &arena,
             Rect::from_wh(420.0, 400.0),
         )

@@ -61,7 +61,7 @@ impl BridgeView for PanelMount {
         // scroller's loose measure the ceiling is infinite, and
         // the content's own height IS the answer. Tight
         // constraints land on the same size either way.
-        let size = imba::Thunk::size(&content);
+        let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
             0.0,
@@ -134,7 +134,7 @@ where
         // infinite container poisons the slot's size: the measure
         // never reaches the scroller and hit-testing dies against
         // an infinite rect. Tight constraints land the same.
-        let size = imba::Thunk::size(&content);
+        let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
             0.0,
@@ -327,7 +327,6 @@ impl BridgeView for OverlayMount {
         ui: &'a UiCtx,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, AppCommand> {
-        use imba::Thunk as _;
         let Some(parent) = self.parent_ref() else {
             // The parent unmounted under the popover — stand
             // empty; the shell closes on the next epoch.
@@ -425,7 +424,7 @@ impl BridgeView for DynModalMount {
     ) -> ThunkBox<'a, AppCommand> {
         let id = self.id;
         let content = self.view.layout_dyn(arena, store, ui, constraints);
-        let size = imba::Thunk::size(&content);
+        let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
             0.0,
@@ -717,7 +716,7 @@ impl BridgeView for EditorMount {
         // The container takes the CONTENT's size, not the ceiling:
         // under the native scroller's loose measure the ceiling is
         // infinite, and the content's own height IS the answer.
-        let size = imba::Thunk::size(&content);
+        let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
             0.0,

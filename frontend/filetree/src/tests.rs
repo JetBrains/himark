@@ -265,7 +265,7 @@ fn folders_added_mid_session_join_on_paint() {
             &arena,
             imba::constraints::Constraints::tight(size),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(400.0, 600.0));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
@@ -628,7 +628,7 @@ fn an_unfocused_paint_cancels_the_edit() {
             &arena,
             imba::constraints::Constraints::tight(gfx::Size::new(400.0, 600.0)),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(400.0, 600.0));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
@@ -697,7 +697,7 @@ fn a_departed_folder_leaves_the_tree_on_paint() {
             &arena,
             imba::constraints::Constraints::tight(gfx::Size::new(400.0, 600.0)),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(400.0, 600.0));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
@@ -1104,7 +1104,7 @@ fn a_theme_switch_re_resolves_the_selection_style() {
             &arena,
             imba::constraints::Constraints::tight(size),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(400.0, 600.0));
         imba::Widget::handle_event(
             &widget,
             &arena,

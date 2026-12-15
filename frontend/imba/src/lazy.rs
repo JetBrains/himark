@@ -37,7 +37,7 @@ where
         self.size
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         WidgetBox::new(arena, (self.layout)(viewport))
     }
 }

@@ -288,8 +288,10 @@ impl Disc {
 impl imba::layout::LayoutValue for Disc {}
 
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Disc {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         _constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {
@@ -297,7 +299,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Disc {
             color,
             diameter,
             stroke,
-        } = self;
+        } = *self;
         imba::ThunkBox::new(
             arena,
             imba::thunk_ext::ThunkExt::paint_instead(
@@ -512,11 +514,6 @@ impl RowStyle {
     }
 }
 
-enum RowEntry<'a, Command> {
-    Text(imba::layout::Text),
-    Action(imba::layout::Text, Box<dyn Fn() -> Command + 'a>),
-}
-
 /// The one leading-label-trail row: an optional badge (a short status
 /// mark in its own color) leads, the label runs from it, trails pin to
 /// the right inset, everything baseline-aligned and vertically
@@ -525,11 +522,11 @@ enum RowEntry<'a, Command> {
 pub struct ListRow<'a, Command> {
     arena: &'a Arena,
     style: RowStyle,
-    badge: Option<imba::layout::Text>,
-    label: Option<imba::layout::Text>,
+    badge: Option<imba::layout::LayoutBox<'a, Command>>,
+    label: Option<imba::layout::LayoutBox<'a, Command>>,
     /// A word GLUED to the label's end (a directory's "/").
-    suffix: Option<imba::layout::Text>,
-    trails: Vec<RowEntry<'a, Command>>,
+    suffix: Option<imba::layout::LayoutBox<'a, Command>>,
+    trails: Vec<imba::layout::LayoutBox<'a, Command>>,
 }
 
 impl<'a, Command: 'a> ListRow<'a, Command> {
@@ -545,34 +542,49 @@ impl<'a, Command: 'a> ListRow<'a, Command> {
     }
 
     pub fn badge_styled(mut self, style: &TextStyle, content: impl Into<String>) -> Self {
-        self.badge = Some(text(style, content));
+        self.badge = Some(imba::layout::LayoutBox::new(
+            self.arena,
+            text(style, content),
+        ));
         self
     }
 
     pub fn label(mut self, content: impl Into<String>) -> Self {
-        self.label = Some(text(&self.style.label, content));
+        self.label = Some(imba::layout::LayoutBox::new(
+            self.arena,
+            text(&self.style.label, content),
+        ));
         self
     }
 
     pub fn label_styled(mut self, style: &TextStyle, content: impl Into<String>) -> Self {
-        self.label = Some(text(style, content));
+        self.label = Some(imba::layout::LayoutBox::new(
+            self.arena,
+            text(style, content),
+        ));
         self
     }
 
     /// A word right after the label, in its own style — no gap.
     pub fn suffix_styled(mut self, style: &TextStyle, content: impl Into<String>) -> Self {
-        self.suffix = Some(text(style, content));
+        self.suffix = Some(imba::layout::LayoutBox::new(
+            self.arena,
+            text(style, content),
+        ));
         self
     }
 
     pub fn trail(mut self, content: impl Into<String>) -> Self {
-        let entry = RowEntry::Text(text(&self.style.trail, content));
+        let entry = imba::layout::LayoutBox::new(self.arena, text(&self.style.trail, content));
         self.trails.push(entry);
         self
     }
 
     pub fn trail_styled(mut self, style: &TextStyle, content: impl Into<String>) -> Self {
-        self.trails.push(RowEntry::Text(text(style, content)));
+        self.trails.push(imba::layout::LayoutBox::new(
+            self.arena,
+            text(style, content),
+        ));
         self
     }
 
@@ -582,7 +594,10 @@ impl<'a, Command: 'a> ListRow<'a, Command> {
         content: impl Into<String>,
         on_press: impl Fn() -> Command + 'a,
     ) -> Self {
-        let entry = RowEntry::Action(text(&self.style.trail, content), Box::new(on_press));
+        let entry = imba::layout::LayoutBox::new(
+            self.arena,
+            text(&self.style.trail, content).on_click(on_press),
+        );
         self.trails.push(entry);
         self
     }
@@ -591,15 +606,16 @@ impl<'a, Command: 'a> ListRow<'a, Command> {
 impl<'a, Command> imba::layout::LayoutValue for ListRow<'a, Command> {}
 
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let ListRow {
             arena: row_arena,
             style,
-            badge,
-            label,
-            suffix,
             trails,
+            ..
         } = self;
+        let (badge, label, suffix) = (self.badge, self.label, self.suffix);
         let mut row = imba::layout::Row::new(row_arena);
         let badged = badge.is_some();
         if let Some(badge) = badge {
@@ -639,7 +655,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command>
         // of centering.
         row = row.weighted(1.0, imba::layout::Fill::new().height(0.0));
         let last = trails.len().saturating_sub(1);
-        for (index, entry) in trails.into_iter().enumerate() {
+        for (index, entry) in trails.iter().enumerate() {
             let insets = imba::layout::Insets {
                 left: space::S,
                 right: match index == last {
@@ -648,12 +664,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command>
                 },
                 ..Default::default()
             };
-            row = match entry {
-                RowEntry::Text(text) => row.child_by_baseline(text.pad_insets(insets)),
-                RowEntry::Action(text, on_press) => {
-                    row.child_by_baseline(text.on_click(move || on_press()).pad_insets(insets))
-                }
-            };
+            row = row.child_by_baseline(entry.pad_insets(insets));
         }
         // The row's height is ITS OWN: the label's text block plus
         // the style's symmetric air — no shared row-height anywhere.
@@ -740,7 +751,9 @@ mod tests {
                 max: gfx::Size::new(400.0, f32::MAX),
             },
         );
-        let baseline = imba::Thunk::first_baseline(&thunk).expect("the label answers a baseline");
+        let baseline = thunk
+            .first_baseline()
+            .expect("the label answers a baseline");
         assert!(
             (baseline - expected).abs() < 1.5,
             "the label's baseline centers: {baseline} vs expected {expected}"

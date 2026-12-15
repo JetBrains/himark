@@ -253,11 +253,11 @@ impl<'a> imba::layout::LayoutValue for ChatRowLayout<'a> {}
 
 impl<'a> ChatRowLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ChatRow as imba::View>::Command> + 'a {
-        let ChatRowLayout { this, store, ui } = self;
+        let ChatRowLayout { this, store, ui } = *self;
         match this {
             ChatRow::Loader { armed } => {
                 use imba::layout::Layout as _;
@@ -315,8 +315,10 @@ impl<'a> ChatRowLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <ChatRow as imba::View>::Command> for ChatRowLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ChatRow as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ChatRow as imba::View>::Command> {
@@ -384,13 +386,14 @@ where
 
     fn realize(
         self,
+        _: (),
         arena: &'a imba::arena::Arena,
         viewport: Rect,
     ) -> imba::WidgetBox<'a, RowCommand> {
         match self {
-            Either::Loader(thunk) => thunk.realize(arena, viewport),
-            Either::Turn(thunk) => thunk.realize(arena, viewport),
-            Either::Sleeping(thunk) => thunk.realize(arena, viewport),
+            Either::Loader(thunk) => thunk.realize((), arena, viewport),
+            Either::Turn(thunk) => thunk.realize((), arena, viewport),
+            Either::Sleeping(thunk) => thunk.realize((), arena, viewport),
         }
     }
 }

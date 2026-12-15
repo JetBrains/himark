@@ -614,11 +614,11 @@ impl<'a> imba::layout::LayoutValue for BeforeInlayLayout<'a> {}
 
 impl<'a> BeforeInlayLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <BeforeInlay as imba::View>::Command> + 'a {
-        let BeforeInlayLayout { this, store, ui } = self;
+        let BeforeInlayLayout { this, store, ui } = *self;
         use imba::thunk_ext::ThunkExt;
         let size = this.card_size(constraints);
         let appearing = this.grow.running();
@@ -650,8 +650,10 @@ impl<'a> BeforeInlayLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <BeforeInlay as imba::View>::Command> for BeforeInlayLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <BeforeInlay as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <BeforeInlay as imba::View>::Command> {

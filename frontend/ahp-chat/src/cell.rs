@@ -1074,7 +1074,13 @@ struct CardFrame<'a> {
 impl imba::layout::LayoutValue for CardFrame<'_> {}
 
 impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, CellCommand> {
+    type Thunk = imba::ThunkBox<'a, CellCommand>;
+
+    fn measure(
+        &self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, CellCommand> {
         use imba::layout::LayoutExt as _;
         let CardFrame { cell, store, ui } = self;
         let theme = env::Themes::of(store);

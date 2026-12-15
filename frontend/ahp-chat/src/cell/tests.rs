@@ -100,9 +100,9 @@ fn paint_cell(
             max: Size::new(width, f32::MAX),
         },
     );
-    let height = imba::Thunk::size(&thunk).height;
+    let height = thunk.size().height;
     let viewport = Rect::from_wh(width, height);
-    let widget = imba::Thunk::realize(thunk, &arena, viewport);
+    let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
     let mut surface =
         gfx_raster::raster_tuple((width as i32, height.ceil() as i32 + 4)).expect("raster surface");
     let canvas = &surface.canvas();
@@ -192,7 +192,7 @@ fn expanded_before_cards_are_born_full_size() {
                 max: Size::new(640.0, f32::MAX),
             },
         );
-        let height = imba::Thunk::size(&thunk).height;
+        let height = thunk.size().height;
         drop(thunk);
         height
     };
@@ -211,9 +211,9 @@ fn expanded_before_cards_are_born_full_size() {
                     max: Size::new(640.0, f32::MAX),
                 },
             );
-            let height = imba::Thunk::size(&thunk).height;
+            let height = thunk.size().height;
             let viewport = Rect::from_wh(640.0, height);
-            let widget = imba::Thunk::realize(thunk, &arena, viewport);
+            let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
             imba::Widget::handle_event(
                 &widget,
                 &arena,
@@ -273,14 +273,15 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
     for _ in 0..2 {
         let cell = resolved(&before, &after);
         let arena = Arena::default();
-        let height = imba::Thunk::size(&imba::layout::Layout::layout(
+        let height = imba::layout::Layout::layout(
             imba::View::display(&cell, &arena, &store, &ui),
             &arena,
             Constraints {
                 min: Size::default(),
                 max: Size::new(640.0, f32::MAX),
             },
-        ))
+        )
+        .size()
         .height;
         cells.push((cell, height));
     }
@@ -311,7 +312,7 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
             Constraints::tight(Size::new(width, view_h)),
         );
         let viewport = Rect::from_wh(width, view_h);
-        let widget = imba::Thunk::realize(thunk, &arena, viewport);
+        let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
         let mut surface = gfx_raster::raster_tuple((width as i32, view_h as i32)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::from_argb(0xff, 0x10, 0x12, 0x18));
@@ -333,14 +334,15 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
     // The turn's laid extent is exactly the sum of its cells'
     // declared heights — the list contract the scroll rides on.
     let arena = Arena::default();
-    let turn_height = imba::Thunk::size(&imba::layout::Layout::layout(
+    let turn_height = imba::layout::Layout::layout(
         imba::View::display(scroll.content(), &arena, &store, &ui),
         &arena,
         Constraints {
             min: Size::default(),
             max: Size::new(width, f32::MAX),
         },
-    ))
+    )
+    .size()
     .height;
     assert!(
         (turn_height - declared).abs() < 1.5,

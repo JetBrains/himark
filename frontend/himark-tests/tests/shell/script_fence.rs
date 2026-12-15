@@ -91,7 +91,7 @@ fn dispatch(pane: &TestPane, event: &Event<'_>) -> Vec<EditorCommand> {
             max: gfx::Size::new(WIDTH, f32::MAX),
         },
     );
-    let widget = imba::Thunk::realize(thunk, &arena, viewport);
+    let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
     let commands = widget.handle_event(&arena, event, viewport).into_commands();
     commands
 }

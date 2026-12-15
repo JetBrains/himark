@@ -100,24 +100,27 @@ impl SummaryLine {
     pub fn on_press<'a, Command: 'a>(
         self,
         on_press: impl Fn() -> Command + 'a,
-    ) -> SummaryLayout<impl Fn() -> Command + 'a> {
+    ) -> SummaryLayout<'a, Command> {
         SummaryLayout {
             line: self,
-            on_press,
+            on_press: std::rc::Rc::new(on_press),
         }
     }
 }
 
-pub struct SummaryLayout<F> {
+pub struct SummaryLayout<'a, Command> {
     line: SummaryLine,
-    on_press: F,
+    on_press: std::rc::Rc<dyn Fn() -> Command + 'a>,
 }
 
-impl<F> imba::layout::LayoutValue for SummaryLayout<F> {}
+impl<Command> imba::layout::LayoutValue for SummaryLayout<'_, Command> {}
 
-impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for SummaryLayout<F> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+impl<'a, Command: 'a> Layout<'a, Command> for SummaryLayout<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let SummaryLayout { line, on_press } = self;
+        let on_press = on_press.clone();
         use hikit::ui::text;
         let brief = &line.brief;
         // `+A −R` one word space apart, then the dotted words.

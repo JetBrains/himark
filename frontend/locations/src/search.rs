@@ -364,11 +364,11 @@ impl<'a> imba::layout::LayoutValue for SearchViewLayout<'a> {}
 
 impl<'a> SearchViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <SearchView as imba::View>::Command> + 'a {
-        let SearchViewLayout { this, store, ui } = self;
+        let SearchViewLayout { this, store, ui } = *self;
         let theme = editor::env::Themes::of(store);
         let find = theme.part(crate::chrome::FindChrome::KEY);
         let window = theme.part(::editor::theme::WindowChrome::KEY);
@@ -482,14 +482,14 @@ impl<'a> SearchViewLayout<'a> {
             })
             .layout(arena, head);
         // Presses above the field's rule are the input's area.
-        let input_bottom = imba::Thunk::size(&field).height;
+        let input_bottom = field.size().height;
         let band = line
             .pad_insets(imba::layout::Insets {
                 top: find.options_top,
                 ..edges
             })
             .layout(arena, head);
-        let tree_top = input_bottom + imba::Thunk::size(&band).height + find.results_top;
+        let tree_top = input_bottom + band.size().height + find.results_top;
         // The head is STATIC; only the tree scrolls, in its own
         // band under the counts. The dock lays the panel TIGHT
         // (dock.rs), so the band is the remainder; an unbounded
@@ -563,8 +563,10 @@ impl<'a> SearchViewLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <SearchView as imba::View>::Command> for SearchViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <SearchView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SearchView as imba::View>::Command> {
@@ -883,6 +885,7 @@ mod tests {
                         &arena,
                         imba::constraints::Constraints::tight(Size::new(400.0, 400.0)),
                     ),
+                    (),
                     &arena,
                     gfx::Rect::from_wh(400.0, 400.0),
                 );
@@ -1024,6 +1027,7 @@ mod tests {
                 &arena,
                 Constraints::tight(Size::new(400.0, 400.0)),
             ),
+            (),
             &arena,
             gfx::Rect::from_wh(400.0, 400.0),
         );

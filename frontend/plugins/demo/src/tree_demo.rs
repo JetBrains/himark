@@ -131,11 +131,11 @@ impl<'a> imba::layout::LayoutValue for TreeDemoRowLayout<'a> {}
 
 impl<'a> TreeDemoRowLayout<'a> {
     fn lay(
-        self,
+        &self,
         _arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <TreeDemoRow as imba::View>::Command> + 'a {
-        let TreeDemoRowLayout { this, store, ui } = self;
+        let TreeDemoRowLayout { this, store, ui } = *self;
         let theme = ::editor::env::Themes::of(store);
         imba::eager(TreeDemoRowWidget {
             row: this,
@@ -150,8 +150,10 @@ impl<'a> TreeDemoRowLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <TreeDemoRow as imba::View>::Command> for TreeDemoRowLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <TreeDemoRow as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <TreeDemoRow as imba::View>::Command> {

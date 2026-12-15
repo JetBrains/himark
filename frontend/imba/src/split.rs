@@ -8,7 +8,6 @@ use crate::{
     container::{container, Container},
     event::{Event, EventResult},
     store::Store,
-    thunk_ext::ThunkExt,
     View, Widget,
 };
 use gfx::{Rect, Size};
@@ -213,16 +212,20 @@ where
         use crate::layout::LayoutExt as _;
         SplitLayout {
             split: self,
-            first: self
-                .first
-                .display(arena, store, ui)
-                .map_layout(SplitCommand::First)
-                .focus_scope(self.focused == Pane::First),
-            second: self
-                .second
-                .display(arena, store, ui)
-                .map_layout(SplitCommand::Second)
-                .focus_scope(self.focused == Pane::Second),
+            first: crate::layout::LayoutBox::new(
+                arena,
+                self.first
+                    .display(arena, store, ui)
+                    .map_layout(SplitCommand::First)
+                    .focus_scope(self.focused == Pane::First),
+            ),
+            second: crate::layout::LayoutBox::new(
+                arena,
+                self.second
+                    .display(arena, store, ui)
+                    .map_layout(SplitCommand::Second)
+                    .focus_scope(self.focused == Pane::Second),
+            ),
         }
     }
 }
@@ -243,11 +246,13 @@ impl<'a, First, Second, FirstCommand: 'a, SecondCommand: 'a, FirstLayout, Second
     crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>>
     for SplitLayout<'a, First, Second, FirstLayout, SecondLayout>
 where
-    FirstLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
-    SecondLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
+    FirstLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + Copy + 'a,
+    SecondLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + Copy + 'a,
 {
-    fn layout(
-        self,
+    type Thunk = crate::ThunkBox<'a, SplitCommand<FirstCommand, SecondCommand>>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, SplitCommand<FirstCommand, SecondCommand>> {
@@ -303,11 +308,12 @@ impl<'a, FirstCommand: 'a, SecondCommand: 'a>
     for SplitWidget<'a, FirstCommand, SecondCommand>
 {
     fn size(&self) -> Size {
-        crate::Thunk::size(&self.panes)
+        self.panes.size()
     }
 
     fn realize(
         self,
+        _: (),
         arena: &'a Arena,
         viewport: Rect,
     ) -> crate::WidgetBox<'a, SplitCommand<FirstCommand, SecondCommand>> {

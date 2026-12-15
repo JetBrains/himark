@@ -253,7 +253,7 @@ impl BridgeLayout {
         // with the same fields in the same order.
         let tree = {
             let arena_ref: &'static Arena = unsafe { &*(arena.as_ref() as *const Arena) };
-            Thunk::realize(thunk, arena_ref, viewport)
+            Thunk::realize(thunk, (), arena_ref, viewport)
         };
         Frame {
             tree,

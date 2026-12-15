@@ -162,7 +162,8 @@ mod tests {
                 let event = Event::AnimationClock {
                     now: AnimationClock::from_millis(tick as f64 * 8.0),
                 };
-                let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_size(viewport));
+                let widget =
+                    imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_size(viewport));
                 imba::Widget::handle_event(&widget, &arena, &event, gfx::Rect::from_size(viewport))
                     .into_commands()
             };

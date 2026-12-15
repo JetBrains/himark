@@ -555,11 +555,11 @@ impl<'a> imba::layout::LayoutValue for CommentViewLayout<'a> {}
 
 impl<'a> CommentViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <CommentView as imba::View>::Command> + 'a {
-        let CommentViewLayout { this, store, ui } = self;
+        let CommentViewLayout { this, store, ui } = *self;
         let size = this.card_size(constraints);
         let mut container = imba::container::container(arena, size);
 
@@ -653,8 +653,10 @@ impl<'a> CommentViewLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <CommentView as imba::View>::Command> for CommentViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <CommentView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <CommentView as imba::View>::Command> {
@@ -671,10 +673,11 @@ impl<'a, Inner: Thunk<'a, EditorCommand> + 'a> Thunk<'a, CommentCommand> for Rea
 
     fn realize(
         self,
+        _: (),
         arena: &'a imba::arena::Arena,
         viewport: Rect,
     ) -> imba::WidgetBox<'a, CommentCommand> {
-        imba::WidgetBox::new(arena, ReadOnly(self.0.realize(arena, viewport)))
+        imba::WidgetBox::new(arena, ReadOnly(self.0.realize((), arena, viewport)))
     }
 }
 

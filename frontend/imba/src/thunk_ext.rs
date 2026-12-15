@@ -137,6 +137,41 @@ pub trait ThunkExt<'a, Command>: Thunk<'a, Command> + Sized {
 
 impl<'a, Command, T> ThunkExt<'a, Command> for T where T: Thunk<'a, Command> + Sized {}
 
+/// `inner`, with `record` called once when it is realized: where a
+/// hand-written layout remembers what it was measured at. Measuring
+/// writes nothing; a thunk that is never realized records nothing.
+pub fn recording<'a, Command: 'a, Inner, F>(inner: Inner, record: F) -> impl Thunk<'a, Command> + 'a
+where
+    Inner: Thunk<'a, Command> + 'a,
+    F: FnOnce() + 'a,
+{
+    Recording { inner, record }
+}
+
+struct Recording<Inner, F> {
+    inner: Inner,
+    record: F,
+}
+
+impl<'a, Command: 'a, Inner, F> Thunk<'a, Command> for Recording<Inner, F>
+where
+    Inner: Thunk<'a, Command> + 'a,
+    F: FnOnce() + 'a,
+{
+    fn size(&self) -> Size {
+        self.inner.size()
+    }
+
+    fn first_baseline(&self) -> Option<f32> {
+        self.inner.first_baseline()
+    }
+
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+        (self.record)();
+        self.inner.realize((), arena, viewport)
+    }
+}
+
 struct MapThunk<Inner, Command, F> {
     inner: Inner,
     map: F,
@@ -158,12 +193,12 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, ParentCommand> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, ParentCommand> {
         let MapThunk { inner, map, .. } = self;
         WidgetBox::new(
             arena,
             crate::overlay::MappedWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 map,
             },
         )
@@ -188,12 +223,12 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let FocusScopeThunk { inner, focused, .. } = self;
         WidgetBox::new(
             arena,
             FocusScopeWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 focused,
             },
         )
@@ -220,14 +255,14 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let PaintThunk {
             inner, paint, mode, ..
         } = self;
         WidgetBox::new(
             arena,
             PaintWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 paint,
                 mode,
             },
@@ -254,12 +289,12 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let EventThunk { inner, event, .. } = self;
         WidgetBox::new(
             arena,
             FallbackEventWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 event,
             },
         )
@@ -286,7 +321,7 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let OverlayRequestThunk {
             inner,
             host,
@@ -296,7 +331,7 @@ where
         WidgetBox::new(
             arena,
             OverlayRequestWidget {
-                inner: inner.realize(arena, viewport),
+                inner: inner.realize((), arena, viewport),
                 host,
                 content: Some(content),
             },
@@ -324,9 +359,9 @@ where
         self.inner.first_baseline()
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         let WrapThunk { inner, wrap, .. } = self;
-        WidgetBox::new(arena, (wrap)(inner.realize(arena, viewport)))
+        WidgetBox::new(arena, (wrap)(inner.realize((), arena, viewport)))
     }
 }
 

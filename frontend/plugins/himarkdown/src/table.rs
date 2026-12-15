@@ -1303,17 +1303,16 @@ impl<'a> imba::layout::LayoutValue for TableEditorLayout<'a> {}
 
 impl<'a> TableEditorLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <TableEditor as imba::View>::Command> + 'a {
-        let TableEditorLayout { this, store, ui } = self;
+        let TableEditorLayout { this, store, ui } = *self;
         let strip = this.chrome.control_size + 6.0;
 
         let trailing = this.chrome.control_size * 0.5 + 2.0;
 
         let available = (constraints.max.width - strip - trailing).max(60.0);
-        this.available.store(available.to_bits(), Ordering::Relaxed);
         let widths = TableEditor::widths_at(&this.intrinsics, available, &this.chrome);
         let table = this.table_size(&widths);
         let size = Size::new(
@@ -1355,7 +1354,7 @@ impl<'a> TableEditorLayout<'a> {
 
         let relayout = this.needs_relay(available).then_some(available);
         let painted = &this.painted_focused;
-        container
+        let laid = container
             .paint_below(move |_arena, canvas, _rect| {
                 canvas.save();
                 canvas.translate(strip, strip);
@@ -1366,13 +1365,20 @@ impl<'a> TableEditorLayout<'a> {
                 painted,
                 relayout,
                 inner,
-            })
+            });
+        // The width the table stands at is remembered when it is
+        // placed, not each time it is measured.
+        imba::thunk_ext::recording(laid, move || {
+            this.available.store(available.to_bits(), Ordering::Relaxed);
+        })
     }
 }
 
 impl<'a> imba::layout::Layout<'a, <TableEditor as imba::View>::Command> for TableEditorLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <TableEditor as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <TableEditor as imba::View>::Command> {
@@ -1609,11 +1615,15 @@ mod hitbox {
             max: Size::new(600.0, f32::MAX),
         };
 
-        let _ = imba::layout::Layout::layout(
+        // The table remembers the width it stands at when it is
+        // placed, so the frame is realized, not only measured.
+        let laid = imba::layout::Layout::layout(
             imba::View::display(&editor, &arena, &store, &ui),
             &arena,
             constraints,
         );
+        let viewport = Rect::from_size(laid.size());
+        let _ = imba::Thunk::realize(laid, (), &arena, viewport);
         let widths = solved_widths(&editor);
         let chrome = &editor.chrome;
         let strip = chrome.control_size + 6.0;
@@ -1630,8 +1640,8 @@ mod hitbox {
                 &arena,
                 constraints,
             );
-            let viewport = Rect::from_size(imba::Thunk::size(&widget));
-            let widget = imba::Thunk::realize(widget, &arena, viewport);
+            let viewport = Rect::from_size(widget.size());
+            let widget = imba::Thunk::realize(widget, (), &arena, viewport);
             let result = imba::Widget::handle_event(
                 &widget,
                 &arena,
@@ -1676,7 +1686,7 @@ mod hitbox {
             min: Size::default(),
             max: Size::new(600.0, f32::MAX),
         };
-        let unfocused_size = imba::Thunk::size(&imba::layout::Layout::layout(
+        let unfocused_size = imba::ThunkBox::size(&imba::layout::Layout::layout(
             imba::View::display(&editor, &arena, &store, &ui),
             &arena,
             constraints,
@@ -1698,8 +1708,8 @@ mod hitbox {
                 &arena,
                 constraints,
             );
-            let viewport = Rect::from_size(imba::Thunk::size(&widget));
-            let widget = imba::Thunk::realize(widget, &arena, viewport);
+            let viewport = Rect::from_size(widget.size());
+            let widget = imba::Thunk::realize(widget, (), &arena, viewport);
             imba::Widget::handle_event(&widget, &arena, event, viewport).into_commands()
         };
 
@@ -1737,7 +1747,7 @@ mod hitbox {
 
         editor.focused = Some((1, 0));
         assert_eq!(
-            imba::Thunk::size(&imba::layout::Layout::layout(
+            imba::ThunkBox::size(&imba::layout::Layout::layout(
                 imba::View::display(&editor, &arena, &store, &ui),
                 &arena,
                 constraints

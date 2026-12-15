@@ -250,11 +250,11 @@ impl<'a> imba::layout::LayoutValue for EditorIdViewLayout<'a> {}
 
 impl<'a> EditorIdViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <EditorIdView as imba::View>::Command> + 'a {
-        let EditorIdViewLayout { this, store, ui } = self;
+        let EditorIdViewLayout { this, store, ui } = *self;
         let constraints = Constraints {
             min: constraints.min,
             max: gfx::Size::new(
@@ -289,8 +289,10 @@ impl<'a> EditorIdViewLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <EditorIdView as imba::View>::Command>
     for EditorIdViewLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <EditorIdView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <EditorIdView as imba::View>::Command> {
@@ -320,8 +322,13 @@ impl<'a> imba::Thunk<'a, EditorCommand> for GatheredPane<'a> {
         }
     }
 
-    fn realize(self, arena: &'a Arena, viewport: gfx::Rect) -> imba::WidgetBox<'a, EditorCommand> {
-        let size = imba::Thunk::size(&self);
+    fn realize(
+        self,
+        _: (),
+        arena: &'a Arena,
+        viewport: gfx::Rect,
+    ) -> imba::WidgetBox<'a, EditorCommand> {
+        let size = self.size();
         let GatheredPane {
             ui,
             view,

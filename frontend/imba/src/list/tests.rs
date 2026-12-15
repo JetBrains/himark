@@ -148,6 +148,7 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
             &arena,
             Constraints::tight(Size::new(200.0, 90.0)),
         ),
+        (),
         &arena,
         viewport,
     );
@@ -290,7 +291,7 @@ fn visible_rows_surface_their_overlays_through_the_list() {
         &arena,
         crate::constraints::Constraints::tight(gfx::Size::new(100.0, 120.0)),
     )
-    .realize(&arena, viewport);
+    .realize((), &arena, viewport);
     let overlays = crate::Widget::overlays(&mut widget);
     let anchors: Vec<(crate::overlay::OverlayHost, gfx::Rect)> = overlays
         .iter()
@@ -328,7 +329,7 @@ fn a_resting_viewport_stalls_the_unreachable_ask_quiet() {
                 &arena,
                 crate::constraints::Constraints::tight(gfx::Size::new(100.0, rows.total_height())),
             )
-            .realize(&arena, viewport);
+            .realize((), &arena, viewport);
             let result = crate::Widget::handle_event(
                 &widget,
                 &arena,
@@ -399,7 +400,7 @@ fn the_tail_ask_follows_growth_and_yields_to_the_hand() {
                 &arena,
                 crate::constraints::Constraints::tight(gfx::Size::new(100.0, rows.total_height())),
             )
-            .realize(&arena, viewport);
+            .realize((), &arena, viewport);
             let result = crate::Widget::handle_event(
                 &widget,
                 &arena,
@@ -674,7 +675,7 @@ fn a_panning_scroll_moves_sideways_by_the_extent_of_the_list() {
             &arena,
             Constraints::tight(Size::new(100.0, 200.0)),
         )
-        .realize(&arena, Rect::from_wh(100.0, 200.0));
+        .realize((), &arena, Rect::from_wh(100.0, 200.0));
         let gesture = crate::event::ScrollGesture::default();
         let command: Option<ScrollCommand<_>> = widget
             .handle_event(

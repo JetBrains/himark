@@ -283,7 +283,13 @@ pub(crate) struct RowFrame<'a> {
 impl imba::layout::LayoutValue for RowFrame<'_> {}
 
 impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, RowCommand> {
+    type Thunk = imba::ThunkBox<'a, RowCommand>;
+
+    fn measure(
+        &self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, RowCommand> {
         use imba::layout::LayoutExt as _;
         let RowFrame { row, store, ui } = self;
         let theme = env::Themes::of(store);
@@ -425,7 +431,7 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
                         };
                     // No card: the diff stands on the ground, its air
                     // under it, and the next file's hairline closes it.
-                    let body_height = Thunk::size(&body).height + body_air(&theme);
+                    let body_height = body.size().height + body_air(&theme);
                     let laid = imba::layout::ZBox::new(arena)
                         .child(imba::layout::spacer(width, body_height))
                         .child(imba::layout::fixed(body))

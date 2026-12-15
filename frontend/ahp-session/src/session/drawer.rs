@@ -838,11 +838,11 @@ impl<'a> imba::layout::LayoutValue for AgentsPanelLayout<'a> {}
 
 impl<'a> AgentsPanelLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <AgentsPanel as imba::View>::Command> + 'a {
-        let AgentsPanelLayout { this, store, ui } = self;
+        let AgentsPanelLayout { this, store, ui } = *self;
         let size = constraints.max;
         let mut overlay = container(arena, size);
 
@@ -983,8 +983,10 @@ impl<'a> AgentsPanelLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <AgentsPanel as imba::View>::Command> for AgentsPanelLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <AgentsPanel as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <AgentsPanel as imba::View>::Command> {

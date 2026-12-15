@@ -1040,11 +1040,11 @@ impl<'a> imba::layout::LayoutValue for ScriptEditorLayout<'a> {}
 
 impl<'a> ScriptEditorLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <ScriptEditor as imba::View>::Command> + 'a {
-        let ScriptEditorLayout { this, store, ui } = self;
+        let ScriptEditorLayout { this, store, ui } = *self;
         let width = constraints.max.width;
         let resize = ((this.view.layout_width() - width).abs() > 1.0).then_some(width);
         this.view
@@ -1064,8 +1064,10 @@ impl<'a> ScriptEditorLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <ScriptEditor as imba::View>::Command>
     for ScriptEditorLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <ScriptEditor as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ScriptEditor as imba::View>::Command> {

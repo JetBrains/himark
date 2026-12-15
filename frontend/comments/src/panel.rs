@@ -520,25 +520,27 @@ impl View for CommentsView {
                     _ => EventResult::Ignored,
                 },
             );
-        Reconciled { panel, stale }
+        Reconciled {
+            panel: imba::layout::LayoutBox::new(arena, panel),
+            stale,
+        }
     }
 }
 
 /// The panel with its reconcile probe: a paint that finds the
 /// collection moved past the rows asks for a refresh.
-struct Reconciled<L> {
-    panel: L,
+struct Reconciled<'a> {
+    panel: imba::layout::LayoutBox<'a, CommentsViewCommand>,
     stale: bool,
 }
 
-impl<L> imba::layout::LayoutValue for Reconciled<L> {}
+impl imba::layout::LayoutValue for Reconciled<'_> {}
 
-impl<'a, L> imba::layout::Layout<'a, CommentsViewCommand> for Reconciled<L>
-where
-    L: imba::layout::Layout<'a, CommentsViewCommand> + 'a,
-{
-    fn layout(
-        self,
+impl<'a> imba::layout::Layout<'a, CommentsViewCommand> for Reconciled<'a> {
+    type Thunk = imba::ThunkBox<'a, CommentsViewCommand>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, CommentsViewCommand> {

@@ -513,11 +513,11 @@ impl<'a> imba::layout::LayoutValue for UnifiedDiffViewLayout<'a> {}
 
 impl<'a> UnifiedDiffViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <UnifiedDiffView as imba::View>::Command> + 'a {
-        let UnifiedDiffViewLayout { this, store, ui } = self;
+        let UnifiedDiffViewLayout { this, store, ui } = *self;
         let face: imba::ThunkBox<'a, UnifiedDiffCommand> = match this.inline_face(store) {
             Some(view) if this.layout == DiffLayout::Inline => {
                 // A real THUNK: the projected inlays and the
@@ -574,8 +574,10 @@ impl<'a> UnifiedDiffViewLayout<'a> {
 impl<'a> imba::layout::Layout<'a, <UnifiedDiffView as imba::View>::Command>
     for UnifiedDiffViewLayout<'a>
 {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <UnifiedDiffView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <UnifiedDiffView as imba::View>::Command> {
@@ -601,6 +603,7 @@ impl<'a> imba::Thunk<'a, EditorCommand> for InlineThunk<'a> {
 
     fn realize(
         self,
+        _: (),
         arena: &'a imba::arena::Arena,
         viewport: gfx::Rect,
     ) -> imba::WidgetBox<'a, EditorCommand> {
@@ -619,7 +622,7 @@ impl<'a> imba::Thunk<'a, EditorCommand> for InlineThunk<'a> {
         // what the old duplicate build re-minted by hand.
         let inner =
             imba::layout::Layout::layout(view.display(frame, store, ui), frame, constraints)
-                .realize(arena, viewport);
+                .realize((), arena, viewport);
         imba::WidgetBox::new(arena, InlinePane { inner })
     }
 }

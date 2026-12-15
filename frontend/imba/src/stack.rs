@@ -130,11 +130,11 @@ where
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
         StackLayout {
-            base: self.base.display(arena, store, ui),
+            base: crate::layout::LayoutBox::new(arena, self.base.display(arena, store, ui)),
             modal: self
                 .modal
                 .as_ref()
-                .map(|modal| modal.display(arena, store, ui)),
+                .map(|modal| crate::layout::LayoutBox::new(arena, modal.display(arena, store, ui))),
         }
     }
 }
@@ -152,11 +152,13 @@ impl<'a, BaseCommand: 'a, ModalCommand: 'a, BaseLayout, ModalLayout>
     crate::layout::Layout<'a, StackCommand<BaseCommand, ModalCommand>>
     for StackLayout<BaseLayout, ModalLayout>
 where
-    BaseLayout: crate::layout::Layout<'a, BaseCommand> + 'a,
-    ModalLayout: crate::layout::Layout<'a, ModalCommand> + 'a,
+    BaseLayout: crate::layout::Layout<'a, BaseCommand> + Copy + 'a,
+    ModalLayout: crate::layout::Layout<'a, ModalCommand> + Copy + 'a,
 {
-    fn layout(
-        self,
+    type Thunk = crate::ThunkBox<'a, StackCommand<BaseCommand, ModalCommand>>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, StackCommand<BaseCommand, ModalCommand>> {
@@ -187,6 +189,7 @@ where
 
     fn realize(
         self,
+        _: (),
         arena: &'a crate::arena::Arena,
         viewport: Rect,
     ) -> crate::WidgetBox<'a, StackCommand<BaseCommand, ModalCommand>> {
@@ -194,8 +197,8 @@ where
         crate::WidgetBox::new(
             arena,
             RealizedStack {
-                base: base.realize(arena, viewport),
-                modal: modal.map(|modal| modal.realize(arena, viewport)),
+                base: base.realize((), arena, viewport),
+                modal: modal.map(|modal| modal.realize((), arena, viewport)),
             },
         )
     }

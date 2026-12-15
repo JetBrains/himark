@@ -248,11 +248,11 @@ impl<'a> imba::layout::LayoutValue for DockLayout<'a> {}
 
 impl<'a> DockLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <Dock as imba::View>::Command> + 'a {
-        let DockLayout { this, store, ui } = self;
+        let DockLayout { this, store, ui } = *self;
         use imba::layout::Layout as _;
         use imba::layout::LayoutExt as _;
         let size = constraints.max;
@@ -326,8 +326,10 @@ impl<'a> DockLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <Dock as imba::View>::Command> for DockLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <Dock as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Dock as imba::View>::Command> {

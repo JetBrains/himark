@@ -372,9 +372,9 @@ pub struct FileBand<'a, Command> {
     removed: Option<i64>,
     collapsed: bool,
     ordinal: Option<(usize, usize)>,
-    on_title: Option<Box<dyn Fn() -> Command + 'a>>,
+    on_title: Option<std::rc::Rc<dyn Fn() -> Command + 'a>>,
     /// The trailing word buttons, left to right.
-    words: Vec<(&'static str, Box<dyn Fn() -> Command + 'a>)>,
+    words: Vec<(&'static str, std::rc::Rc<dyn Fn() -> Command + 'a>)>,
     styles: FileBandStyles,
     chrome: std::sync::Arc<::hikit::chrome::DiffChrome>,
     lead: f32,
@@ -465,13 +465,13 @@ impl<'a, Command: 'a> FileBand<'a, Command> {
     }
 
     pub fn on_title(mut self, press: impl Fn() -> Command + 'a) -> Self {
-        self.on_title = Some(Box::new(press));
+        self.on_title = Some(std::rc::Rc::new(press));
         self
     }
 
     /// A trailing word button, after the ones already added.
     pub fn word(mut self, label: &'static str, press: impl Fn() -> Command + 'a) -> Self {
-        self.words.push((label, Box::new(press)));
+        self.words.push((label, std::rc::Rc::new(press)));
         self
     }
 }
@@ -479,8 +479,10 @@ impl<'a, Command: 'a> FileBand<'a, Command> {
 impl<'a, Command> imba::layout::LayoutValue for FileBand<'a, Command> {}
 
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {
@@ -500,6 +502,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
             rule,
             ground,
         } = self;
+        let (collapsed, lead, rule, ground) = (*collapsed, *lead, *rule, *ground);
         let gap = |left: f32| Insets {
             left,
             ..Default::default()
@@ -537,7 +540,10 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
             );
         }
         let heading: imba::layout::LayoutBox<'a, Command> = match on_title {
-            Some(press) => imba::layout::LayoutBox::new(arena, heading.on_click(move || press())),
+            Some(press) => {
+                let press = press.clone();
+                imba::layout::LayoutBox::new(arena, heading.on_click(move || press()))
+            }
             None => imba::layout::LayoutBox::new(arena, heading),
         };
 
@@ -547,8 +553,9 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
                 trailing.child_by_baseline(text(&styles.ordinal, format!("file {at} of {of}")));
         }
         for (label, press) in words {
+            let press = press.clone();
             trailing = trailing.child_by_baseline(
-                text(&styles.word, label)
+                text(&styles.word, *label)
                     .on_click(move || press())
                     .pad_insets(gap(chrome.band_gap)),
             );
@@ -577,7 +584,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
         let (ascent, descent) = (-metrics.ascent, metrics.descent);
         let line = chrome.file_name.size * chrome.file_name.line_height;
         let baseline = chrome.band_pad_top + (line - ascent - descent) * 0.5 + ascent;
-        let at = imba::Thunk::first_baseline(&laid).unwrap_or(0.0);
+        let at = laid.first_baseline().unwrap_or(0.0);
         let mut band = imba::container::container(arena, Size::new(width, height));
         band.place_boxed(lead, baseline - at, laid);
         // Layers, bottom up: the ground, the hairline over it, the

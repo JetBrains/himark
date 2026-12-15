@@ -585,7 +585,7 @@ fn speedsearch_arrows_step_the_matches() {
             &arena,
             Constraints::tight(gfx::Size::new(800.0, 600.0)),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(800.0, 600.0));
+        let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(800.0, 600.0));
         let result = widget.handle_event(
             &arena,
             &Event::KeyDown {

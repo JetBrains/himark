@@ -211,11 +211,11 @@ impl<'a> imba::layout::LayoutValue for DrawerLineLayout<'a> {}
 
 impl<'a> DrawerLineLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <DrawerLine as imba::View>::Command> + 'a {
-        let DrawerLineLayout { this, store, ui } = self;
+        let DrawerLineLayout { this, store, ui } = *self;
         // The line body answers no press: an unclaimed click is the
         // LIST's — `Select` then `Activate(Click)`
         // (docs/ui/list-keyboard.md §2). A heading's action word is
@@ -259,8 +259,10 @@ impl<'a> DrawerLineLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <DrawerLine as imba::View>::Command> for DrawerLineLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <DrawerLine as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <DrawerLine as imba::View>::Command> {
@@ -541,11 +543,16 @@ impl<L> Oblique<L> {
 
 impl<L> imba::layout::LayoutValue for Oblique<L> {}
 
-impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Oblique<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+impl<'a, Command: 'a, L> Layout<'a, Command> for Oblique<L>
+where
+    L: Layout<'a, Command, Thunk = ThunkBox<'a, Command>> + 'a,
+{
+    type Thunk = ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         // The overhang is the slant over the ascent: the box widens
         // by it so the last glyph's slanted top is not clipped.
-        let probe = self.inner.layout(arena, constraints);
+        let probe = self.inner.measure(arena, constraints);
         let baseline = probe.first_baseline().unwrap_or(probe.size().height);
         let overhang = (self.skew.abs() * baseline).ceil();
         let size = probe.size();
@@ -578,11 +585,11 @@ impl<'a, Command: 'a, Inner: Thunk<'a, Command> + 'a> Thunk<'a, Command> for Obl
         Some(self.baseline)
     }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         WidgetBox::new(
             arena,
             ObliqueWidget {
-                inner: self.inner.realize(arena, viewport),
+                inner: self.inner.realize((), arena, viewport),
                 skew: self.skew,
                 baseline: self.baseline,
                 size: self.size,

@@ -62,8 +62,8 @@ Rendering is CURRIED twice — three frame artifacts, all transient,
 none retained:
 
 ```
-View ──display()──▶ Layout ──layout(constraints)──▶ Thunk ──realize(viewport)──▶ Widget
-(retained state)    (structure)                     (sizes)  (materialized boxes + behavior)
+View ──display()──▶ Layout ──measure(constraints)──▶ Thunk ──realize(layout, viewport)──▶ Widget
+(retained state)    (structure)                      (sizes)  (materialized boxes + behavior)
 ```
 
 A `Layout` is the STRUCTURE of a subtree with the state already read:
@@ -79,8 +79,10 @@ Each curry isolates one variable where it is decided:
 - **`display()` reads the STATE.** Everything a subtree needs from
   the store and the view's fields is read here, once — the stage
   where a view is a view. Below this line no store exists.
-- **`layout(constraints)` does the GEOMETRY.** Constraints down,
-  sizes back — pure arithmetic over child layouts. Because it is a
+- **`measure(constraints)` does the GEOMETRY.** Constraints down,
+  sizes back — pure arithmetic over child layouts, which it only
+  borrows, so a parent may ask a child more than once (see Measure
+  below). Because it is a
   stage of its own, the arithmetic is WRITABLE ONCE: `Column`, `Row`
   and friends are `Layout` values any view returns, instead of every
   composite hand-placing children into raw containers.
@@ -123,12 +125,17 @@ trait View {
 }
 
 /// A structured, unsized subtree: state read, geometry pending.
-/// Consumed by sizing (single-shot, like every frame artifact). Type
-/// erasure goes through `LayoutBox` — the same arena-box story as
+/// Measuring borrows it; realizing consumes it. Type erasure goes
+/// through `LayoutBox` — the same arena-box story as
 /// `ThunkBox`/`WidgetBox`.
-trait Layout<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>
-    where Self: Sized;
+trait Layout<'a, Command>: Sized {
+    type Thunk: Thunk<'a, Command, Self>;
+
+    /// Pure. May be asked several times.
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk;
+
+    /// Provided: measure once and keep the layout with the thunk.
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>;
 }
 
 /// A sized, unrealized subtree. `size` must answer WITHOUT the
@@ -139,7 +146,11 @@ trait Layout<'a, Command> {
 /// still run with the frame tree, so a child costs a bump pointer,
 /// not a malloc, and the arena reset reclaims the whole frame's
 /// memory at once.
-trait Thunk<'a, Command> {
+///
+/// `L` is the layout the thunk was measured from, handed back at
+/// `realize`. A thunk that needs nothing more is `Thunk<'a, Command>`
+/// (`L = ()`); `ThunkBox` is one for every `L`.
+trait Thunk<'a, Command, L = ()> {
     fn size(&self) -> Size;
 
     /// Compose's `FirstBaseline` alignment line: distance from this
@@ -148,7 +159,8 @@ trait Thunk<'a, Command> {
     /// line; `Row` children can align by it.
     fn first_baseline(&self) -> Option<f32> { None }
 
-    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
+    /// Once, with the layout this thunk was measured from.
+    fn realize(self, layout: L, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
     where Self: Sized;
 }
 
@@ -317,14 +329,89 @@ fn display<'a>(&'a self, arena: &'a Arena, store: &'a Store, ui: &'a UiCtx)
 - **`UiCtx` rides `display`,** like the store: fonts and chrome
   typefaces are state to read at the top, not ambient context for
   arithmetic.
-- **The boxing is a measured default.** `Layout::layout` returns
-  `ThunkBox` — one arena box and one virtual call per node, the same
-  cost class the thunk→widget boundary already pays; per-frame
-  pipeline metrics stay flat under it on the heavy screens. If a
-  trace ever blames it, the trait switches to the RPITIT form
-  (`-> impl Thunk<'a, Command> + 'a where Self: Sized`) so erasure
-  survives only where something actually boxes — the shapes are
-  mechanically interconvertible.
+- **Boxing is where something boxes.** A layout names its thunk
+  type. The stock modifiers answer a small typed thunk around the
+  child's; `Column`, `Row`, `ZBox`, `Text` and the view layouts
+  answer a `ThunkBox` — one arena box and one virtual call per
+  node, the same cost class the thunk→widget boundary pays.
+
+### Measure
+
+`Layout::layout(self, ..)` used to consume the layout, so a parent
+got one answer per child. It could not ask a child for its size
+under one set of constraints and then lay it under another, which
+stretch-to-tallest, equal-width siblings and table columns need.
+
+Measuring borrows. The thunk is what measuring answers. Realizing
+takes the layout by value. The pipeline stays
+`display → measure → realize`.
+
+- A parent may measure a child several times and keeps one thunk.
+  The others are dropped. `CrossAlign::Stretch` does this: a row
+  measures its children, then measures each short one again at the
+  tallest height.
+- `measure` writes nothing. What it computes travels in the thunk
+  (child thunks, offsets, a shaped paragraph), so `realize` repeats
+  no work.
+- `realize` moves the layout: closures, handlers and children go
+  into the widget there.
+- A thunk that is never realized (a culled child) was only measured.
+- A layout that is used once calls the provided `layout(self, ..)`:
+  it measures and binds the layout to the thunk (`Thunk::bind`),
+  which answers a `ThunkBox` that needs nothing more.
+
+**Erasure.** `LayoutBox` is a `Copy` reference to a slot in the
+arena that holds the layout. Its thunk takes the layout out of the
+slot at `realize`. One arena allocation per measurement of a boxed
+child, no `unsafe`. The arena runs the slot's destructor at reset,
+so a layout that was measured and never realized is dropped once
+(`a_parked_layout_that_is_only_measured_drops_once_at_reset`).
+
+**Modifiers.** A stock layout with one child answers
+`Measured<ChildThunk, Data>`: its own size and baseline, the child's
+thunk, and what `realize` needs from measuring (an offset, the
+constraints). Its `realize` binds the child's layout to the child's
+thunk and applies the matching `ThunkExt` combinator, so the two
+combinator sets share one widget half.
+
+**Hand-written layouts.** A layout whose body places children by
+hand cannot move them out of `&self`. It holds them as `LayoutBox`
+(parked at `display`, where the arena is in scope) and its handlers
+as `Rc<dyn Fn>`, measures the boxes and places their thunks in a
+`container`. A child whose thunk is a `ThunkBox` (`Text`, `Row`,
+`LayoutBox`) can also be measured through a reference. A view
+layout (`<View>Layout`) holds only references and answers a
+`ThunkBox`.
+
+**Recorded widths are information.** `ListView::laid_width` and
+`panned`, the chat's `panel_width` and `rows_height`, the table's
+`available` and the terminal's colours are written at `realize`
+(`thunk_ext::recording`, and `LayoutExt::record_constraints` for a
+stock composition). A list that is measured but culled keeps adding
+rows at the width it last recorded, and knows that width may be
+stale. The paint asks (`ResizeOnPaint`, `RewrapOnPaint`,
+`AskOnPaint`) compare the stored width with the offered one in
+`measure`, which is pure, and the thunk carries the answer to the
+widget.
+
+**Cost.** Asking twice multiplies when nested: a stretching row
+inside a stretching row measures the inner children four times.
+
+**No memo, for now.** Measurements are not cached. Re-measuring a
+container is arithmetic and a few arena allocations; the expensive
+leaf work is text shaping, and `TextShaper` already remembers shaped
+paragraphs by text, style and width. If a profile shows container
+re-measurement costing something, the cache goes in the `LayoutBox`
+slot, behind a `Cell`: the last constraints and a spare thunk. Not
+`measure(&mut self)`: a boxed child's thunk holds a shared reference
+to its slot until `realize`, so the slot cannot be borrowed mutably
+for a second measurement.
+
+**Not done.** `fixed(thunk)` and the functions that take a width
+and return a thunk (`composer.layout(.., width, ..)`,
+`find.layout(.., width)`, `face_row(.., width)`) still skip
+`measure`; a parent cannot ask them twice until they become
+layouts. Shrink priority and a `Table`/`Grid` layout are not built.
 
 ### Destroy
 

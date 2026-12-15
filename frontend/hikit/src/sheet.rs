@@ -126,17 +126,17 @@ where
     L: imba::layout::Layout<'a, Command> + 'a,
     F: Fn() -> Command + 'a,
 {
-    fn layout(
-        self,
+    type Thunk = Stood<L::Thunk>;
+
+    fn measure(
+        &self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
-    ) -> imba::ThunkBox<'a, Command> {
-        use imba::event::{Event, EventResult};
-        use imba::thunk_ext::ThunkExt as _;
+    ) -> Stood<L::Thunk> {
         let room = constraints.max;
         let width = self.sheet.width_in(room).min(self.max_width).max(1.0);
         let tallest = self.sheet.max_height_in(room);
-        let content = self.content.layout(
+        let content = self.content.measure(
             arena,
             imba::constraints::Constraints {
                 min: Size::new(
@@ -149,8 +149,51 @@ where
                 max: Size::new(width, tallest),
             },
         );
-        let rect = self.sheet.rect_in(room, imba::Thunk::size(&content));
-        let close = self.close;
+        Stood {
+            room,
+            rect: self.sheet.rect_in(room, imba::Thunk::size(&content)),
+            content,
+        }
+    }
+}
+
+/// A measured [`Standing`]: the window's room, the sheet's rectangle
+/// in it and the content's thunk.
+pub struct Stood<T> {
+    room: Size,
+    rect: gfx::Rect,
+    content: T,
+}
+
+impl<'a, Command: 'a, L, F> imba::Thunk<'a, Command, Standing<L, F>> for Stood<L::Thunk>
+where
+    L: imba::layout::Layout<'a, Command> + 'a,
+    F: Fn() -> Command + 'a,
+{
+    fn size(&self) -> Size {
+        self.room
+    }
+
+    fn realize(
+        self,
+        layout: Standing<L, F>,
+        arena: &'a Arena,
+        viewport: gfx::Rect,
+    ) -> imba::WidgetBox<'a, Command> {
+        use imba::event::{Event, EventResult};
+        use imba::thunk_ext::ThunkExt as _;
+        let Stood {
+            room,
+            rect,
+            content,
+        } = self;
+        let Standing {
+            sheet,
+            content: laid,
+            close,
+            ..
+        } = layout;
+        let content = content.bind(move || laid, arena);
         let mut window = imba::container::container(arena, room);
         window.place(
             0.0,
@@ -160,19 +203,19 @@ where
                     Event::MouseDown { .. } => EventResult::command(close()),
                     _ => EventResult::Ignored,
                 })
-                .paint_below(self.sheet.shadow_painter(rect)),
+                .paint_below(sheet.shadow_painter(rect)),
         );
         window.place(
             rect.left,
             rect.top,
-            self.sheet
+            sheet
                 .wrap(content)
                 .event(|_arena, event, _size| match event {
                     Event::MouseDown { .. } => EventResult::handled(),
                     _ => EventResult::Ignored,
                 }),
         );
-        imba::ThunkBox::new(arena, window)
+        imba::Thunk::realize(window, (), arena, viewport)
     }
 }
 

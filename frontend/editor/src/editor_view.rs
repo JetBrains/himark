@@ -12,7 +12,7 @@ use imba::{
     store::Store,
     thunk_ext::ThunkExt,
     ui::UiCtx,
-    Thunk, View, Widget,
+    View, Widget,
 };
 
 use crate::{
@@ -1165,11 +1165,11 @@ impl<'a> imba::layout::LayoutValue for EditorViewLayout<'a> {}
 
 impl<'a> EditorViewLayout<'a> {
     fn lay(
-        self,
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <EditorView as imba::View>::Command> + 'a {
-        let EditorViewLayout { this, store, ui } = self;
+        let EditorViewLayout { this, store, ui } = *self;
         let document = &this.document;
         let editor_id = this.editor;
         let gutter = this.gutter_width.max(0.0);
@@ -1335,8 +1335,10 @@ impl<'a> EditorViewLayout<'a> {
 }
 
 impl<'a> imba::layout::Layout<'a, <EditorView as imba::View>::Command> for EditorViewLayout<'a> {
-    fn layout(
-        self,
+    type Thunk = imba::ThunkBox<'a, <EditorView as imba::View>::Command>;
+
+    fn measure(
+        &self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <EditorView as imba::View>::Command> {

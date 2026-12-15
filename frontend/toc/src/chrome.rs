@@ -12,7 +12,6 @@ use imba::{
     constraints::Constraints,
     layout::{Layout, LayoutExt as _, LayoutValue},
     thunk_ext::ThunkExt as _,
-    Thunk as _,
 };
 
 fn bounded(extent: f32) -> Option<f32> {
@@ -26,22 +25,22 @@ fn bounded(extent: f32) -> Option<f32> {
 /// drawer). A full-size key surface lies underneath — it answers the
 /// drawer's own keys and the paint-time probes wherever the pointer
 /// is.
-pub(crate) struct ContentsColumn<'a, Command, Keys> {
+pub(crate) struct ContentsColumn<'a, Command> {
     pub content: imba::layout::LayoutBox<'a, Command>,
     pub width: f32,
     pub top_gap: f32,
     pub ground: gfx::Color,
     pub rule: gfx::Color,
-    pub keys: Keys,
+    /// The key surface under the column.
+    pub keys: imba::layout::LayoutBox<'a, Command>,
 }
 
-impl<Command, Keys> LayoutValue for ContentsColumn<'_, Command, Keys> {}
+impl<Command> LayoutValue for ContentsColumn<'_, Command> {}
 
-impl<'a, Command: 'a, Keys> Layout<'a, Command> for ContentsColumn<'a, Command, Keys>
-where
-    Keys: imba::layout::EventHandler<Command> + 'a,
-{
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+impl<'a, Command: 'a> Layout<'a, Command> for ContentsColumn<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let ContentsColumn {
             content,
             width,
@@ -49,7 +48,7 @@ where
             ground,
             rule,
             keys,
-        } = self;
+        } = *self;
         let height = constraints.max.height;
         let column = imba::layout::Column::new(arena)
             .weighted(
@@ -69,7 +68,7 @@ where
             .wrap(column)
             .paint_below(hikit::ui::ground(ground));
         imba::layout::ZBox::new(arena)
-            .child(imba::layout::Fill::new().on_event(keys))
+            .child(keys)
             .child(imba::layout::fixed(column))
             .layout(arena, constraints)
     }
@@ -85,9 +84,14 @@ pub(crate) struct Oblique<L> {
 
 impl<L> LayoutValue for Oblique<L> {}
 
-impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Oblique<L> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
-        let word = self.inner.layout(arena, constraints);
+impl<'a, Command: 'a, L> Layout<'a, Command> for Oblique<L>
+where
+    L: Layout<'a, Command, Thunk = imba::ThunkBox<'a, Command>> + 'a,
+{
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+        let word = self.inner.measure(arena, constraints);
         let baseline = word.first_baseline().unwrap_or(word.size().height);
         // The lean carries the word's top past its upright box: the
         // box grows by the lean so no glyph is clipped.
@@ -127,13 +131,15 @@ pub(crate) struct DottedLeader {
 impl LayoutValue for DottedLeader {}
 
 impl<'a, Command: 'a> Layout<'a, Command> for DottedLeader {
-    fn layout(self, arena: &'a Arena, _constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, _constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let DottedLeader {
             width,
             color,
             dot,
             rise,
-        } = self;
+        } = *self;
         let height = dot + rise;
         let dots = imba::leaf::leaf::<Command>(width, height).paint_instead(
             move |_arena, canvas, rect| {
@@ -175,22 +181,24 @@ pub(crate) struct LeaderLine<'a, Command> {
 impl<Command> LayoutValue for LeaderLine<'_, Command> {}
 
 impl<'a, Command: 'a> Layout<'a, Command> for LeaderLine<'a, Command> {
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    type Thunk = imba::ThunkBox<'a, Command>;
+
+    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
         let LeaderLine {
             name,
-            number,
+            number: _,
             number_min_width,
             color,
             min,
             dot,
             rise,
             gap,
-        } = self;
+        } = *self;
         let loose = Constraints {
             min: Size::default(),
             max: constraints.max,
         };
-        let number = Layout::<Command>::layout(number, arena, loose);
+        let number = Layout::<Command>::measure(&self.number, arena, loose);
         let number_width = number.size().width;
         let slot = number_width.max(number_min_width);
         let reserved = slot + min + gap * 2.0;
