@@ -556,15 +556,52 @@ where
 
     fn display<'a>(
         &'a self,
-        arena: &'a imba::arena::Arena,
+        _arena: &'a imba::arena::Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: Constraints| {
-                self.cell(arena, store, ui, constraints.max.height)
-            },
-        )
+        ComboLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// The combo's cell at the offered height.
+struct ComboLayout<'a, T: ComboItem> {
+    this: &'a Combo<T>,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a, T: ComboItem> imba::layout::LayoutValue for ComboLayout<'a, T> {}
+
+impl<'a, T: ComboItem> ComboLayout<'a, T>
+where
+    T::Command: Send + 'static,
+{
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <Combo<T> as imba::View>::Command> + 'a {
+        let ComboLayout { this, store, ui } = self;
+        this.cell(arena, store, ui, constraints.max.height)
+    }
+}
+
+impl<'a, T: ComboItem> imba::layout::Layout<'a, <Combo<T> as imba::View>::Command>
+    for ComboLayout<'a, T>
+where
+    T::Command: Send + 'static,
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <Combo<T> as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

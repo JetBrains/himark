@@ -291,14 +291,21 @@ fn display<'a>(&'a self, arena: &'a Arena, store: &'a Store, ui: &'a UiCtx)
   unrelated types. `View::display` requires it on the opaque return,
   so view outputs compose with modifiers directly
   (`view.display(…).map_layout`).
-- **The closure adapter.** `imba::laid(f)` lifts
-  `FnOnce(&'a Arena, Constraints) -> Thunk` into a `Layout` — the
-  hand-rolled form. A `laid` body at a call site marks placement
-  arithmetic not yet extracted into a named layout; a few remain
-  (panel shells, card stacks, the constraint-capturing gathered
-  panes, whose realize IS the work — each earns a reified layout
-  struct when touched). A layout combinator earns its place in the
-  stock set by deleting the same code twice.
+- **No closure adapter.** A layout is a named value. A view whose
+  placement no stock layout expresses yet returns a struct of its
+  own (`<View>Layout`: the view, the store, the `UiCtx`) that
+  implements `Layout`; its body is placement arithmetic not yet
+  expressed in stock layouts (panel shells, card stacks, the
+  constraint-capturing gathered panes, whose realize IS the work).
+  Thunk-level operations have layout-level twins on `LayoutExt`
+  (`focus_scope`, `overlay_host`, `overlay`, `paint_above`,
+  `wrap_widget`), and the constraints a child is laid with change
+  through `min_width` … `max_height`, `fill_width`, `fill_height`,
+  `prefer_width`, `prefer_height`, `open_height` and `loose`.
+  `record_constraints` is where a view remembers the width it was
+  given. `Column`/`Row` take a `shrinking` child, laid after the
+  other unweighted children against what they leave. A layout combinator earns its place in
+  the stock set by deleting the same code twice.
 - **What stays where.** Sizing stays on the THUNK (`Thunk::size` is
   the parent's placement input); visibility stays on REALIZATION;
   focus stays on VIEWS (the semantic walk) with the IME's geometry

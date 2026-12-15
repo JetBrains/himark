@@ -330,124 +330,156 @@ impl View for CommitFace {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, CommitCommand> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
-            let width = constraints.max.width.max(1.0);
-            let theme = env::Themes::of(store);
-            let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
-            let ink = theme.part(::editor::theme::InkChrome::KEY);
-            let lead = theme
-                .part(::editor::theme::WindowChrome::KEY)
-                .code_text_edge;
-            let measure = (width - lead - diff.commit_pad_right).max(1.0);
+        CommitFaceLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            // The COMMIT BLOCK (Main.dc.html): the byline, then the
-            // message's first line in the HEADLINE rung, wrapped at
-            // its measure — each line box the rung's line height,
-            // the glyphs centered in it — and a
-            // message body in its own markdown box.
-            let mut column = Column::new(arena);
-            if let Some(block) = &self.block {
-                column = column.child(byline_row(
-                    arena,
-                    store,
-                    ui,
-                    Some(&block.author_name),
-                    None,
-                    self.canvas.totals(store),
-                ));
-                if !block.meta.is_empty() {
-                    let brief = hikit::ui::brief(store, ui);
-                    let mut meta = imba::layout::Row::new(arena).gap(diff.byline_gap);
-                    for (index, word) in block.meta.iter().enumerate() {
-                        if index > 0 {
-                            meta = meta.child_by_baseline(hikit::ui::text(&brief, "·"));
-                        }
-                        meta = meta.child_by_baseline(hikit::ui::text(&brief, word.clone()));
+/// What [`CommitFace`] displays: its layout at the offered constraints.
+struct CommitFaceLayout<'a> {
+    this: &'a CommitFace,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for CommitFaceLayout<'a> {}
+
+impl<'a> CommitFaceLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <CommitFace as imba::View>::Command> + 'a {
+        let CommitFaceLayout { this, store, ui } = self;
+        use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
+        let width = constraints.max.width.max(1.0);
+        let theme = env::Themes::of(store);
+        let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
+        let ink = theme.part(::editor::theme::InkChrome::KEY);
+        let lead = theme
+            .part(::editor::theme::WindowChrome::KEY)
+            .code_text_edge;
+        let measure = (width - lead - diff.commit_pad_right).max(1.0);
+
+        // The COMMIT BLOCK (Main.dc.html): the byline, then the
+        // message's first line in the HEADLINE rung, wrapped at
+        // its measure — each line box the rung's line height,
+        // the glyphs centered in it — and a
+        // message body in its own markdown box.
+        let mut column = Column::new(arena);
+        if let Some(block) = &this.block {
+            column = column.child(byline_row(
+                arena,
+                store,
+                ui,
+                Some(&block.author_name),
+                None,
+                this.canvas.totals(store),
+            ));
+            if !block.meta.is_empty() {
+                let brief = hikit::ui::brief(store, ui);
+                let mut meta = imba::layout::Row::new(arena).gap(diff.byline_gap);
+                for (index, word) in block.meta.iter().enumerate() {
+                    if index > 0 {
+                        meta = meta.child_by_baseline(hikit::ui::text(&brief, "·"));
                     }
-                    column = column.child(meta);
+                    meta = meta.child_by_baseline(hikit::ui::text(&brief, word.clone()));
                 }
-                let headline_style = hikit::ui::headline(store, ui);
-                let ramp = theme.part(::editor::theme::TypeChrome::KEY);
-                let line = (ramp.headline.size * ramp.headline.line_height).ceil();
-                let headline = hikit::ui::text(&headline_style, block.headline.as_str())
-                    .wrap()
-                    .line_height(line)
-                    .width(measure.min(diff.headline_max_width));
-                column = column.child(headline.pad_insets(Insets {
-                    top: diff.headline_gap,
-                    ..Default::default()
-                }));
+                column = column.child(meta);
             }
-            let mut rewrap = None;
-            if let Body::Built(body) = &self.body {
-                rewrap = ((body.layout_width() - measure).abs() > 1.0)
-                    .then_some(CommitCommand::Rewrap(measure));
-                let laid = imba::layout::Layout::layout(
-                    body.display(arena, store, ui),
-                    arena,
-                    Constraints::tight(Size::new(measure, body.content_height().max(1.0))),
-                )
-                .map(CommitCommand::Body)
-                .focus_scope(self.focus == FaceFocus::Head);
-                column = column.child(imba::layout::fixed(laid).pad_insets(Insets {
-                    top: diff.headline_gap,
-                    ..Default::default()
-                }));
-            }
-            // The first paint boots the block: a commit the history
-            // had not landed yet, a body still unbuilt.
-            let boot = self.block.is_none() || matches!(self.body, Body::Pending(_));
-            let head = column
-                .pad_insets(Insets {
-                    left: lead,
-                    top: diff.commit_pad_top,
-                    right: diff.commit_pad_right,
-                    bottom: diff.commit_pad_bottom,
-                })
-                .width(width)
-                .backdrop(hikit::ui::ground(ink.ground.0))
-                .layout(
-                    arena,
-                    Constraints {
-                        min: Size::new(width, 0.0),
-                        max: Size::new(width, f32::INFINITY),
-                    },
-                )
-                .wrap(|inner| FocusOn {
-                    inner,
-                    ask: CommitCommand::Focus(FaceFocus::Head),
-                })
-                .wrap(move |inner| AskOnPaint {
-                    inner,
-                    ask: match boot {
-                        true => Some(CommitCommand::Boot),
-                        false => rewrap,
-                    },
-                });
-            // The canvas takes the ceiling the shell gave, less the
-            // head above it — the list's own viewport arithmetic.
-            let head_height = imba::Thunk::size(&head).height;
-            let canvas = imba::layout::Layout::layout(
-                self.canvas.display(arena, store, ui),
+            let headline_style = hikit::ui::headline(store, ui);
+            let ramp = theme.part(::editor::theme::TypeChrome::KEY);
+            let line = (ramp.headline.size * ramp.headline.line_height).ceil();
+            let headline = hikit::ui::text(&headline_style, block.headline.as_str())
+                .wrap()
+                .line_height(line)
+                .width(measure.min(diff.headline_max_width));
+            column = column.child(headline.pad_insets(Insets {
+                top: diff.headline_gap,
+                ..Default::default()
+            }));
+        }
+        let mut rewrap = None;
+        if let Body::Built(body) = &this.body {
+            rewrap = ((body.layout_width() - measure).abs() > 1.0)
+                .then_some(CommitCommand::Rewrap(measure));
+            let laid = imba::layout::Layout::layout(
+                body.display(arena, store, ui),
+                arena,
+                Constraints::tight(Size::new(measure, body.content_height().max(1.0))),
+            )
+            .map(CommitCommand::Body)
+            .focus_scope(this.focus == FaceFocus::Head);
+            column = column.child(imba::layout::fixed(laid).pad_insets(Insets {
+                top: diff.headline_gap,
+                ..Default::default()
+            }));
+        }
+        // The first paint boots the block: a commit the history
+        // had not landed yet, a body still unbuilt.
+        let boot = this.block.is_none() || matches!(this.body, Body::Pending(_));
+        let head = column
+            .pad_insets(Insets {
+                left: lead,
+                top: diff.commit_pad_top,
+                right: diff.commit_pad_right,
+                bottom: diff.commit_pad_bottom,
+            })
+            .width(width)
+            .backdrop(hikit::ui::ground(ink.ground.0))
+            .layout(
                 arena,
                 Constraints {
-                    min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
-                    max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+                    min: Size::new(width, 0.0),
+                    max: Size::new(width, f32::INFINITY),
                 },
             )
-            .map(CommitCommand::Canvas)
-            .focus_scope(self.focus == FaceFocus::Canvas)
             .wrap(|inner| FocusOn {
                 inner,
-                ask: CommitCommand::Focus(FaceFocus::Canvas),
+                ask: CommitCommand::Focus(FaceFocus::Head),
+            })
+            .wrap(move |inner| AskOnPaint {
+                inner,
+                ask: match boot {
+                    true => Some(CommitCommand::Boot),
+                    false => rewrap,
+                },
             });
-            Column::new(arena)
-                .child(imba::layout::fixed(head))
-                .child(imba::layout::fixed(canvas))
-                .width(width)
-                .layout(arena, constraints)
-        })
+        // The canvas takes the ceiling the shell gave, less the
+        // head above it — the list's own viewport arithmetic.
+        let head_height = imba::Thunk::size(&head).height;
+        let canvas = imba::layout::Layout::layout(
+            this.canvas.display(arena, store, ui),
+            arena,
+            Constraints {
+                min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
+                max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+            },
+        )
+        .map(CommitCommand::Canvas)
+        .focus_scope(this.focus == FaceFocus::Canvas)
+        .wrap(|inner| FocusOn {
+            inner,
+            ask: CommitCommand::Focus(FaceFocus::Canvas),
+        });
+        Column::new(arena)
+            .child(imba::layout::fixed(head))
+            .child(imba::layout::fixed(canvas))
+            .width(width)
+            .layout(arena, constraints)
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <CommitFace as imba::View>::Command> for CommitFaceLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <CommitFace as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

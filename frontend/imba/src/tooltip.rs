@@ -165,49 +165,48 @@ where
         store: &'a Store,
         ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let active = !matches!(self.hover, Hover::Idle);
-            let armed = matches!(self.hover, Hover::Arming { .. });
-            let inner = crate::layout::Layout::layout(
-                self.view.display(arena, store, ui),
-                arena,
-                constraints,
-            )
-            .map(TooltipCommand::Host)
-            .event(move |_arena, event, size| match event {
-                Event::HitTest { point, miss, .. } => {
-                    let inside = !miss && Rect::from_size(size).contains(*point);
-                    match (inside, active) {
-                        (true, false) => EventResult::command(TooltipCommand::Entered),
-                        (false, true) => EventResult::command(TooltipCommand::Left),
-                        _ => EventResult::Ignored,
+        use crate::layout::{LayoutBox, LayoutExt as _};
+        let active = !matches!(self.hover, Hover::Idle);
+        let armed = matches!(self.hover, Hover::Arming { .. });
+        let inner = self
+            .view
+            .display(arena, store, ui)
+            .map_layout(TooltipCommand::Host)
+            .on_event(
+                move |_arena: &Arena, event: &Event<'_>, size: Size| match event {
+                    Event::HitTest { point, miss, .. } => {
+                        let inside = !miss && Rect::from_size(size).contains(*point);
+                        match (inside, active) {
+                            (true, false) => EventResult::command(TooltipCommand::Entered),
+                            (false, true) => EventResult::command(TooltipCommand::Left),
+                            _ => EventResult::Ignored,
+                        }
                     }
-                }
-                Event::AnimationClock { now } if armed => {
-                    EventResult::command(TooltipCommand::Tick(*now))
-                }
-                _ => EventResult::Ignored,
-            });
-            let Hover::Shown { tip } = &self.hover else {
-                return ThunkBox::new(arena, inner);
-            };
-            ThunkBox::new(
-                arena,
-                inner.overlay(crate::overlay::WINDOW, move |host: Size, anchor: Rect| {
-                    let content = ThunkBox::new(
+                    Event::AnimationClock { now } if armed => {
+                        EventResult::command(TooltipCommand::Tick(*now))
+                    }
+                    _ => EventResult::Ignored,
+                },
+            );
+        let Hover::Shown { tip } = &self.hover else {
+            return LayoutBox::new(arena, inner);
+        };
+        LayoutBox::new(
+            arena,
+            inner.overlay(crate::overlay::WINDOW, move |host: Size, anchor: Rect| {
+                let content = ThunkBox::new(
+                    arena,
+                    crate::layout::Layout::layout(
+                        tip.display(arena, store, ui),
                         arena,
-                        crate::layout::Layout::layout(
-                            tip.display(arena, store, ui),
-                            arena,
-                            Constraints::tight(host).loosen(),
-                        )
-                        .map(|never: Infallible| match never {}),
-                    );
-                    let origin = Placement::Beside.origin(host, anchor, content.size());
-                    vec![(origin, content)]
-                }),
-            )
-        })
+                        Constraints::tight(host).loosen(),
+                    )
+                    .map(|never: Infallible| match never {}),
+                );
+                let origin = Placement::Beside.origin(host, anchor, content.size());
+                vec![(origin, content)]
+            }),
+        )
     }
 }
 
@@ -235,9 +234,7 @@ mod tests {
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, u32> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
-                leaf(200.0, 40.0)
-            })
+            crate::layout::fixed(leaf(200.0, 40.0))
         }
     }
 
@@ -260,9 +257,7 @@ mod tests {
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, Infallible> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
-                leaf(60.0, 24.0)
-            })
+            crate::layout::fixed(leaf(60.0, 24.0))
         }
     }
 

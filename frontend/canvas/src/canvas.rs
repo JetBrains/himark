@@ -1649,8 +1649,7 @@ impl Canvas {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, CanvasCommand> + imba::layout::LayoutValue + 'a {
-        let _ = arena;
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
+        {
             use imba::layout::LayoutExt as _;
             let ground = env::Themes::of(store)
                 .part(::editor::theme::InkChrome::KEY)
@@ -1659,31 +1658,25 @@ impl Canvas {
             match &self.note {
                 // The note (pending, empty, failed listing): one brief
                 // line centered on the ground.
-                Some(note) => imba::layout::Layout::layout(
+                Some(note) => imba::layout::LayoutBox::new(
+                    arena,
                     hikit::ui::text(&hikit::ui::brief(store, ui), note.clone())
                         .align(imba::layout::Alignment::Center)
                         .backdrop(hikit::ui::ground(ground)),
-                    arena,
-                    constraints,
                 ),
                 // The rows, content-sized under the ceiling the shell
                 // gives (docs/mounted-parity.md): the sticky headers
                 // are NOT claimed here — they bubble to whoever owns
                 // the scroll physics.
-                None => {
-                    let rows = imba::layout::Layout::layout(
-                        self.rows.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                    .map(CanvasCommand::Rows);
-                    imba::ThunkBox::new(
-                        arena,
-                        imba::thunk_ext::ThunkExt::paint_below(rows, hikit::ui::ground(ground)),
-                    )
-                }
+                None => imba::layout::LayoutBox::new(
+                    arena,
+                    self.rows
+                        .display(arena, store, ui)
+                        .map_layout(CanvasCommand::Rows)
+                        .backdrop(hikit::ui::ground(ground)),
+                ),
             }
-        })
+        }
     }
 }
 
@@ -2038,22 +2031,21 @@ impl View for DiffCanvasView {
 
     fn display<'a>(
         &'a self,
-        _arena: &'a Arena,
+        arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
+        {
+            use imba::layout::LayoutExt as _;
             match self.canvas(store) {
-                Some(canvas) => imba::layout::Layout::layout(
-                    canvas.display(arena, store, ui),
+                Some(canvas) => {
+                    imba::layout::LayoutBox::new(arena, canvas.display(arena, store, ui))
+                }
+                None => imba::layout::LayoutBox::new(
                     arena,
-                    constraints,
-                ),
-                None => imba::ThunkBox::new(
-                    arena,
-                    imba::leaf::leaf::<CanvasCommand>(constraints.max.width.max(1.0), 1.0),
+                    imba::layout::Fill::<CanvasCommand>::new().height(1.0),
                 ),
             }
-        })
+        }
     }
 }

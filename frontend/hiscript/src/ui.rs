@@ -20,7 +20,7 @@ use imba::constraints::Constraints;
 use imba::dyn_view::{DynCommand, DynView};
 use imba::effect::Effects;
 use imba::event::{Event, EventResult};
-use imba::layout::{laid, Column, Layout, LayoutExt, LayoutValue, Row};
+use imba::layout::{Column, Layout, LayoutExt, LayoutValue, Row};
 use imba::store::Store;
 use imba::thunk_ext::ThunkExt as _;
 use imba::ui::UiCtx;
@@ -412,10 +412,7 @@ pub(crate) fn child_layout<'a, Command: 'a>(
     ui: &'a UiCtx,
     wrap: impl Fn(DynCommand) -> Command + Clone + 'a,
 ) -> impl Layout<'a, Command> + LayoutValue + 'a {
-    laid(move |_arena: &'a Arena, constraints| {
-        child.view().layout_dyn(arena, store, ui, constraints)
-    })
-    .map_layout(wrap)
+    child.view().display_dyn(arena, store, ui).map_layout(wrap)
 }
 
 fn spacing(member: Member, key: &str) -> Result<f32, String> {
@@ -684,19 +681,18 @@ impl View for StackView {
         let horizontal = self.horizontal;
         let gap = self.gap;
         // One erased layout for both axes.
-        imba::layout::LayoutBox::new(
-            arena,
-            laid(move |arena: &'a Arena, constraints| match horizontal {
-                true => children
-                    .fold(Row::new(arena).gap(gap), |row, child| row.child(child))
-                    .layout(arena, constraints),
-                false => children
-                    .fold(Column::new(arena).gap(gap), |column, child| {
-                        column.child(child)
-                    })
-                    .layout(arena, constraints),
-            }),
-        )
+        match horizontal {
+            true => imba::layout::LayoutBox::new(
+                arena,
+                children.fold(Row::new(arena).gap(gap), |row, child| row.child(child)),
+            ),
+            false => imba::layout::LayoutBox::new(
+                arena,
+                children.fold(Column::new(arena).gap(gap), |column, child| {
+                    column.child(child)
+                }),
+            ),
+        }
     }
 }
 
@@ -1021,25 +1017,59 @@ impl View for ScriptEditor {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl Layout<'a, Self::Command> + LayoutValue + 'a {
-        laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width;
-            let resize = ((self.view.layout_width() - width).abs() > 1.0).then_some(width);
-            self.view
-                .display(arena, store, ui)
-                .layout(
-                    arena,
-                    Constraints {
-                        min: Size::new(width, 0.0),
-                        max: Size::new(width, f32::MAX),
-                    },
-                )
-                .map(ScriptEditorCommand::Editor)
-                .wrap(move |inner| ResizeOnPaint { inner, resize })
-        })
+        ScriptEditorLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// The editor at the offered width and its own height; its paint asks for a resize while the editor is laid at another width.
+struct ScriptEditorLayout<'a> {
+    this: &'a ScriptEditor,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for ScriptEditorLayout<'a> {}
+
+impl<'a> ScriptEditorLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ScriptEditor as imba::View>::Command> + 'a {
+        let ScriptEditorLayout { this, store, ui } = self;
+        let width = constraints.max.width;
+        let resize = ((this.view.layout_width() - width).abs() > 1.0).then_some(width);
+        this.view
+            .display(arena, store, ui)
+            .layout(
+                arena,
+                Constraints {
+                    min: Size::new(width, 0.0),
+                    max: Size::new(width, f32::MAX),
+                },
+            )
+            .map(ScriptEditorCommand::Editor)
+            .wrap(move |inner| ResizeOnPaint { inner, resize })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <ScriptEditor as imba::View>::Command>
+    for ScriptEditorLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ScriptEditor as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

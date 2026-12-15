@@ -57,26 +57,6 @@ impl<'a, Command: 'a, L: Layout<'a, Command>> DynLayout<'a, Command> for Slot<L>
     }
 }
 
-/// The migration shim (docs/ui/UI.md): lifts a sizing closure — an old
-/// `View::layout` body, verbatim — into a `Layout`. Stage-2 views
-/// return stock layouts instead; a `laid` at a call site marks
-/// placement arithmetic not yet extracted.
-pub fn laid<F>(sizing: F) -> Laid<F> {
-    Laid(sizing)
-}
-
-pub struct Laid<F>(F);
-
-impl<'a, Command: 'a, T, F> Layout<'a, Command> for Laid<F>
-where
-    T: Thunk<'a, Command> + 'a,
-    F: FnOnce(&'a Arena, Constraints) -> T,
-{
-    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
-        ThunkBox::new(arena, (self.0)(arena, constraints))
-    }
-}
-
 // ---- primitives (docs/ui/UI.md stage 2) --------------------------------
 //
 // Jetpack-Compose-shaped, deliberately: `Column`/`Row` with
@@ -129,6 +109,9 @@ enum ChildCross {
 struct FlexChild<'a, Command> {
     layout: LayoutBox<'a, Command>,
     weight: Option<f32>,
+    /// Laid after the other unweighted children, against what they
+    /// leave.
+    shrinks: bool,
     cross: ChildCross,
 }
 
@@ -136,7 +119,8 @@ struct FlexChild<'a, Command> {
 /// vertical). (Not to be confused with `imba::stack::Stack`, the
 /// base+modal VIEW compositor.)
 /// Unweighted children measure first, in order, against the space
-/// still free on the main axis; weighted children then split the
+/// still free on the main axis (a `shrinking` child after the
+/// others, so it is the one that gives way); weighted children then split the
 /// leftover proportionally with TIGHT main-axis constraints —
 /// weights need a bounded main axis to mean anything (an unbounded
 /// stack gives them zero, like Compose forbids). The cross extent is
@@ -192,8 +176,10 @@ impl<'a, Command: 'a> Flex<'a, Command> {
             .enumerate()
             .map(|(index, child)| (index, child.weight))
             .collect();
-        // unweighted first (in order), then weighted (in order)
-        order.sort_by_key(|(index, weight)| (weight.is_some(), *index));
+        // unweighted first (in order), then the shrinking ones, then
+        // weighted (in order)
+        let shrinks: Vec<bool> = children.iter().map(|child| child.shrinks).collect();
+        order.sort_by_key(|(index, weight)| (weight.is_some(), shrinks[*index], *index));
         let mut used = 0.0f32;
         let mut main_sizes = vec![0.0f32; children.len()];
         let mut cross_sizes = vec![0.0f32; children.len()];
@@ -334,6 +320,7 @@ impl<'a, Command: 'a> Column<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: None,
+            shrinks: false,
             cross: ChildCross::Inherit,
         });
         self
@@ -343,6 +330,19 @@ impl<'a, Command: 'a> Column<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: Some(weight.max(0.0)),
+            shrinks: false,
+            cross: ChildCross::Inherit,
+        });
+        self
+    }
+
+    /// A child at its own size that gives way first: it is laid
+    /// after the other unweighted children, against what they leave.
+    pub fn shrinking(mut self, child: impl Layout<'a, Command> + 'a) -> Self {
+        self.flex.children.push(FlexChild {
+            layout: LayoutBox::new(self.flex.arena, child),
+            weight: None,
+            shrinks: true,
             cross: ChildCross::Inherit,
         });
         self
@@ -388,6 +388,7 @@ impl<'a, Command: 'a> Row<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: None,
+            shrinks: false,
             cross: ChildCross::Inherit,
         });
         self
@@ -397,6 +398,19 @@ impl<'a, Command: 'a> Row<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: Some(weight.max(0.0)),
+            shrinks: false,
+            cross: ChildCross::Inherit,
+        });
+        self
+    }
+
+    /// A child at its own size that gives way first: it is laid
+    /// after the other unweighted children, against what they leave.
+    pub fn shrinking(mut self, child: impl Layout<'a, Command> + 'a) -> Self {
+        self.flex.children.push(FlexChild {
+            layout: LayoutBox::new(self.flex.arena, child),
+            weight: None,
+            shrinks: true,
             cross: ChildCross::Inherit,
         });
         self
@@ -414,6 +428,7 @@ impl<'a, Command: 'a> Row<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: None,
+            shrinks: false,
             cross: ChildCross::Align(cross),
         });
         self
@@ -426,6 +441,7 @@ impl<'a, Command: 'a> Row<'a, Command> {
         self.flex.children.push(FlexChild {
             layout: LayoutBox::new(self.flex.arena, child),
             weight: None,
+            shrinks: false,
             cross: ChildCross::Baseline,
         });
         self
@@ -666,7 +682,6 @@ where
 /// the modifiers free of command-type inference.
 pub trait LayoutValue {}
 
-impl<F> LayoutValue for Laid<F> {}
 impl<'a, Command> LayoutValue for LayoutBox<'a, Command> {}
 impl<'a, Command> LayoutValue for Column<'a, Command> {}
 impl<'a, Command> LayoutValue for Row<'a, Command> {}
@@ -766,9 +781,313 @@ pub trait LayoutExt: LayoutValue + Sized {
             _child: std::marker::PhantomData,
         }
     }
+
+    /// `ThunkExt::wrap`, one stage earlier: the realized widget goes
+    /// through `wrap` — a shell that watches paint, gates a chain.
+    fn wrap_widget<'a, Command: 'a, W, F>(self, wrap: F) -> WrapWidget<Self, F>
+    where
+        F: FnOnce(crate::WidgetBox<'a, Command>) -> W,
+    {
+        WrapWidget { inner: self, wrap }
+    }
+
+    /// `ThunkExt::overlay_host`: this layout claims the overlays its
+    /// subtree plants for `host`.
+    fn overlay_host(self, host: crate::overlay::OverlayHost) -> HostOverlays<Self> {
+        HostOverlays { inner: self, host }
+    }
+
+    /// `ThunkExt::overlay`: plant `content` in the nearest `host`.
+    fn overlay<'a, Command: 'a, F>(
+        self,
+        host: crate::overlay::OverlayHost,
+        content: F,
+    ) -> PlantOverlay<Self, F>
+    where
+        F: crate::overlay::OverlayContent<'a, Command>,
+    {
+        PlantOverlay {
+            inner: self,
+            host,
+            content,
+        }
+    }
+
+    /// `ThunkExt::focus_scope`: an unfocused scope hears no drags
+    /// and paints unfocused.
+    fn focus_scope(self, focused: bool) -> FocusScope<Self> {
+        FocusScope {
+            inner: self,
+            focused,
+        }
+    }
+
+    /// A painter running OVER the layout's own pixels.
+    fn paint_above<F>(self, painter: F) -> PaintAbove<Self, F>
+    where
+        F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect),
+    {
+        PaintAbove {
+            inner: self,
+            painter,
+        }
+    }
+
+    /// The child is at least `width` wide (never past the ceiling).
+    fn min_width(self, width: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::MinWidth(width))
+    }
+
+    /// The child is at most `width` wide.
+    fn max_width(self, width: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::MaxWidth(width))
+    }
+
+    /// The child is at least `height` tall (never past the ceiling).
+    fn min_height(self, height: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::MinHeight(height))
+    }
+
+    /// The child is at most `height` tall.
+    fn max_height(self, height: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::MaxHeight(height))
+    }
+
+    /// The child takes the whole offered width; an unbounded width
+    /// stays as it came.
+    fn fill_width(self) -> Limit<Self> {
+        Limit::of(self, LimitKind::FillWidth)
+    }
+
+    /// The child takes the whole offered height; an unbounded height
+    /// stays as it came.
+    fn fill_height(self) -> Limit<Self> {
+        Limit::of(self, LimitKind::FillHeight)
+    }
+
+    /// The child's height is its own: no floor, no ceiling — content
+    /// a scroller or a list measures.
+    fn open_height(self) -> Limit<Self> {
+        Limit::of(self, LimitKind::OpenHeight)
+    }
+
+    /// Drop the floor: the child may be smaller than the minimum.
+    fn loose(self) -> Limit<Self> {
+        Limit::of(self, LimitKind::Loose)
+    }
+
+    /// Exactly `width` wide, or the incoming maximum when that is
+    /// narrower.
+    fn prefer_width(self, width: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::PreferWidth(width))
+    }
+
+    /// Exactly `height` tall, or the incoming maximum when that is
+    /// shorter.
+    fn prefer_height(self, height: f32) -> Limit<Self> {
+        Limit::of(self, LimitKind::PreferHeight(height))
+    }
+
+    /// Calls `record` with the constraints this layout is laid at,
+    /// then lays it. The place for a view to remember the width it
+    /// was given.
+    fn record_constraints<F: FnOnce(Constraints)>(self, record: F) -> RecordConstraints<Self, F> {
+        RecordConstraints {
+            inner: self,
+            record,
+        }
+    }
+}
+
+pub struct RecordConstraints<L, F> {
+    inner: L,
+    record: F,
+}
+
+impl<L, F> LayoutValue for RecordConstraints<L, F> {}
+
+impl<'a, Command: 'a, L, F> Layout<'a, Command> for RecordConstraints<L, F>
+where
+    L: Layout<'a, Command> + 'a,
+    F: FnOnce(Constraints),
+{
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        (self.record)(constraints);
+        self.inner.layout(arena, constraints)
+    }
 }
 
 impl<T: LayoutValue + Sized> LayoutExt for T {}
+
+impl<L, F> LayoutValue for WrapWidget<L, F> {}
+impl<L> LayoutValue for HostOverlays<L> {}
+impl<L, F> LayoutValue for PlantOverlay<L, F> {}
+impl<L> LayoutValue for FocusScope<L> {}
+impl<L, F> LayoutValue for PaintAbove<L, F> {}
+impl<L> LayoutValue for Limit<L> {}
+
+pub struct WrapWidget<L, F> {
+    inner: L,
+    wrap: F,
+}
+
+impl<'a, Command: 'a, L, W, F> Layout<'a, Command> for WrapWidget<L, F>
+where
+    L: Layout<'a, Command> + 'a,
+    W: crate::Widget<'a, Command> + 'a,
+    F: FnOnce(crate::WidgetBox<'a, Command>) -> W + 'a,
+{
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        ThunkBox::new(arena, self.inner.layout(arena, constraints).wrap(self.wrap))
+    }
+}
+
+pub struct HostOverlays<L> {
+    inner: L,
+    host: crate::overlay::OverlayHost,
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for HostOverlays<L> {
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        ThunkBox::new(
+            arena,
+            self.inner
+                .layout(arena, constraints)
+                .overlay_host(self.host),
+        )
+    }
+}
+
+pub struct PlantOverlay<L, F> {
+    inner: L,
+    host: crate::overlay::OverlayHost,
+    content: F,
+}
+
+impl<'a, Command: 'a, L, F> Layout<'a, Command> for PlantOverlay<L, F>
+where
+    L: Layout<'a, Command> + 'a,
+    F: crate::overlay::OverlayContent<'a, Command> + 'a,
+{
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        ThunkBox::new(
+            arena,
+            self.inner
+                .layout(arena, constraints)
+                .overlay(self.host, self.content),
+        )
+    }
+}
+
+pub struct FocusScope<L> {
+    inner: L,
+    focused: bool,
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for FocusScope<L> {
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        ThunkBox::new(
+            arena,
+            self.inner
+                .layout(arena, constraints)
+                .focus_scope(self.focused),
+        )
+    }
+}
+
+pub struct PaintAbove<L, F> {
+    inner: L,
+    painter: F,
+}
+
+impl<'a, Command: 'a, L, F> Layout<'a, Command> for PaintAbove<L, F>
+where
+    L: Layout<'a, Command> + 'a,
+    F: Fn(&Arena, &gfx::Canvas<'_>, gfx::Rect) + 'a,
+{
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        ThunkBox::new(
+            arena,
+            self.inner
+                .layout(arena, constraints)
+                .paint_above(self.painter),
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+enum LimitKind {
+    MinWidth(f32),
+    MaxWidth(f32),
+    MinHeight(f32),
+    MaxHeight(f32),
+    FillWidth,
+    FillHeight,
+    OpenHeight,
+    Loose,
+    PreferWidth(f32),
+    PreferHeight(f32),
+}
+
+/// One change to the constraints a child is laid with — the
+/// `min_width` … `loose` modifiers.
+pub struct Limit<L> {
+    inner: L,
+    kind: LimitKind,
+}
+
+impl<L> Limit<L> {
+    fn of(inner: L, kind: LimitKind) -> Self {
+        Self { inner, kind }
+    }
+
+    fn apply(kind: LimitKind, mut constraints: Constraints) -> Constraints {
+        let Constraints { min, max } = &mut constraints;
+        match kind {
+            LimitKind::MinWidth(width) => min.width = min.width.max(width).min(max.width),
+            LimitKind::MaxWidth(width) => {
+                max.width = max.width.min(width);
+                min.width = min.width.min(max.width);
+            }
+            LimitKind::MinHeight(height) => min.height = min.height.max(height).min(max.height),
+            LimitKind::MaxHeight(height) => {
+                max.height = max.height.min(height);
+                min.height = min.height.min(max.height);
+            }
+            LimitKind::FillWidth => {
+                if let Some(width) = bounded(max.width) {
+                    min.width = width;
+                }
+            }
+            LimitKind::FillHeight => {
+                if let Some(height) = bounded(max.height) {
+                    min.height = height;
+                }
+            }
+            LimitKind::OpenHeight => {
+                min.height = 0.0;
+                max.height = f32::MAX;
+            }
+            LimitKind::Loose => *min = Size::default(),
+            LimitKind::PreferWidth(width) => {
+                max.width = max.width.min(width);
+                min.width = max.width;
+            }
+            LimitKind::PreferHeight(height) => {
+                max.height = max.height.min(height);
+                min.height = max.height;
+            }
+        }
+        constraints
+    }
+}
+
+impl<'a, Command: 'a, L: Layout<'a, Command> + 'a> Layout<'a, Command> for Limit<L> {
+    fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+        self.inner
+            .layout(arena, Self::apply(self.kind, constraints))
+    }
+}
 
 /// A thunk carrying its `FirstBaseline` line — the provider side of
 /// baseline alignment. `Text` wraps itself in one; any custom thunk
@@ -1482,6 +1801,31 @@ mod tests {
     }
 
     #[test]
+    fn a_shrinking_child_gives_way_to_the_children_after_it() {
+        let arena = arena();
+        let column = |max: f32| {
+            Column::new(&arena)
+                .shrinking(Fill::<()>::new().prefer_height(100.0))
+                .child(sized(10.0, 40.0))
+                .layout(
+                    &arena,
+                    Constraints {
+                        min: Size::default(),
+                        max: Size::new(100.0, max),
+                    },
+                )
+                .size()
+                .height
+        };
+        assert_eq!(column(300.0), 140.0, "room for both: each at its own size");
+        assert_eq!(
+            column(120.0),
+            120.0,
+            "the shrinking child takes what is left"
+        );
+    }
+
+    #[test]
     fn a_row_mirrors_the_axes() {
         let arena = arena();
         let thunk = Row::new(&arena)
@@ -1938,7 +2282,7 @@ impl<'a, Command: 'a, F: Fn() -> Command + 'a> Layout<'a, Command> for Button<'a
 #[cfg(test)]
 mod button_tests {
     use super::*;
-    use crate::event::{Event, EventResult, MouseButton};
+    use crate::event::{Event, MouseButton};
     use crate::leaf::leaf;
     use crate::Widget as _;
 

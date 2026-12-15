@@ -341,208 +341,234 @@ impl View for SearchView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let theme = editor::env::Themes::of(store);
-            let find = theme.part(crate::chrome::FindChrome::KEY);
-            let window = theme.part(::editor::theme::WindowChrome::KEY);
-            let ink = theme.part(::editor::theme::InkChrome::KEY);
+        SearchViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let feed = self.feed(store);
-            let row = feed.and_then(|feed| LocationLists::row_ref(store, self.lists, feed));
-            let (hits, done, truncated) = row
-                .map(|row| (row.locations.len(), row.done, row.truncated))
-                .unwrap_or((0, true, false));
-            let running = feed.is_some() && !done;
+/// What [`SearchView`] displays: its layout at the offered constraints.
+struct SearchViewLayout<'a> {
+    this: &'a SearchView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
 
-            // The head, top to bottom (the Find artboard): the caps
-            // "FIND IN …", the query over its hairline, the counts.
-            let scope = LocationLists::folders(store, self.lists)
-                .first()
-                .map(|folder| format!("FIND IN {}", folder.name().to_uppercase()))
-                .unwrap_or_else(|| "FIND".to_owned());
-            let label = hikit::ui::text(&hikit::ui::caps(store, ui), scope);
+impl<'a> imba::layout::LayoutValue for SearchViewLayout<'a> {}
 
-            // The query: the input editor on its band, a hairline
-            // under it — no box, no button; Enter takes the keyboard
-            // to the results.
-            let editor_h = self.input.content_height().max(1.0).min(find.query_band);
-            let focused_input = self.focus == SearchArea::Input;
-            let input = imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-                imba::layout::Layout::layout(
-                    self.input.display(arena, store, ui),
-                    arena,
-                    Constraints::tight(Size::new(constraints.max.width.max(1.0), editor_h)),
-                )
-                .map(SearchCommand::Input)
-                .focus_scope(focused_input)
-            })
+impl<'a> SearchViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <SearchView as imba::View>::Command> + 'a {
+        let SearchViewLayout { this, store, ui } = self;
+        let theme = editor::env::Themes::of(store);
+        let find = theme.part(crate::chrome::FindChrome::KEY);
+        let window = theme.part(::editor::theme::WindowChrome::KEY);
+        let ink = theme.part(::editor::theme::InkChrome::KEY);
+
+        let feed = this.feed(store);
+        let row = feed.and_then(|feed| LocationLists::row_ref(store, this.lists, feed));
+        let (hits, done, truncated) = row
+            .map(|row| (row.locations.len(), row.done, row.truncated))
+            .unwrap_or((0, true, false));
+        let running = feed.is_some() && !done;
+
+        // The head, top to bottom (the Find artboard): the caps
+        // "FIND IN …", the query over its hairline, the counts.
+        let scope = LocationLists::folders(store, this.lists)
+            .first()
+            .map(|folder| format!("FIND IN {}", folder.name().to_uppercase()))
+            .unwrap_or_else(|| "FIND".to_owned());
+        let label = hikit::ui::text(&hikit::ui::caps(store, ui), scope);
+
+        // The query: the input editor on its band, a hairline
+        // under it — no box, no button; Enter takes the keyboard
+        // to the results.
+        let editor_h = this.input.content_height().max(1.0).min(find.query_band);
+        let focused_input = this.focus == SearchArea::Input;
+        let input = this
+            .input
+            .display(arena, store, ui)
+            .map_layout(SearchCommand::Input)
+            .focus_scope(focused_input)
+            .height(editor_h)
+            .fill_width()
             .align(imba::layout::Alignment::CenterStart)
             .height(find.query_band)
             .pad_insets(imba::layout::Insets {
                 bottom: find.query_pad_bottom,
                 ..Default::default()
             });
-            let rule = find.query_rule.0;
-            let query = imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-                hikit::ui::Hairline::new(rule)
-                    .bottom()
-                    .wrap(input.layout(arena, constraints))
-            });
+        let rule = find.query_rule.0;
+        let query = input.paint_above(hikit::ui::Hairline::new(rule).bottom().painter());
 
-            // The counts line: the numbers lead in primary ink, the
-            // words follow in the secondary; while the stream runs a
-            // press on it stops the stream.
-            let words = crate::views::role_style(ui, &find.options, ink.ink_2.0);
-            let counts = {
-                let mut role = find.options;
-                role.weight = find.count_weight;
-                crate::views::role_style(ui, &role, ink.ink.0)
-            };
-            let spans: Vec<(bool, String)> = match (feed.is_some(), done, truncated) {
-                (false, _, _) => vec![(false, "type to search the session".to_owned())],
-                (true, false, _) => vec![
+        // The counts line: the numbers lead in primary ink, the
+        // words follow in the secondary; while the stream runs a
+        // press on it stops the stream.
+        let words = crate::views::role_style(ui, &find.options, ink.ink_2.0);
+        let counts = {
+            let mut role = find.options;
+            role.weight = find.count_weight;
+            crate::views::role_style(ui, &role, ink.ink.0)
+        };
+        let spans: Vec<(bool, String)> = match (feed.is_some(), done, truncated) {
+            (false, _, _) => vec![(false, "type to search the session".to_owned())],
+            (true, false, _) => vec![
+                (true, hits.to_string()),
+                (false, " results — searching…".to_owned()),
+            ],
+            (true, true, _) if hits == 0 => vec![(false, "no results".to_owned())],
+            (true, true, cut) => {
+                let mut spans = vec![
                     (true, hits.to_string()),
-                    (false, " results — searching…".to_owned()),
-                ],
-                (true, true, _) if hits == 0 => vec![(false, "no results".to_owned())],
-                (true, true, cut) => {
-                    let mut spans = vec![
-                        (true, hits.to_string()),
-                        (false, " in ".to_owned()),
-                        (true, self.search.files().to_string()),
-                        (false, " files".to_owned()),
-                    ];
-                    if cut {
-                        spans.push((false, " (cut off)".to_owned()));
-                    }
-                    spans
+                    (false, " in ".to_owned()),
+                    (true, this.search.files().to_string()),
+                    (false, " files".to_owned()),
+                ];
+                if cut {
+                    spans.push((false, " (cut off)".to_owned()));
                 }
-            };
-            let mut line = imba::layout::Row::new(arena);
-            for (count, span) in spans {
-                let style = match count {
-                    true => &counts,
-                    false => &words,
-                };
-                line = line.child_by_baseline(hikit::ui::text(style, span));
+                spans
             }
-            let line = line
-                .weighted(1.0, imba::layout::Fill::new().height(0.0))
-                .on_event(
-                    move |_arena: &Arena, event: &Event<'_>, _size| match event {
-                        Event::MouseDown { .. } if running => {
-                            EventResult::command(SearchCommand::Cancel)
-                        }
-                        _ => EventResult::Ignored,
-                    },
-                );
-
-            // The head's bands size to their own text: the column's
-            // width, any height.
-            let head = Constraints {
-                min: Size::new(constraints.min.width, 0.0),
-                max: Size::new(constraints.max.width, f32::INFINITY),
+        };
+        let mut line = imba::layout::Row::new(arena);
+        for (count, span) in spans {
+            let style = match count {
+                true => &counts,
+                false => &words,
             };
-            let edges = imba::layout::Insets {
-                left: window.side_text_edge,
-                top: 0.0,
-                right: window.side_trailing,
-                bottom: 0.0,
-            };
-            let field = imba::layout::Column::new(arena)
-                .child(label)
-                .child(query.pad_insets(imba::layout::Insets {
-                    top: find.query_gap,
-                    ..Default::default()
-                }))
-                .pad_insets(imba::layout::Insets {
-                    top: find.head_top,
-                    ..edges
-                })
-                .layout(arena, head);
-            // Presses above the field's rule are the input's area.
-            let input_bottom = imba::Thunk::size(&field).height;
-            let band = line
-                .pad_insets(imba::layout::Insets {
-                    top: find.options_top,
-                    ..edges
-                })
-                .layout(arena, head);
-            let tree_top = input_bottom + imba::Thunk::size(&band).height + find.results_top;
-            // The head is STATIC; only the tree scrolls, in its own
-            // band under the counts. The dock lays the panel TIGHT
-            // (dock.rs), so the band is the remainder; an unbounded
-            // probe gets the tree's own extent and the scroll idles.
-            let open = constraints.reserve(Size::new(0.0, tree_top)).max;
-            let band_size = Size::new(
-                match open.width.is_finite() {
-                    true => open.width,
-                    false => self.search.laid_width().max(1.0),
-                },
-                match open.height.is_finite() {
-                    true => open.height,
-                    false => self.search.total_height(),
+            line = line.child_by_baseline(hikit::ui::text(style, span));
+        }
+        let line = line
+            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .on_event(
+                move |_arena: &Arena, event: &Event<'_>, _size| match event {
+                    Event::MouseDown { .. } if running => {
+                        EventResult::command(SearchCommand::Cancel)
+                    }
+                    _ => EventResult::Ignored,
                 },
             );
-            let tree = imba::layout::Layout::layout(
-                self.search.display(arena, store, ui),
-                arena,
-                Constraints::tight(band_size),
-            )
-            .map(SearchCommand::List)
-            // The sticky bands plant on the tree's own scroll (the
-            // parity law the dock's wrapper kept before).
-            .overlay_host(imba::list::STICKY_HOST)
-            .focus_scope(self.focus == SearchArea::Results);
-            let laid = imba::Thunk::size(&tree);
-            let size = constraints.constrain(Size::new(laid.width, tree_top + laid.height));
-            let mut panel = imba::container::container(arena, size);
 
-            // Bottom-most: a press anywhere on the head focuses the
-            // input (the editor sits on top).
+        // The head's bands size to their own text: the column's
+        // width, any height.
+        let head = Constraints {
+            min: Size::new(constraints.min.width, 0.0),
+            max: Size::new(constraints.max.width, f32::INFINITY),
+        };
+        let edges = imba::layout::Insets {
+            left: window.side_text_edge,
+            top: 0.0,
+            right: window.side_trailing,
+            bottom: 0.0,
+        };
+        let field = imba::layout::Column::new(arena)
+            .child(label)
+            .child(query.pad_insets(imba::layout::Insets {
+                top: find.query_gap,
+                ..Default::default()
+            }))
+            .pad_insets(imba::layout::Insets {
+                top: find.head_top,
+                ..edges
+            })
+            .layout(arena, head);
+        // Presses above the field's rule are the input's area.
+        let input_bottom = imba::Thunk::size(&field).height;
+        let band = line
+            .pad_insets(imba::layout::Insets {
+                top: find.options_top,
+                ..edges
+            })
+            .layout(arena, head);
+        let tree_top = input_bottom + imba::Thunk::size(&band).height + find.results_top;
+        // The head is STATIC; only the tree scrolls, in its own
+        // band under the counts. The dock lays the panel TIGHT
+        // (dock.rs), so the band is the remainder; an unbounded
+        // probe gets the tree's own extent and the scroll idles.
+        let open = constraints.reserve(Size::new(0.0, tree_top)).max;
+        let band_size = Size::new(
+            match open.width.is_finite() {
+                true => open.width,
+                false => this.search.laid_width().max(1.0),
+            },
+            match open.height.is_finite() {
+                true => open.height,
+                false => this.search.total_height(),
+            },
+        );
+        let tree = imba::layout::Layout::layout(
+            this.search.display(arena, store, ui),
+            arena,
+            Constraints::tight(band_size),
+        )
+        .map(SearchCommand::List)
+        // The sticky bands plant on the tree's own scroll (the
+        // parity law the dock's wrapper kept before).
+        .overlay_host(imba::list::STICKY_HOST)
+        .focus_scope(this.focus == SearchArea::Results);
+        let laid = imba::Thunk::size(&tree);
+        let size = constraints.constrain(Size::new(laid.width, tree_top + laid.height));
+        let mut panel = imba::container::container(arena, size);
+
+        // Bottom-most: a press anywhere on the head focuses the
+        // input (the editor sits on top).
+        panel.place(
+            0.0,
+            0.0,
+            imba::leaf::leaf::<SearchCommand>(size.width, input_bottom).event(
+                |_arena, event, _size| match event {
+                    Event::MouseDown {
+                        button: imba::event::MouseButton::Left,
+                        ..
+                    } => EventResult::command(SearchCommand::Focus(SearchArea::Input, None)),
+                    _ => EventResult::Ignored,
+                },
+            ),
+        );
+        panel.place_boxed(0.0, 0.0, field);
+        panel.place_boxed(0.0, input_bottom, band);
+        panel.place(0.0, tree_top, tree);
+        // The refresh probe: a 1px leaf whose own paint files
+        // Refresh when the feed moved — the PANEL keeps painting;
+        // hijacking its Paint blanked a frame per landed batch
+        // (the input caret blinked on every one).
+        let stale = this.search.stale(store, feed);
+        if stale {
             panel.place(
                 0.0,
                 0.0,
-                imba::leaf::leaf::<SearchCommand>(size.width, input_bottom).event(
-                    |_arena, event, _size| match event {
-                        Event::MouseDown {
-                            button: imba::event::MouseButton::Left,
-                            ..
-                        } => EventResult::command(SearchCommand::Focus(SearchArea::Input, None)),
+                imba::leaf::leaf::<SearchCommand>(1.0, 1.0).event(move |_arena, event, _size| {
+                    match event {
+                        Event::Paint { .. } => EventResult::command(SearchCommand::Refresh),
                         _ => EventResult::Ignored,
-                    },
-                ),
+                    }
+                }),
             );
-            panel.place_boxed(0.0, 0.0, field);
-            panel.place_boxed(0.0, input_bottom, band);
-            panel.place(0.0, tree_top, tree);
-            // The refresh probe: a 1px leaf whose own paint files
-            // Refresh when the feed moved — the PANEL keeps painting;
-            // hijacking its Paint blanked a frame per landed batch
-            // (the input caret blinked on every one).
-            let stale = self.search.stale(store, feed);
-            if stale {
-                panel.place(
-                    0.0,
-                    0.0,
-                    imba::leaf::leaf::<SearchCommand>(1.0, 1.0).event(
-                        move |_arena, event, _size| match event {
-                            Event::Paint { .. } => EventResult::command(SearchCommand::Refresh),
-                            _ => EventResult::Ignored,
-                        },
-                    ),
-                );
-            }
-            panel.wrap_realized(move |panel| SearchPanelWidget {
-                panel,
-                size,
-                input_bottom,
-            })
+        }
+        panel.wrap_realized(move |panel| SearchPanelWidget {
+            panel,
+            size,
+            input_bottom,
         })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <SearchView as imba::View>::Command> for SearchViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <SearchView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

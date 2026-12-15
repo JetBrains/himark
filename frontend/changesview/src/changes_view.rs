@@ -34,7 +34,6 @@ use imba::thunk_ext::ThunkExt;
 use imba::tooltip::{TooltipCommand, TooltipView};
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     container::container,
     effect::Effects,
     event::{Event, EventResult, Key as InputKey},
@@ -511,86 +510,118 @@ impl View for ChangesView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            // SCROLLER-FREE: the view lays its content height; the
-            // scroll sits where the view is MOUNTED — the workbench
-            // pane's ScrollView, a native shell's scroller.
-            // The history's branch line carries its own air; the
-            // working copies' first row takes the same top.
-            let theme = editor::env::Themes::of(store);
-            let band = match self.sets {
-                ViewSets::History => 0.0,
-                ViewSets::WorkingCopies => theme.part(crate::chrome::HistoryChrome::KEY).header_top,
-            };
-            let rows = imba::layout::Layout::layout(
-                self.list.display(arena, store, ui),
+        ChangesViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`ChangesView`] displays: its layout at the offered constraints.
+struct ChangesViewLayout<'a> {
+    this: &'a ChangesView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for ChangesViewLayout<'a> {}
+
+impl<'a> ChangesViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ChangesView as imba::View>::Command> + 'a {
+        let ChangesViewLayout { this, store, ui } = self;
+        // SCROLLER-FREE: the view lays its content height; the
+        // scroll sits where the view is MOUNTED — the workbench
+        // pane's ScrollView, a native shell's scroller.
+        // The history's branch line carries its own air; the
+        // working copies' first row takes the same top.
+        let theme = editor::env::Themes::of(store);
+        let band = match this.sets {
+            ViewSets::History => 0.0,
+            ViewSets::WorkingCopies => theme.part(crate::chrome::HistoryChrome::KEY).header_top,
+        };
+        let rows = imba::layout::Layout::layout(
+            this.list.display(arena, store, ui),
+            arena,
+            constraints.reserve(Size::new(0.0, band)),
+        );
+        let rows = match this.sets {
+            ViewSets::History => crate::dock_rows::railed(
                 arena,
-                constraints.reserve(Size::new(0.0, band)),
-            );
-            let rows = match self.sets {
-                ViewSets::History => crate::dock_rows::railed(
-                    arena,
-                    crate::dock_rows::Rail {
-                        list: self.list.inner().list(),
-                        newest: self.newest(store),
-                        chrome: theme.part(crate::chrome::HistoryChrome::KEY),
-                        ink: theme.part(editor::theme::InkChrome::KEY),
-                    },
-                    rows,
-                ),
-                ViewSets::WorkingCopies => rows,
-            }
-            .map(ChangesViewCommand::Rows);
-            // Both dimensions come from what the ROWS answered, then
-            // back into the band: content-sizing is not "ignore the
-            // constraints" — a scroller's FLOOR is its viewport, and
-            // answering a short list's height alone left the pane
-            // underfilled.
-            let laid = imba::Thunk::size(&rows);
-            let content = constraints.constrain(Size::new(laid.width, laid.height + band));
-            let mut section = container(arena, content);
-            section.place(0.0, band, rows);
-
-            // The key table lives in the controller's own overlay;
-            // the surface keeps only its dismissal.
-            let searching = self.list.searching();
-            let keymap = leaf::<ChangesViewCommand>(content.width, content.height).event(
-                move |_arena, event, _size| match event {
-                    Event::KeyDown {
-                        key: InputKey::Escape,
-                        ..
-                    } if !searching => EventResult::command(ChangesViewCommand::Dismiss),
-                    _ => EventResult::Ignored,
+                crate::dock_rows::Rail {
+                    list: this.list.inner().list(),
+                    newest: this.newest(store),
+                    chrome: theme.part(crate::chrome::HistoryChrome::KEY),
+                    ink: theme.part(editor::theme::InkChrome::KEY),
                 },
-            );
-            section.place(0.0, 0.0, keymap);
+                rows,
+            ),
+            ViewSets::WorkingCopies => rows,
+        }
+        .map(ChangesViewCommand::Rows);
+        // Both dimensions come from what the ROWS answered, then
+        // back into the band: content-sizing is not "ignore the
+        // constraints" — a scroller's FLOOR is its viewport, and
+        // answering a short list's height alone left the pane
+        // underfilled.
+        let laid = imba::Thunk::size(&rows);
+        let content = constraints.constrain(Size::new(laid.width, laid.height + band));
+        let mut section = container(arena, content);
+        section.place(0.0, band, rows);
 
-            // The load-more probe reads the VIEWPORT it is handed —
-            // nearness to the tail is the mounting scroller's truth,
-            // whichever shell owns it. Working-copy views never page
-            // — `pageable` is simply never true for them.
-            let history = Changes::of(store, self.changes).map(|held| held.history());
-            let pageable = self.sets == ViewSets::History
-                && history.is_some_and(|history| {
-                    Changes::folders(store, self.changes).iter().any(|folder| {
-                        History::folder(store, history, folder).is_some_and(|entry| {
-                            entry.more.as_deref().is_some_and(|more| {
-                                self.grown.get(folder).map(String::as_str) != Some(more)
-                            })
+        // The key table lives in the controller's own overlay;
+        // the surface keeps only its dismissal.
+        let searching = this.list.searching();
+        let keymap = leaf::<ChangesViewCommand>(content.width, content.height).event(
+            move |_arena, event, _size| match event {
+                Event::KeyDown {
+                    key: InputKey::Escape,
+                    ..
+                } if !searching => EventResult::command(ChangesViewCommand::Dismiss),
+                _ => EventResult::Ignored,
+            },
+        );
+        section.place(0.0, 0.0, keymap);
+
+        // The load-more probe reads the VIEWPORT it is handed —
+        // nearness to the tail is the mounting scroller's truth,
+        // whichever shell owns it. Working-copy views never page
+        // — `pageable` is simply never true for them.
+        let history = Changes::of(store, this.changes).map(|held| held.history());
+        let pageable = this.sets == ViewSets::History
+            && history.is_some_and(|history| {
+                Changes::folders(store, this.changes).iter().any(|folder| {
+                    History::folder(store, history, folder).is_some_and(|entry| {
+                        entry.more.as_deref().is_some_and(|more| {
+                            this.grown.get(folder).map(String::as_str) != Some(more)
                         })
                     })
-                });
-            let total_height = content.height;
-            section.wrap(move |inner| GrowShell {
-                inner,
-                pageable,
-                total_height,
-            })
+                })
+            });
+        let total_height = content.height;
+        section.wrap(move |inner| GrowShell {
+            inner,
+            pageable,
+            total_height,
         })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <ChangesView as imba::View>::Command> for ChangesViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ChangesView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -927,34 +958,15 @@ impl View for ChangesPane {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a Arena, constraints: imba::constraints::Constraints| {
-                let widget: imba::ThunkBox<'a, ChangesViewCommand> =
-                    match Changes::view_ref(store, self.changes, self.view) {
-                        Some(view) => imba::ThunkBox::new(
-                            arena,
-                            imba::layout::Layout::layout(
-                                view.display(arena, store, ui),
-                                arena,
-                                constraints,
-                            ),
-                        ),
-                        None => imba::ThunkBox::new(
-                            arena,
-                            // A panning scroll opens the width: the
-                            // floor is then the width of the viewport.
-                            leaf(
-                                match constraints.open_width() {
-                                    true => constraints.min.width,
-                                    false => constraints.max.width,
-                                },
-                                constraints.max.height,
-                            ),
-                        ),
-                    };
-                widget
-            },
-        )
+        {
+            match Changes::view_ref(store, self.changes, self.view) {
+                Some(view) => imba::layout::LayoutBox::new(arena, view.display(arena, store, ui)),
+                None => imba::layout::LayoutBox::new(
+                    arena,
+                    imba::layout::Fill::<ChangesViewCommand>::new(),
+                ),
+            }
+        }
     }
 }
 

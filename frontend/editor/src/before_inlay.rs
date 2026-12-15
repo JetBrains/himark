@@ -6,6 +6,7 @@ use std::ops::Range;
 use gfx::Size;
 use imba::anim::{Animation, AnimationClock, Easing, Motion};
 use imba::constraints::Constraints;
+use imba::View as _;
 use operation::operation::Bias;
 
 use crate::document::Document;
@@ -590,41 +591,71 @@ impl imba::View for BeforeInlay {
 
     fn display<'a>(
         &'a self,
-        arena: &'a imba::arena::Arena,
+        _arena: &'a imba::arena::Arena,
         store: &'a imba::store::Store,
         ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, BeforeCommand> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                use imba::thunk_ext::ThunkExt;
-                let size = self.card_size(constraints);
-                let appearing = self.grow.running();
-                // The fragment sits FLUSH — no frame, no pads: its
-                // own gutter carries the base document's numbers and
-                // its columns line up with the host editor's. The
-                // animated height clips the reveal.
-                let want = (size.width - self.view.gutter_width).max(120.0);
-                let mut container = imba::container::container(arena, size);
-                let editor = imba::layout::Layout::layout(
-                    self.view.display(arena, store, ui),
-                    arena,
-                    Constraints {
-                        min: Size::new(size.width, 0.0),
-                        max: Size::new(size.width, f32::MAX),
-                    },
-                )
-                .map(BeforeCommand::Editor);
-                container.place(0.0, 0.0, editor);
+        BeforeInlayLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-                let stale = !appearing && (self.view.layout_width() - want).abs() > 1.0;
-                container.wrap(move |inner| CardWidget {
-                    stale,
-                    want,
-                    animating: appearing,
-                    inner,
-                })
+/// What [`BeforeInlay`] displays: its layout at the offered constraints.
+struct BeforeInlayLayout<'a> {
+    this: &'a BeforeInlay,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for BeforeInlayLayout<'a> {}
+
+impl<'a> BeforeInlayLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <BeforeInlay as imba::View>::Command> + 'a {
+        let BeforeInlayLayout { this, store, ui } = self;
+        use imba::thunk_ext::ThunkExt;
+        let size = this.card_size(constraints);
+        let appearing = this.grow.running();
+        // The fragment sits FLUSH — no frame, no pads: its
+        // own gutter carries the base document's numbers and
+        // its columns line up with the host editor's. The
+        // animated height clips the reveal.
+        let want = (size.width - this.view.gutter_width).max(120.0);
+        let mut container = imba::container::container(arena, size);
+        let editor = imba::layout::Layout::layout(
+            this.view.display(arena, store, ui),
+            arena,
+            Constraints {
+                min: Size::new(size.width, 0.0),
+                max: Size::new(size.width, f32::MAX),
             },
         )
+        .map(BeforeCommand::Editor);
+        container.place(0.0, 0.0, editor);
+
+        let stale = !appearing && (this.view.layout_width() - want).abs() > 1.0;
+        container.wrap(move |inner| CardWidget {
+            stale,
+            want,
+            animating: appearing,
+            inner,
+        })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <BeforeInlay as imba::View>::Command> for BeforeInlayLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <BeforeInlay as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

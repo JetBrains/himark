@@ -285,41 +285,39 @@ impl imba::View for HoverView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, _constraints: imba::constraints::Constraints| {
-                let theme = crate::env::Themes::of(store);
-                let fill = theme.part(crate::theme::HoverSheet::KEY).menu_fill.0;
-                let document = &self.view.document;
+        imba::layout::fixed({
+            let theme = crate::env::Themes::of(store);
+            let fill = theme.part(crate::theme::HoverSheet::KEY).menu_fill.0;
+            let document = &self.view.document;
 
-                let inner_width = document.max_width(self.view.editor).clamp(60.0, CARD_WIDTH);
-                let inner_height = document.content_height(self.view.editor);
-                let width = inner_width + CARD_PAD * 2.0;
-                let height = inner_height + CARD_PAD * 2.0;
-                let editor = imba::layout::Layout::layout(
-                    self.view.display(arena, store, ui),
-                    arena,
-                    imba::constraints::Constraints {
-                        min: gfx::Size::new(inner_width, inner_height),
-                        max: gfx::Size::new(inner_width, f32::MAX),
+            let inner_width = document.max_width(self.view.editor).clamp(60.0, CARD_WIDTH);
+            let inner_height = document.content_height(self.view.editor);
+            let width = inner_width + CARD_PAD * 2.0;
+            let height = inner_height + CARD_PAD * 2.0;
+            let editor = imba::layout::Layout::layout(
+                self.view.display(arena, store, ui),
+                arena,
+                imba::constraints::Constraints {
+                    min: gfx::Size::new(inner_width, inner_height),
+                    max: gfx::Size::new(inner_width, f32::MAX),
+                },
+            );
+            let mut card = imba::container::container(arena, gfx::Size::new(width, height));
+            card.place(
+                0.0,
+                0.0,
+                imba::leaf::leaf::<Self::Command>(width, height).paint_instead(
+                    move |_arena, canvas, rect| {
+                        let mut paint = gfx::Paint::default();
+                        paint.set_anti_alias(true);
+                        paint.set_color(fill);
+                        canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
                     },
-                );
-                let mut card = imba::container::container(arena, gfx::Size::new(width, height));
-                card.place(
-                    0.0,
-                    0.0,
-                    imba::leaf::leaf::<Self::Command>(width, height).paint_instead(
-                        move |_arena, canvas, rect| {
-                            let mut paint = gfx::Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_color(fill);
-                            canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
-                        },
-                    ),
-                );
-                card.place(CARD_PAD, CARD_PAD, editor);
-                card
-            },
-        )
+                ),
+            );
+            card.place(CARD_PAD, CARD_PAD, editor);
+            card
+        })
     }
 }
 

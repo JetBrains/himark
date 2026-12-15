@@ -55,15 +55,7 @@ fn palette_commands_follow_the_modal_focus() {
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, TestModalCommand> + imba::layout::LayoutValue + 'a
         {
-            imba::layout::laid(
-                move |_arena: &'a imba::arena::Arena,
-                      constraints: imba::constraints::Constraints| {
-                    imba::leaf::leaf::<TestModalCommand>(
-                        constraints.max.width,
-                        constraints.max.height,
-                    )
-                },
-            )
+            imba::layout::Fill::<TestModalCommand>::new()
         }
 
         fn focus_data<'w>(

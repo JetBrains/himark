@@ -439,27 +439,16 @@ impl imba::View for ChatPane {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                let widget: imba::ThunkBox<'a, Self::Command> =
-                    match self.seat.view.and_then(|view| {
-                        Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
-                            .and_then(|panel| panel.display_view(arena, store, ui, view))
-                    }) {
-                        Some(laid) => imba::ThunkBox::new(
-                            arena,
-                            imba::layout::Layout::layout(laid, arena, constraints),
-                        ),
-
-                        // No view record yet: THE shared boot leaf — it
-                        // guards the measure ask. This pane used to
-                        // hand-roll its own, which answered the
-                        // infinite ceiling straight back.
-                        None => PaneSeat::boot_leaf(arena, constraints),
-                    };
-                widget
-            },
-        )
+        {
+            match self.seat.view.and_then(|view| {
+                crate::chats::Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
+                    .and_then(|panel| panel.display_view(arena, store, ui, view))
+            }) {
+                Some(shown) => imba::layout::LayoutBox::new(arena, shown),
+                // No view record yet: the shared boot leaf.
+                None => imba::layout::LayoutBox::new(arena, crate::chats::PaneSeat::boot()),
+            }
+        }
     }
 }
 
@@ -656,29 +645,21 @@ impl PaneSeat {
 
     /// No view record yet (panes mint storeless): a blank frame
     /// whose paint asks for Boot — the perform road builds the
-    /// view and subscribes. The height guards the MEASURE ask: an
-    /// infinite boot leaf would answer an infinite content size.
-    pub(crate) fn boot_leaf<'a>(
-        arena: &'a imba::arena::Arena,
-        constraints: imba::constraints::Constraints,
-    ) -> imba::ThunkBox<'a, ChatPanelCommand> {
-        let height = if constraints.max.height.is_finite() {
-            constraints.max.height
-        } else {
-            100.0
-        };
-        imba::ThunkBox::new(
-            arena,
-            imba::thunk_ext::ThunkExt::event(
-                imba::leaf::leaf::<ChatPanelCommand>(constraints.max.width, height),
-                |_arena, event, _size| match event {
+    /// view and subscribes. It fills the room it is given; under an
+    /// unbounded height (the measure ask) it is 100 tall.
+    pub(crate) fn boot<'a>(
+    ) -> impl imba::layout::Layout<'a, ChatPanelCommand> + imba::layout::LayoutValue + 'a {
+        use imba::layout::LayoutExt as _;
+        imba::layout::Fill::<ChatPanelCommand>::new()
+            .on_event(
+                |_arena: &imba::arena::Arena, event: &imba::event::Event<'_>, _size| match event {
                     imba::event::Event::Paint { .. } => {
                         imba::event::EventResult::command(crate::chat::ChatPanelCommand::Boot)
                     }
                     _ => imba::event::EventResult::Ignored,
                 },
-            ),
-        )
+            )
+            .min_height(100.0)
     }
 }
 

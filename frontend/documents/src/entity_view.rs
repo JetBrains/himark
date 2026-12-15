@@ -227,40 +227,74 @@ impl View for EditorIdView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let constraints = Constraints {
-                min: constraints.min,
-                max: gfx::Size::new(
-                    Self::editor_width(
-                        constraints.max.width,
-                        &::editor::env::Themes::of(store).part(::editor::theme::WindowChrome::KEY),
-                    ),
-                    constraints.max.height,
+        EditorIdViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`EditorIdView`] displays: its layout at the offered constraints.
+struct EditorIdViewLayout<'a> {
+    this: &'a EditorIdView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for EditorIdViewLayout<'a> {}
+
+impl<'a> EditorIdViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <EditorIdView as imba::View>::Command> + 'a {
+        let EditorIdViewLayout { this, store, ui } = self;
+        let constraints = Constraints {
+            min: constraints.min,
+            max: gfx::Size::new(
+                EditorIdView::editor_width(
+                    constraints.max.width,
+                    &::editor::env::Themes::of(store).part(::editor::theme::WindowChrome::KEY),
                 ),
-            };
-            // The bare-editor host for projected inlays (deleted-code
-            // cards from the gutter stripes): every list row and
-            // workbench pane rides through here, and none of them is
-            // a split pane, so the split's shared host stays in
-            // charge there.
-            imba::thunk_ext::ThunkExt::overlay_host(
-                GatheredPane {
-                    ui,
-                    view: self.gathered(store),
-                    store,
-                    arena,
-                    constraints,
-                    content_pad: ::editor::env::Themes::of(store)
-                        .part(::editor::theme::WindowChrome::KEY)
-                        .content_pad,
-                },
-                ::editor::markup::INLAY_HOST,
-            )
-        })
+                constraints.max.height,
+            ),
+        };
+        // The bare-editor host for projected inlays (deleted-code
+        // cards from the gutter stripes): every list row and
+        // workbench pane rides through here, and none of them is
+        // a split pane, so the split's shared host stays in
+        // charge there.
+        imba::thunk_ext::ThunkExt::overlay_host(
+            GatheredPane {
+                ui,
+                view: this.gathered(store),
+                store,
+                arena,
+                constraints,
+                content_pad: ::editor::env::Themes::of(store)
+                    .part(::editor::theme::WindowChrome::KEY)
+                    .content_pad,
+            },
+            ::editor::markup::INLAY_HOST,
+        )
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <EditorIdView as imba::View>::Command>
+    for EditorIdViewLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <EditorIdView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

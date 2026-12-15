@@ -192,46 +192,79 @@ impl View for DrawerLine {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
+        DrawerLineLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`DrawerLine`] displays: its layout at the offered constraints.
+struct DrawerLineLayout<'a> {
+    this: &'a DrawerLine,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for DrawerLineLayout<'a> {}
+
+impl<'a> DrawerLineLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <DrawerLine as imba::View>::Command> + 'a {
+        let DrawerLineLayout { this, store, ui } = self;
         // The line body answers no press: an unclaimed click is the
         // LIST's — `Select` then `Activate(Click)`
         // (docs/ui/list-keyboard.md §2). A heading's action word is
         // what its activation DOES, not a button of its own.
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-            let themes = ::editor::env::Themes::of(store);
-            let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
-            let rule = themes.part(::editor::theme::InkChrome::KEY).rule.0;
-            // Measuring passes lay rows unbounded; the body then
-            // takes its natural width.
-            let room = (constraints.max.width < f32::MAX / 2.0)
-                .then(|| (constraints.max.width - 2.0 * chrome.inset).max(1.0));
-            let body = self.body(arena, store, ui, room);
-            let body: ThunkBox<'a, Self::Command> = match self.lead {
-                // A host after the first stands apart: air, a
-                // hairline across the content, the heading's own air.
-                Lead::Host => ThunkBox::new(
-                    arena,
-                    hikit::ui::Hairline::new(rule).top().wrap(
-                        imba::layout::fixed(body)
-                            .align(Alignment::TopStart)
-                            .width(room.unwrap_or(f32::NAN))
-                            .layout(arena, constraints.loosen()),
-                    ),
+
+        let themes = ::editor::env::Themes::of(store);
+        let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
+        let rule = themes.part(::editor::theme::InkChrome::KEY).rule.0;
+        // Measuring passes lay rows unbounded; the body then
+        // takes its natural width.
+        let room = (constraints.max.width < f32::MAX / 2.0)
+            .then(|| (constraints.max.width - 2.0 * chrome.inset).max(1.0));
+        let body = this.body(arena, store, ui, room);
+        let body: ThunkBox<'a, <DrawerLine as imba::View>::Command> = match this.lead {
+            // A host after the first stands apart: air, a
+            // hairline across the content, the heading's own air.
+            Lead::Host => ThunkBox::new(
+                arena,
+                hikit::ui::Hairline::new(rule).top().wrap(
+                    imba::layout::fixed(body)
+                        .align(Alignment::TopStart)
+                        .width(room.unwrap_or(f32::NAN))
+                        .layout(arena, constraints.loosen()),
                 ),
-                Lead::None | Lead::Top => body,
-            };
-            let lead = match self.lead {
-                Lead::None | Lead::Top => 0.0,
-                Lead::Host => chrome.host_rule_gap,
-            };
-            imba::layout::fixed(body)
-                .pad_insets(Insets {
-                    left: chrome.inset,
-                    top: lead,
-                    right: chrome.inset,
-                    bottom: 0.0,
-                })
-                .layout(arena, constraints)
-        })
+            ),
+            Lead::None | Lead::Top => body,
+        };
+        let lead = match this.lead {
+            Lead::None | Lead::Top => 0.0,
+            Lead::Host => chrome.host_rule_gap,
+        };
+        imba::layout::fixed(body)
+            .pad_insets(Insets {
+                left: chrome.inset,
+                top: lead,
+                right: chrome.inset,
+                bottom: 0.0,
+            })
+            .layout(arena, constraints)
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <DrawerLine as imba::View>::Command> for DrawerLineLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <DrawerLine as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

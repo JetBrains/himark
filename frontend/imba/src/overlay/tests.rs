@@ -486,16 +486,15 @@ fn scroll_carries_anchors_by_the_scroll_offset() {
             _store: &'a Store,
             _ui: &'a UiCtx,
         ) -> impl crate::layout::Layout<'a, Cmd> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-                let mut root: Container<'_, Cmd> =
-                    Container::new(arena, Size::new(constraints.max.width, 500.0));
-                root.place(
-                    0.0,
-                    300.0,
+            use crate::layout::LayoutExt as _;
+            // A 500px column whose only child sits at 300.
+            crate::layout::Column::new(arena)
+                .child(crate::layout::spacer(0.0, 300.0))
+                .child(crate::layout::fixed(
                     leaf::<Cmd>(10.0, 10.0).overlay(HOST, |_, _: Rect| Vec::new()),
-                );
-                root
-            })
+                ))
+                .height(500.0)
+                .fill_width()
         }
     }
 

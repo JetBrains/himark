@@ -230,68 +230,97 @@ impl View for ChatRow {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a Arena, constraints: Constraints| match self {
-                ChatRow::Loader { armed } => {
-                    use imba::layout::Layout as _;
-                    let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
-                    let width = constraints.max.width.max(1.0);
-                    let text = if *armed {
-                        "older turns above"
-                    } else {
-                        "loading older turns\u{2026}"
-                    };
-                    // A brief line in the text column — no band, no fill.
-                    let grid = crate::cell::Grid::of(store, width, false);
-                    let band = imba::layout::ZBox::new(arena)
-                        .child(imba::layout::spacer(width, chrome.loader_height))
-                        .child_aligned(
-                            imba::layout::Alignment::CenterStart,
-                            imba::layout::LayoutExt::pad_insets(
-                                hikit::ui::text(&hikit::ui::brief(store, ui), text),
-                                imba::layout::Insets {
-                                    left: grid.edge,
-                                    ..Default::default()
-                                },
-                            ),
-                        )
-                        .layout(
-                            arena,
-                            Constraints::tight(Size::new(width, chrome.loader_height)),
-                        );
-                    let armed = *armed;
-                    Either::Loader(band.wrap(move |inner| ArmedLoader { inner, armed }))
-                }
-                ChatRow::Sleeping(_) => {
-                    let width = constraints.max.width.max(1.0);
-                    let height = constraints.max.height.max(1.0);
-                    let band = imba::leaf::leaf::<RowCommand>(width, height).event(
-                        |_arena, event, _size| match event {
+        ChatRowLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`ChatRow`] displays: its layout at the offered constraints.
+struct ChatRowLayout<'a> {
+    this: &'a ChatRow,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for ChatRowLayout<'a> {}
+
+impl<'a> ChatRowLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ChatRow as imba::View>::Command> + 'a {
+        let ChatRowLayout { this, store, ui } = self;
+        match this {
+            ChatRow::Loader { armed } => {
+                use imba::layout::Layout as _;
+                let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
+                let width = constraints.max.width.max(1.0);
+                let text = if *armed {
+                    "older turns above"
+                } else {
+                    "loading older turns\u{2026}"
+                };
+                // A brief line in the text column — no band, no fill.
+                let grid = crate::cell::Grid::of(store, width, false);
+                let band = imba::layout::ZBox::new(arena)
+                    .child(imba::layout::spacer(width, chrome.loader_height))
+                    .child_aligned(
+                        imba::layout::Alignment::CenterStart,
+                        imba::layout::LayoutExt::pad_insets(
+                            hikit::ui::text(&hikit::ui::brief(store, ui), text),
+                            imba::layout::Insets {
+                                left: grid.edge,
+                                ..Default::default()
+                            },
+                        ),
+                    )
+                    .layout(
+                        arena,
+                        Constraints::tight(Size::new(width, chrome.loader_height)),
+                    );
+                let armed = *armed;
+                Either::Loader(band.wrap(move |inner| ArmedLoader { inner, armed }))
+            }
+            ChatRow::Sleeping(_) => {
+                let width = constraints.max.width.max(1.0);
+                let height = constraints.max.height.max(1.0);
+                let band =
+                    imba::leaf::leaf::<RowCommand>(width, height).event(|_arena, event, _size| {
+                        match event {
                             Event::Paint { .. } => EventResult::command(RowCommand::Wake),
                             _ => EventResult::Ignored,
-                        },
-                    );
-                    let mut row = container(arena, Size::new(width, height));
-                    row.place(0.0, 0.0, band);
-                    Either::Sleeping(row.wrap(move |inner| ArmedLoader {
-                        inner,
-                        armed: false,
-                    }))
-                }
-                ChatRow::Turn(turn) => Either::Turn(
-                    imba::layout::Layout::layout(
-                        turn.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
+                        }
+                    });
+                let mut row = container(arena, Size::new(width, height));
+                row.place(0.0, 0.0, band);
+                Either::Sleeping(row.wrap(move |inner| ArmedLoader {
+                    inner,
+                    armed: false,
+                }))
+            }
+            ChatRow::Turn(turn) => Either::Turn(
+                imba::layout::Layout::layout(turn.display(arena, store, ui), arena, constraints)
                     .map(RowCommand::Turn),
-                ),
-            },
-        )
+            ),
+        }
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <ChatRow as imba::View>::Command> for ChatRowLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ChatRow as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -466,18 +495,16 @@ impl View for TranscriptPane {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
+        {
             match self.seat.view.and_then(|view| {
                 crate::chats::Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
                     .and_then(|panel| panel.display_transcript(arena, store, ui, view))
             }) {
-                Some(laid) => imba::ThunkBox::new(
-                    arena,
-                    imba::layout::Layout::layout(laid, arena, constraints),
-                ),
-                None => crate::chats::PaneSeat::boot_leaf(arena, constraints),
+                Some(shown) => imba::layout::LayoutBox::new(arena, shown),
+                // No view record yet: the shared boot leaf.
+                None => imba::layout::LayoutBox::new(arena, crate::chats::PaneSeat::boot()),
             }
-        })
+        }
     }
 }
 

@@ -181,55 +181,52 @@ impl View for TreeLabel {
             slash,
             style: style.clone(),
         };
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-            if !parts.names.is_empty() {
-                return imba::layout::Layout::layout(parts.clone(), arena, constraints);
-            }
-            // The row body consumes nothing: an unclaimed click is the
-            // LIST's to answer — `Select` then `Activate(Click)`
-            // (docs/ui/list-keyboard.md §2).
-            let row = row.on_event(
-                move |_arena: &Arena, event: &Event<'_>, _size| match event {
-                    Event::MouseDown { button, mods, .. } if secondary_press(*button, mods) => {
-                        EventResult::command(TreeLabelCommand::Context)
-                    }
-                    Event::MouseDown { .. } => EventResult::handled(),
-                    _ => EventResult::Ignored,
-                },
-            );
-            // Chip-less rows stay the BARE row — a ZBox's containment
-            // would cull the indent-gutter presses the row answers.
-            let Some(action) = action.clone() else {
-                return imba::layout::Layout::layout(row, arena, constraints);
-            };
-            // The chip rides ON TOP (Z order = press priority): its
-            // click never falls through to the row's Activate. It
-            // dresses QUIET — dim small text, no caps-pill stroke:
-            // the mock rows carry no chrome on their trailing edge
-            // (docs/himark-islands-default.png).
-            let quiet = style.trail.clone();
-            imba::layout::Layout::layout(
-                imba::layout::ZBox::new(arena).child(row).child_aligned(
-                    imba::layout::Alignment::CenterEnd,
-                    imba::layout::Button::new(arena, crate::ui::text(&quiet, action), || {
-                        TreeLabelCommand::Action
-                    })
-                    .radius(crate::ui::RADIUS_S)
-                    .pad_content(imba::layout::Insets::xy(
-                        crate::ui::space::S,
-                        crate::ui::space::XS,
-                    ))
-                    .pad_insets(imba::layout::Insets {
-                        left: 0.0,
-                        top: 0.0,
-                        right: crate::ui::space::M,
-                        bottom: 0.0,
-                    }),
-                ),
-                arena,
-                constraints,
-            )
-        })
+        if !parts.names.is_empty() {
+            return imba::layout::LayoutBox::new(arena, parts);
+        }
+        // The row body consumes nothing: an unclaimed click is the
+        // LIST's to answer — `Select` then `Activate(Click)`
+        // (docs/ui/list-keyboard.md §2).
+        let row = row.on_event(
+            move |_arena: &Arena, event: &Event<'_>, _size| match event {
+                Event::MouseDown { button, mods, .. } if secondary_press(*button, mods) => {
+                    EventResult::command(TreeLabelCommand::Context)
+                }
+                Event::MouseDown { .. } => EventResult::handled(),
+                _ => EventResult::Ignored,
+            },
+        );
+        // Chip-less rows stay the BARE row — a ZBox's containment
+        // would cull the indent-gutter presses the row answers.
+        let Some(action) = action else {
+            return imba::layout::LayoutBox::new(arena, row);
+        };
+        // The chip rides ON TOP (Z order = press priority): its
+        // click never falls through to the row's Activate. It
+        // dresses QUIET — dim small text, no caps-pill stroke:
+        // the mock rows carry no chrome on their trailing edge
+        // (docs/himark-islands-default.png).
+        let quiet = style.trail.clone();
+        imba::layout::LayoutBox::new(
+            arena,
+            imba::layout::ZBox::new(arena).child(row).child_aligned(
+                imba::layout::Alignment::CenterEnd,
+                imba::layout::Button::new(arena, crate::ui::text(&quiet, action), || {
+                    TreeLabelCommand::Action
+                })
+                .radius(crate::ui::RADIUS_S)
+                .pad_content(imba::layout::Insets::xy(
+                    crate::ui::space::S,
+                    crate::ui::space::XS,
+                ))
+                .pad_insets(imba::layout::Insets {
+                    left: 0.0,
+                    top: 0.0,
+                    right: crate::ui::space::M,
+                    bottom: 0.0,
+                }),
+            ),
+        )
     }
 }
 

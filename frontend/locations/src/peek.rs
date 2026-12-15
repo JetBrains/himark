@@ -569,118 +569,150 @@ impl View for PeekView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width.min(self.width).max(120.0);
-            let size = Size::new(width, PEEK_HEIGHT);
-            let chrome = editor::env::Themes::of(store).part(::hikit::chrome::PeekerChrome::KEY);
-            let fill = chrome.background.0;
-            let rule = chrome.rule.0;
-            let master = (width * 0.4).max(120.0);
+        PeekViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let mut card = imba::container::container(arena, size);
-            let backdrop = imba::leaf::leaf::<PeekCommand>(width, PEEK_HEIGHT).paint_instead(
-                move |_arena, canvas, rect| {
-                    let mut paint = Paint::default();
-                    paint.set_color(fill);
-                    canvas.draw_rect(rect, &paint);
-                    paint.set_color(rule);
-                    for y in [rect.top, rect.top + HEADER_HEIGHT, rect.bottom - 1.0] {
-                        canvas.draw_rect(Rect::from_xywh(rect.left, y, rect.width(), 1.0), &paint);
-                    }
-                    canvas.draw_rect(
-                        Rect::from_xywh(
-                            rect.left + master,
-                            rect.top + HEADER_HEIGHT,
-                            1.0,
-                            rect.height() - HEADER_HEIGHT,
-                        ),
-                        &paint,
-                    );
+/// What [`PeekView`] displays: its layout at the offered constraints.
+struct PeekViewLayout<'a> {
+    this: &'a PeekView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for PeekViewLayout<'a> {}
+
+impl<'a> PeekViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <PeekView as imba::View>::Command> + 'a {
+        let PeekViewLayout { this, store, ui } = self;
+        let width = constraints.max.width.min(this.width).max(120.0);
+        let size = Size::new(width, PEEK_HEIGHT);
+        let chrome = editor::env::Themes::of(store).part(::hikit::chrome::PeekerChrome::KEY);
+        let fill = chrome.background.0;
+        let rule = chrome.rule.0;
+        let master = (width * 0.4).max(120.0);
+
+        let mut card = imba::container::container(arena, size);
+        let backdrop = imba::leaf::leaf::<PeekCommand>(width, PEEK_HEIGHT).paint_instead(
+            move |_arena, canvas, rect| {
+                let mut paint = Paint::default();
+                paint.set_color(fill);
+                canvas.draw_rect(rect, &paint);
+                paint.set_color(rule);
+                for y in [rect.top, rect.top + HEADER_HEIGHT, rect.bottom - 1.0] {
+                    canvas.draw_rect(Rect::from_xywh(rect.left, y, rect.width(), 1.0), &paint);
+                }
+                canvas.draw_rect(
+                    Rect::from_xywh(
+                        rect.left + master,
+                        rect.top + HEADER_HEIGHT,
+                        1.0,
+                        rect.height() - HEADER_HEIGHT,
+                    ),
+                    &paint,
+                );
+            },
+        );
+        card.place(0.0, 0.0, backdrop);
+
+        // The header: the feed's title and stream state, plus the
+        // promote chip fronting the SAME feed in the Search tab.
+        let row = LocationLists::row_ref(store, this.lists, this.feed);
+        let (hits, done, truncated, title) = row
+            .map(|row| {
+                (
+                    row.locations.len(),
+                    row.done,
+                    row.truncated,
+                    row.title.as_str(),
+                )
+            })
+            .unwrap_or((0, true, true, ""));
+        let state = match (done, truncated) {
+            (false, _) => format!("{hits} — searching…"),
+            (true, true) => format!("{hits} (cut off)"),
+            (true, false) => format!("{hits}"),
+        };
+        let header = hikit::ui::ListRow::new(arena, hikit::ui::RowStyle::header(store, ui))
+            .label(format!("{title} · {state}"))
+            .action("OPEN IN SEARCH", || PeekCommand::Promote)
+            .layout(
+                arena,
+                Constraints {
+                    min: Size::new(width, HEADER_HEIGHT),
+                    max: Size::new(width, HEADER_HEIGHT),
                 },
             );
-            card.place(0.0, 0.0, backdrop);
+        card.place_boxed(0.0, 0.0, header);
 
-            // The header: the feed's title and stream state, plus the
-            // promote chip fronting the SAME feed in the Search tab.
-            let row = LocationLists::row_ref(store, self.lists, self.feed);
-            let (hits, done, truncated, title) = row
-                .map(|row| {
-                    (
-                        row.locations.len(),
-                        row.done,
-                        row.truncated,
-                        row.title.as_str(),
-                    )
-                })
-                .unwrap_or((0, true, true, ""));
-            let state = match (done, truncated) {
-                (false, _) => format!("{hits} — searching…"),
-                (true, true) => format!("{hits} (cut off)"),
-                (true, false) => format!("{hits}"),
-            };
-            let header = hikit::ui::ListRow::new(arena, hikit::ui::RowStyle::header(store, ui))
-                .label(format!("{title} · {state}"))
-                .action("OPEN IN SEARCH", || PeekCommand::Promote)
-                .layout(
-                    arena,
-                    Constraints {
-                        min: Size::new(width, HEADER_HEIGHT),
-                        max: Size::new(width, HEADER_HEIGHT),
-                    },
-                );
-            card.place_boxed(0.0, 0.0, header);
-
+        card.place(
+            0.0,
+            HEADER_HEIGHT + 1.0,
+            imba::layout::Layout::layout(
+                this.tree.display(arena, store, ui),
+                arena,
+                Constraints::tight(Size::new(master, PEEK_HEIGHT - HEADER_HEIGHT - 2.0)),
+            )
+            .map(PeekCommand::Tree),
+        );
+        if let Some(preview) = &this.preview {
             card.place(
-                0.0,
+                master + 1.0,
                 HEADER_HEIGHT + 1.0,
                 imba::layout::Layout::layout(
-                    self.tree.display(arena, store, ui),
+                    preview.display(arena, store, ui),
                     arena,
-                    Constraints::tight(Size::new(master, PEEK_HEIGHT - HEADER_HEIGHT - 2.0)),
+                    Constraints {
+                        min: Size::default(),
+                        max: Size::new(
+                            (width - master - 1.0).max(1.0),
+                            PEEK_HEIGHT - HEADER_HEIGHT - 2.0,
+                        ),
+                    },
                 )
-                .map(PeekCommand::Tree),
+                .map(PeekCommand::Preview),
             );
-            if let Some(preview) = &self.preview {
-                card.place(
-                    master + 1.0,
-                    HEADER_HEIGHT + 1.0,
-                    imba::layout::Layout::layout(
-                        preview.display(arena, store, ui),
-                        arena,
-                        Constraints {
-                            min: Size::default(),
-                            max: Size::new(
-                                (width - master - 1.0).max(1.0),
-                                PEEK_HEIGHT - HEADER_HEIGHT - 2.0,
-                            ),
-                        },
-                    )
-                    .map(PeekCommand::Preview),
-                );
-            }
-            // The refresh probe: a 1px leaf whose own paint files
-            // Refresh when the feed moved — the CARD keeps painting;
-            // hijacking the card's Paint blanked a frame per batch.
-            let stale = LocationLists::row_ref(store, self.lists, self.feed)
-                .is_some_and(|row| row.generation != self.shown);
-            if stale {
-                card.place(
-                    0.0,
-                    0.0,
-                    imba::leaf::leaf::<PeekCommand>(1.0, 1.0).event(move |_arena, event, _size| {
-                        match event {
-                            Event::Paint { .. } => EventResult::command(PeekCommand::Refresh),
-                            _ => EventResult::Ignored,
-                        }
-                    }),
-                );
-            }
-            card.wrap_realized(move |card| PeekWidget { card, size })
-        })
+        }
+        // The refresh probe: a 1px leaf whose own paint files
+        // Refresh when the feed moved — the CARD keeps painting;
+        // hijacking the card's Paint blanked a frame per batch.
+        let stale = LocationLists::row_ref(store, this.lists, this.feed)
+            .is_some_and(|row| row.generation != this.shown);
+        if stale {
+            card.place(
+                0.0,
+                0.0,
+                imba::leaf::leaf::<PeekCommand>(1.0, 1.0).event(move |_arena, event, _size| {
+                    match event {
+                        Event::Paint { .. } => EventResult::command(PeekCommand::Refresh),
+                        _ => EventResult::Ignored,
+                    }
+                }),
+            );
+        }
+        card.wrap_realized(move |card| PeekWidget { card, size })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <PeekView as imba::View>::Command> for PeekViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <PeekView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -1125,20 +1157,12 @@ mod tests {
         }
         fn display<'a>(
             &'a self,
-            _arena: &'a imba::arena::Arena,
+            arena: &'a imba::arena::Arena,
             store: &'a imba::store::Store,
             ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-            imba::layout::laid(move |arena: &'a imba::arena::Arena, _constraints| {
-                imba::ThunkBox::new(
-                    arena,
-                    imba::layout::Layout::layout(
-                        self.scroll.display(arena, store, ui),
-                        arena,
-                        imba::constraints::Constraints::tight(gfx::Size::new(200.0, 300.0)),
-                    ),
-                )
-            })
+            use imba::layout::LayoutExt as _;
+            self.scroll.display(arena, store, ui).sized(200.0, 300.0)
         }
     }
 
@@ -1161,20 +1185,13 @@ mod tests {
             _store: &'a imba::store::Store,
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-            imba::layout::laid(move |arena: &'a imba::arena::Arena, _constraints| {
-                use imba::thunk_ext::ThunkExt as _;
-                imba::ThunkBox::new(
-                    arena,
-                    imba::leaf::leaf::<u32>(200.0, 2000.0).event(
-                        |_arena, event, _size| match event {
-                            imba::event::Event::MouseDown { .. } => {
-                                imba::event::EventResult::command(7)
-                            }
-                            _ => imba::event::EventResult::Ignored,
-                        },
-                    ),
-                )
-            })
+            use imba::thunk_ext::ThunkExt as _;
+            imba::layout::fixed(imba::leaf::leaf::<u32>(200.0, 2000.0).event(
+                |_arena, event, _size| match event {
+                    imba::event::Event::MouseDown { .. } => imba::event::EventResult::command(7),
+                    _ => imba::event::EventResult::Ignored,
+                },
+            ))
         }
     }
 
@@ -1197,12 +1214,7 @@ mod tests {
             _store: &'a imba::store::Store,
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-            imba::layout::laid(move |arena: &'a imba::arena::Arena, _constraints| {
-                imba::ThunkBox::new(
-                    arena,
-                    imba::leaf::leaf::<std::convert::Infallible>(200.0, 111.0),
-                )
-            })
+            imba::layout::fixed(imba::leaf::leaf::<std::convert::Infallible>(200.0, 111.0))
         }
     }
 }

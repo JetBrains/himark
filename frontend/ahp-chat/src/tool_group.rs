@@ -125,28 +125,19 @@ impl View for ToolRowView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width.max(1.0);
+        {
+            use imba::layout::LayoutExt as _;
             match self {
-                Self::Body(cell) => imba::ThunkBox::new(
+                ToolRowView::Body(cell) => imba::layout::LayoutBox::new(
                     arena,
-                    imba::layout::Layout::layout(
-                        cell.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                    .map(|command| ToolRowCommand::Cell(Box::new(command))),
+                    cell.display(arena, store, ui)
+                        .map_layout(|command| ToolRowCommand::Cell(Box::new(command))),
                 ),
-                Self::Face(face) => imba::ThunkBox::new(
-                    arena,
-                    imba::layout::Layout::layout(
-                        face_row(arena, store, ui, face, width),
-                        arena,
-                        constraints,
-                    ),
-                ),
+                ToolRowView::Face(face) => {
+                    imba::layout::LayoutBox::new(arena, face_row(arena, store, ui, face))
+                }
             }
-        })
+        }
     }
 }
 
@@ -720,7 +711,6 @@ fn face_row<'a>(
     store: &'a Store,
     ui: &'a UiCtx,
     face: &FaceLine,
-    width: f32,
 ) -> impl imba::layout::Layout<'a, ToolRowCommand> + imba::layout::LayoutValue + 'a {
     let theme = env::Themes::of(store);
     let chat = theme.part(::hikit::chrome::ChatChrome::KEY);
@@ -778,7 +768,8 @@ fn face_row<'a>(
         .align_items(imba::layout::CrossAlign::Center)
         .child(chevron.layout(chat.chevron_hang, chat.tool_row_height))
         .child(words)
-        .sized(width, chat.tool_row_height);
+        .height(chat.tool_row_height)
+        .fill_width();
     let mut column = imba::layout::Column::new(arena).child(row);
     if let Some(error) = &face.error {
         let error_style = style(

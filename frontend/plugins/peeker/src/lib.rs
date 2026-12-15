@@ -1719,223 +1719,246 @@ impl View for Peeker {
     /// dialog fills it.
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::{fixed, Column};
-            use imba::Thunk as _;
-            let size = constraints.max;
-            let themes = ::editor::env::Themes::of(store);
-            let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
-            let chrome = &peeker.jump;
-            let ink = themes.part(::editor::theme::InkChrome::KEY);
-            let sheet = sheet::Sheet(chrome.sheet.clone());
-            let dialog = match self.floored {
-                true => sheet.rect_in(
-                    size,
-                    Size::new(sheet.width_in(size), sheet.max_height_in(size)),
-                ),
-                false => gfx::Rect::from_size(size),
-            };
-            let list_w = list_width(dialog.width(), chrome);
-            // Live, not the open-time snapshot: the mounted host
-            // resizes with its window and the preview fills to it.
-            let preview_w = preview_width(dialog.width(), chrome);
-            let loose = |width: f32| Constraints {
-                min: Size::default(),
-                max: Size::new(width, dialog.height()),
-            };
+        PeekerLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            // The matches column.
-            let input_width = (list_w - 2.0 * chrome.pad_x).max(1.0);
-            let input = imba::layout::Layout::layout(
-                self.input.display(arena, store, ui),
-                arena,
-                Constraints::tight(Size::new(input_width, self.input.content_height().max(1.0))),
-            )
-            .map(PeekerCommand::Input);
-            let count = match &self.master {
-                Master::Files(files) => {
-                    format!("{} matched", files.rows.len() + files.hidden)
+/// What [`Peeker`] displays: its layout at the offered constraints.
+struct PeekerLayout<'a> {
+    this: &'a Peeker,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for PeekerLayout<'a> {}
+
+impl<'a> PeekerLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <Peeker as imba::View>::Command> + 'a {
+        let PeekerLayout { this, store, ui } = self;
+        use imba::layout::{fixed, Column};
+        use imba::Thunk as _;
+        let size = constraints.max;
+        let themes = ::editor::env::Themes::of(store);
+        let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
+        let chrome = &peeker.jump;
+        let ink = themes.part(::editor::theme::InkChrome::KEY);
+        let sheet = sheet::Sheet(chrome.sheet.clone());
+        let dialog = match this.floored {
+            true => sheet.rect_in(
+                size,
+                Size::new(sheet.width_in(size), sheet.max_height_in(size)),
+            ),
+            false => gfx::Rect::from_size(size),
+        };
+        let list_w = list_width(dialog.width(), chrome);
+        // Live, not the open-time snapshot: the mounted host
+        // resizes with its window and the preview fills to it.
+        let preview_w = preview_width(dialog.width(), chrome);
+        let loose = |width: f32| Constraints {
+            min: Size::default(),
+            max: Size::new(width, dialog.height()),
+        };
+
+        // The matches column.
+        let input_width = (list_w - 2.0 * chrome.pad_x).max(1.0);
+        let input = imba::layout::Layout::layout(
+            this.input.display(arena, store, ui),
+            arena,
+            Constraints::tight(Size::new(input_width, this.input.content_height().max(1.0))),
+        )
+        .map(PeekerCommand::Input);
+        let count = match &this.master {
+            Master::Files(files) => {
+                format!("{} matched", files.rows.len() + files.hidden)
+            }
+            // The feed lanes read their feed: landing batches
+            // move the number, the stream's end settles the words.
+            master => {
+                let row = master
+                    .feed()
+                    .and_then(|feed| LocationLists::row_ref(store, this.lists, feed));
+                let (hits, done, truncated) = row
+                    .map(|row| (row.locations.len(), row.done, row.truncated))
+                    .unwrap_or((0, true, false));
+                let mut count = format!("{hits} matched");
+                if !done {
+                    count.push_str(" — searching…");
+                } else if truncated {
+                    count.push_str(" (cut off)");
                 }
-                // The feed lanes read their feed: landing batches
-                // move the number, the stream's end settles the words.
-                master => {
-                    let row = master
-                        .feed()
-                        .and_then(|feed| LocationLists::row_ref(store, self.lists, feed));
-                    let (hits, done, truncated) = row
-                        .map(|row| (row.locations.len(), row.done, row.truncated))
-                        .unwrap_or((0, true, false));
-                    let mut count = format!("{hits} matched");
-                    if !done {
-                        count.push_str(" — searching…");
-                    } else if truncated {
-                        count.push_str(" (cut off)");
-                    }
-                    count
-                }
-            };
-            let head = Column::new(arena)
-                .child(hikit::ui::text(&hikit::ui::caps(store, ui), self.caption()))
-                .child(fixed(input).pad_insets(Insets {
-                    top: chrome.label_gap,
+                count
+            }
+        };
+        let head = Column::new(arena)
+            .child(hikit::ui::text(&hikit::ui::caps(store, ui), this.caption()))
+            .child(fixed(input).pad_insets(Insets {
+                top: chrome.label_gap,
+                ..Default::default()
+            }))
+            .child(
+                hikit::ui::text(&hikit::ui::brief(store, ui), count).pad_insets(Insets {
+                    top: chrome.count_gap,
                     ..Default::default()
-                }))
-                .child(
-                    hikit::ui::text(&hikit::ui::brief(store, ui), count).pad_insets(Insets {
-                        top: chrome.count_gap,
-                        ..Default::default()
-                    }),
-                )
-                .pad_insets(Insets {
-                    left: chrome.pad_x,
-                    right: chrome.pad_x,
-                    top: chrome.pad_top,
-                    bottom: chrome.pad_bottom,
-                })
-                .layout(arena, loose(list_w));
-            let foot = sheet::key_hints(
-                arena,
-                &[("↑↓", "move"), ("⏎", "open"), ("esc", "close")],
-                &sheet::mono(ui, chrome.footer_size, ink.ink_2.0),
-                &hikit::ui::brief(store, ui).sized(chrome.footer_size),
-                chrome.footer_gap,
+                }),
             )
             .pad_insets(Insets {
                 left: chrome.pad_x,
                 right: chrome.pad_x,
-                top: chrome.footer_pad_y,
-                bottom: chrome.footer_pad_y,
+                top: chrome.pad_top,
+                bottom: chrome.pad_bottom,
             })
             .layout(arena, loose(list_w));
-            let rows_h = (dialog.height()
-                - head.size().height
-                - foot.size().height
-                - 2.0
-                - 2.0 * chrome.list_pad_y)
-                .max(chrome.row_height);
-            // The master band: the flat rows (files, symbols), or the
-            // shared Find results tree (the text lane).
-            let flat = |list: &'a Rows| {
-                imba::ThunkBox::new(
+        let foot = sheet::key_hints(
+            arena,
+            &[("↑↓", "move"), ("⏎", "open"), ("esc", "close")],
+            &sheet::mono(ui, chrome.footer_size, ink.ink_2.0),
+            &hikit::ui::brief(store, ui).sized(chrome.footer_size),
+            chrome.footer_gap,
+        )
+        .pad_insets(Insets {
+            left: chrome.pad_x,
+            right: chrome.pad_x,
+            top: chrome.footer_pad_y,
+            bottom: chrome.footer_pad_y,
+        })
+        .layout(arena, loose(list_w));
+        let rows_h = (dialog.height()
+            - head.size().height
+            - foot.size().height
+            - 2.0
+            - 2.0 * chrome.list_pad_y)
+            .max(chrome.row_height);
+        // The master band: the flat rows (files, symbols), or the
+        // shared Find results tree (the text lane).
+        let flat = |list: &'a Rows| {
+            imba::ThunkBox::new(
+                arena,
+                imba::layout::Layout::layout(
+                    list.display(arena, store, ui),
                     arena,
-                    imba::layout::Layout::layout(
-                        list.display(arena, store, ui),
-                        arena,
-                        Constraints::tight(Size::new(list_w, rows_h)),
-                    )
-                    .map(PeekerCommand::Rows),
+                    Constraints::tight(Size::new(list_w, rows_h)),
                 )
-            };
-            let rows: imba::ThunkBox<'a, PeekerCommand> = match &self.master {
-                Master::Files(files) => flat(&files.list),
-                Master::Symbols(symbols) => flat(&symbols.list),
-                Master::Hits(hits) => imba::ThunkBox::new(
+                .map(PeekerCommand::Rows),
+            )
+        };
+        let rows: imba::ThunkBox<'a, PeekerCommand> = match &this.master {
+            Master::Files(files) => flat(&files.list),
+            Master::Symbols(symbols) => flat(&symbols.list),
+            Master::Hits(hits) => imba::ThunkBox::new(
+                arena,
+                imba::layout::Layout::layout(
+                    hits.results.display(arena, store, ui),
                     arena,
-                    imba::layout::Layout::layout(
-                        hits.results.display(arena, store, ui),
-                        arena,
-                        Constraints::tight(Size::new(list_w, rows_h)),
-                    )
-                    .map(PeekerCommand::Results)
-                    // The sticky bands plant on the tree's own scroll
-                    // (the Search dock's parity law).
-                    .overlay_host(imba::list::STICKY_HOST),
+                    Constraints::tight(Size::new(list_w, rows_h)),
+                )
+                .map(PeekerCommand::Results)
+                // The sticky bands plant on the tree's own scroll
+                // (the Search dock's parity law).
+                .overlay_host(imba::list::STICKY_HOST),
+            ),
+        };
+        let matches = Column::new(arena)
+            .child(fixed(head))
+            .child(hikit::ui::rule_h(ink.rule.0, list_w))
+            .child(fixed(rows).pad_insets(Insets {
+                top: chrome.list_pad_y,
+                bottom: chrome.list_pad_y,
+                ..Default::default()
+            }))
+            .child(hikit::ui::rule_h(ink.rule.0, list_w))
+            .child(fixed(foot))
+            .sized(list_w, dialog.height())
+            .layout(arena, loose(list_w));
+
+        // The preview: its header, then the file itself.
+        let preview_head = this.preview_header(arena, store, ui, preview_w);
+        let body_top = preview_head.size().height + chrome.preview_top_gap;
+        let body_h = (dialog.height() - body_top).max(1.0);
+        let body: imba::ThunkBox<'a, PeekerCommand> = match &this.preview {
+            Some(PreviewSlot::Editor(preview)) => imba::ThunkBox::new(
+                arena,
+                imba::layout::Layout::layout(
+                    preview.pane.display(arena, store, ui),
+                    arena,
+                    Constraints::tight(Size::new(preview_w, body_h)),
+                )
+                .map(PeekerCommand::Preview)
+                .focus_scope(false),
+            ),
+            Some(PreviewSlot::Widget(index)) => match this.widgets.get(*index) {
+                Some((_, widget)) => imba::ThunkBox::new(
+                    arena,
+                    widget
+                        .layout_dyn(
+                            arena,
+                            store,
+                            ui,
+                            Constraints::tight(Size::new(preview_w, body_h)),
+                        )
+                        .map(PeekerCommand::Widget)
+                        .focus_scope(false),
                 ),
-            };
-            let matches = Column::new(arena)
-                .child(fixed(head))
-                .child(hikit::ui::rule_h(ink.rule.0, list_w))
-                .child(fixed(rows).pad_insets(Insets {
-                    top: chrome.list_pad_y,
-                    bottom: chrome.list_pad_y,
+                None => imba::ThunkBox::new(arena, leaf(preview_w, body_h)),
+            },
+            None => hikit::ui::text(&hikit::ui::brief(store, ui), "no preview")
+                .pad_insets(Insets {
+                    left: chrome.preview_pad_left,
                     ..Default::default()
-                }))
-                .child(hikit::ui::rule_h(ink.rule.0, list_w))
-                .child(fixed(foot))
-                .sized(list_w, dialog.height())
-                .layout(arena, loose(list_w));
+                })
+                .layout(arena, loose(preview_w)),
+        };
 
-            // The preview: its header, then the file itself.
-            let preview_head = self.preview_header(arena, store, ui, preview_w);
-            let body_top = preview_head.size().height + chrome.preview_top_gap;
-            let body_h = (dialog.height() - body_top).max(1.0);
-            let body: imba::ThunkBox<'a, PeekerCommand> = match &self.preview {
-                Some(PreviewSlot::Editor(preview)) => imba::ThunkBox::new(
-                    arena,
-                    imba::layout::Layout::layout(
-                        preview.pane.display(arena, store, ui),
-                        arena,
-                        Constraints::tight(Size::new(preview_w, body_h)),
-                    )
-                    .map(PeekerCommand::Preview)
-                    .focus_scope(false),
-                ),
-                Some(PreviewSlot::Widget(index)) => match self.widgets.get(*index) {
-                    Some((_, widget)) => imba::ThunkBox::new(
-                        arena,
-                        widget
-                            .layout_dyn(
-                                arena,
-                                store,
-                                ui,
-                                Constraints::tight(Size::new(preview_w, body_h)),
-                            )
-                            .map(PeekerCommand::Widget)
-                            .focus_scope(false),
-                    ),
-                    None => imba::ThunkBox::new(arena, leaf(preview_w, body_h)),
-                },
-                None => hikit::ui::text(&hikit::ui::brief(store, ui), "no preview")
-                    .pad_insets(Insets {
-                        left: chrome.preview_pad_left,
-                        ..Default::default()
-                    })
-                    .layout(arena, loose(preview_w)),
-            };
+        let mut sheet_box = imba::container::container(arena, dialog.size());
+        sheet_box.place(
+            0.0,
+            0.0,
+            hikit::ui::Hairline::new(ink.rule.0).right().wrap(matches),
+        );
+        sheet_box.place_boxed(list_w, 0.0, preview_head);
+        sheet_box.place_boxed(list_w, body_top, body);
+        // A press on the sheet's own ground stays on the sheet.
+        let sheet_box = sheet_box.event(|_arena, event, _size| match event {
+            Event::MouseDown { .. } => EventResult::handled(),
+            _ => EventResult::Ignored,
+        });
 
-            let mut sheet_box = imba::container::container(arena, dialog.size());
-            sheet_box.place(
-                0.0,
-                0.0,
-                hikit::ui::Hairline::new(ink.rule.0).right().wrap(matches),
-            );
-            sheet_box.place_boxed(list_w, 0.0, preview_head);
-            sheet_box.place_boxed(list_w, body_top, body);
-            // A press on the sheet's own ground stays on the sheet.
-            let sheet_box = sheet_box.event(|_arena, event, _size| match event {
-                Event::MouseDown { .. } => EventResult::handled(),
+        let mut container = imba::container::container(arena, size);
+        // The click-away catcher behind the dialog; windowed, it
+        // also casts the sheet's shadow.
+        let catcher = leaf::<PeekerCommand>(size.width, size.height).event(
+            |_arena, event, _size| match event {
+                Event::MouseDown { .. } => EventResult::command(PeekerCommand::Close),
                 _ => EventResult::Ignored,
-            });
-
-            let mut container = imba::container::container(arena, size);
-            // The click-away catcher behind the dialog; windowed, it
-            // also casts the sheet's shadow.
-            let catcher =
-                leaf::<PeekerCommand>(size.width, size.height).event(|_arena, event, _size| {
-                    match event {
-                        Event::MouseDown { .. } => EventResult::command(PeekerCommand::Close),
-                        _ => EventResult::Ignored,
-                    }
-                });
-            match self.floored {
-                true => {
-                    container.place(0.0, 0.0, catcher.paint_below(sheet.shadow_painter(dialog)));
-                    container.place(dialog.left, dialog.top, sheet.wrap(sheet_box));
-                }
-                false => {
-                    container.place(0.0, 0.0, catcher);
-                    container.place(dialog.left, dialog.top, sheet_box);
-                }
+            },
+        );
+        match this.floored {
+            true => {
+                container.place(0.0, 0.0, catcher.paint_below(sheet.shadow_painter(dialog)));
+                container.place(dialog.left, dialog.top, sheet.wrap(sheet_box));
             }
+            false => {
+                container.place(0.0, 0.0, catcher);
+                container.place(dialog.left, dialog.top, sheet_box);
+            }
+        }
 
-            // Movement and Enter live in the controller's overlay.
-            let empty = self.master.is_empty();
-            let keymap = leaf::<PeekerCommand>(size.width, size.height).event(
-                move |_arena, event, _size| match event {
+        // Movement and Enter live in the controller's overlay.
+        let empty = this.master.is_empty();
+        let keymap =
+            leaf::<PeekerCommand>(size.width, size.height).event(move |_arena, event, _size| {
+                match event {
                     Event::KeyDown {
                         key: Key::Enter, ..
                     } if empty => EventResult::command(PeekerCommand::Close),
@@ -1943,35 +1966,40 @@ impl View for Peeker {
                         key: Key::Escape, ..
                     } => EventResult::command(PeekerCommand::Close),
                     _ => EventResult::Ignored,
-                },
+                }
+            });
+        container.place(0.0, 0.0, keymap);
+
+        // The refresh probe: a 1px leaf whose own paint files
+        // RefreshResults when the hits feed moved — the Search
+        // dock's recipe; the overlay keeps painting.
+        let stale = match &this.master {
+            Master::Files(_) => false,
+            Master::Symbols(symbols) => symbols.stale(store, this.lists),
+            Master::Hits(hits) => hits.results.stale(store, hits.feed),
+        };
+        if stale {
+            container.place(
+                0.0,
+                0.0,
+                leaf::<PeekerCommand>(1.0, 1.0).event(move |_arena, event, _size| match event {
+                    Event::Paint { .. } => EventResult::command(PeekerCommand::RefreshResults),
+                    _ => EventResult::Ignored,
+                }),
             );
-            container.place(0.0, 0.0, keymap);
+        }
 
-            // The refresh probe: a 1px leaf whose own paint files
-            // RefreshResults when the hits feed moved — the Search
-            // dock's recipe; the overlay keeps painting.
-            let stale = match &self.master {
-                Master::Files(_) => false,
-                Master::Symbols(symbols) => symbols.stale(store, self.lists),
-                Master::Hits(hits) => hits.results.stale(store, hits.feed),
-            };
-            if stale {
-                container.place(
-                    0.0,
-                    0.0,
-                    leaf::<PeekerCommand>(1.0, 1.0).event(
-                        move |_arena, event, _size| match event {
-                            Event::Paint { .. } => {
-                                EventResult::command(PeekerCommand::RefreshResults)
-                            }
-                            _ => EventResult::Ignored,
-                        },
-                    ),
-                );
-            }
+        container
+    }
+}
 
-            container
-        })
+impl<'a> imba::layout::Layout<'a, <Peeker as imba::View>::Command> for PeekerLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <Peeker as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

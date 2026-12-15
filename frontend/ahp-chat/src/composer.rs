@@ -472,156 +472,192 @@ impl ComposerBand {
         props: BandProps<'a>,
     ) -> impl imba::layout::Layout<'a, crate::chat::ChatPanelCommand> + imba::layout::LayoutValue + 'a
     {
+        ComposerBandLayout {
+            this: self,
+            store,
+            ui,
+            props,
+        }
+    }
+}
+
+/// What [`ComposerBand`] displays: its layout at the offered constraints.
+struct ComposerBandLayout<'a> {
+    this: &'a ComposerBand,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+    props: BandProps<'a>,
+}
+
+impl<'a> imba::layout::LayoutValue for ComposerBandLayout<'a> {}
+
+impl<'a> ComposerBandLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, crate::chat::ChatPanelCommand> + 'a {
+        let ComposerBandLayout {
+            this,
+            store,
+            ui,
+            props,
+        } = self;
         use crate::chat::ChatPanelCommand;
         use imba::layout::Layout as _;
         use imba::layout::LayoutExt as _;
         use imba::thunk_ext::ThunkExt as _;
         use imba::Thunk as _;
 
-        imba::layout::laid(
-            move |arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                let (band_h, stack_h, toolbar_h) =
-                    self.heights(store, props.stack, props.nominal_height);
-                let theme = env::Themes::of(store);
-                let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
-                let ink = theme.part(::editor::theme::InkChrome::KEY);
-                let size = Size::new(constraints.max.width.max(1.0), band_h + stack_h + toolbar_h);
-                let grid = crate::cell::Grid::of(store, size.width, false);
-                let mut panel = imba::container::container(arena, size);
-                let composer_empty = self.composer.is_empty();
+        let (band_h, stack_h, toolbar_h) = this.heights(store, props.stack, props.nominal_height);
+        let theme = env::Themes::of(store);
+        let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
+        let ink = theme.part(::editor::theme::InkChrome::KEY);
+        let size = Size::new(constraints.max.width.max(1.0), band_h + stack_h + toolbar_h);
+        let grid = crate::cell::Grid::of(store, size.width, false);
+        let mut panel = imba::container::container(arena, size);
+        let composer_empty = this.composer.is_empty();
 
-                panel.place(
-                    0.0,
-                    stack_h,
-                    self.composer
-                        .layout(
-                            arena,
-                            store,
-                            ui,
-                            size.width,
-                            size.height,
-                            ComposerProps {
-                                focused: props.focused,
-                            },
-                        )
-                        .map(ChatPanelCommand::Composer),
-                );
-
-                if stack_h > 0.0 {
-                    panel.place(
-                        0.0,
-                        0.0,
-                        props
-                            .stack
-                            .layout(arena, store, ui, &chrome, size.width)
-                            .map(ChatPanelCommand::Stack),
-                    );
-                }
-
-                // The footer's hairline: the transcript ends here.
-                panel.place_boxed(
-                    0.0,
-                    0.0,
-                    hikit::ui::rule_h::<ChatPanelCommand>(ink.rule.0, size.width)
-                        .layout(arena, Constraints::tight(Size::new(size.width, 1.0))),
-                );
-
-                // The OPTIONS row: the session's combos as bare words
-                // from the text column's edge, SEND at its far end —
-                // one baseline across (the combo cell centers its
-                // value; everything else meets it there).
-                let row_y = size.height - toolbar_h + chrome.options_top;
-                let row_h = chrome.options_line;
-                let baseline =
-                    row_h * 0.5 + theme.part(::hikit::chrome::ComboChrome::KEY).value_size * 0.35;
-                let on_baseline = |style: &hikit::ui::TextStyle, label: String| {
-                    let ascent = -style.font.metrics().1.ascent;
-                    hikit::ui::text(style, label).pad_insets(imba::layout::Insets {
-                        top: (baseline - ascent).max(0.0),
-                        ..Default::default()
-                    })
-                };
-
-                let busy = props.busy;
-                let stop = busy && composer_empty;
-                // SEND steps down an ink while the link cannot carry a
-                // message; stopping a live turn reads in the removed ink.
-                let send_style = hikit::ui::TextStyle {
-                    font: hikit::fonts::role_font(ui, &chrome.send),
-                    color: match (stop, props.link_ready || busy) {
-                        (true, _) => ink.removed.0,
-                        (false, true) => ink.ink.0,
-                        (false, false) => ink.ink_3.0,
-                    },
-                    tracking: chrome.send.tracking,
-                    shaper: imba::layout::TextShaper::of(ui),
-                };
-                let key_style = hikit::ui::TextStyle {
-                    font: hikit::fonts::mono_font(ui, chrome.send_key_size),
-                    color: ink.ink_3.0,
-                    tracking: 0.0,
-                    shaper: imba::layout::TextShaper::of(ui),
-                };
-                let label = match (stop, busy) {
-                    (true, _) => "\u{25A0} Stop",
-                    (false, true) => "Steer",
-                    (false, false) => "Send",
-                };
-                let mut send = imba::layout::Row::new(arena)
-                    .gap(chrome.send_key_gap)
-                    .child(on_baseline(&send_style, label.to_owned()));
-                if !stop {
-                    send = send.child(on_baseline(&key_style, "\u{2318}\u{23CE}".to_owned()));
-                }
-                let send = send
-                    .on_click(move || {
-                        ChatPanelCommand::Composer(match stop {
-                            true => ComposerCommand::Stop,
-                            false => ComposerCommand::Submit,
-                        })
-                    })
-                    .layout(
-                        arena,
-                        Constraints::tight(Size::new(size.width, row_h)).loosen(),
-                    );
-                let send_w = send.size().width;
-                let send_x = grid.edge + grid.column - send_w;
-
-                let toolbar_cells_right = self.toolbar.place(
+        panel.place(
+            0.0,
+            stack_h,
+            this.composer
+                .layout(
                     arena,
-                    &mut panel,
                     store,
                     ui,
-                    grid.edge,
-                    row_y,
-                    row_h,
-                    (send_x - chrome.options_gap).max(0.0),
-                );
-                panel.place_boxed(send_x, row_y, send);
+                    size.width,
+                    size.height,
+                    ComposerProps {
+                        focused: props.focused,
+                    },
+                )
+                .map(ChatPanelCommand::Composer),
+        );
 
-                // The shortcut legend (or the link's status), brief,
-                // right against SEND — it yields when the words need
-                // the room.
-                let legend = match props.status.is_empty() {
-                    true => "\u{238B} chat".to_owned(),
-                    false => props.status.clone(),
-                };
-                let brief = hikit::ui::brief(store, ui);
-                let legend_w = imba::layout::text_advance(ui, &brief.font, &legend);
-                let legend_x = send_x - chrome.options_gap * 2.0 - legend_w;
-                if legend_x >= toolbar_cells_right + chrome.options_gap {
-                    panel.place_boxed(
-                        legend_x,
-                        row_y,
-                        on_baseline(&brief, legend).layout(
-                            arena,
-                            Constraints::tight(Size::new(legend_w, row_h)).loosen(),
-                        ),
-                    );
-                }
-                panel
+        if stack_h > 0.0 {
+            panel.place(
+                0.0,
+                0.0,
+                props
+                    .stack
+                    .layout(arena, store, ui, &chrome, size.width)
+                    .map(ChatPanelCommand::Stack),
+            );
+        }
+
+        // The footer's hairline: the transcript ends here.
+        panel.place_boxed(
+            0.0,
+            0.0,
+            hikit::ui::rule_h::<ChatPanelCommand>(ink.rule.0, size.width)
+                .layout(arena, Constraints::tight(Size::new(size.width, 1.0))),
+        );
+
+        // The OPTIONS row: the session's combos as bare words
+        // from the text column's edge, SEND at its far end —
+        // one baseline across (the combo cell centers its
+        // value; everything else meets it there).
+        let row_y = size.height - toolbar_h + chrome.options_top;
+        let row_h = chrome.options_line;
+        let baseline =
+            row_h * 0.5 + theme.part(::hikit::chrome::ComboChrome::KEY).value_size * 0.35;
+        let on_baseline = |style: &hikit::ui::TextStyle, label: String| {
+            let ascent = -style.font.metrics().1.ascent;
+            hikit::ui::text(style, label).pad_insets(imba::layout::Insets {
+                top: (baseline - ascent).max(0.0),
+                ..Default::default()
+            })
+        };
+
+        let busy = props.busy;
+        let stop = busy && composer_empty;
+        // SEND steps down an ink while the link cannot carry a
+        // message; stopping a live turn reads in the removed ink.
+        let send_style = hikit::ui::TextStyle {
+            font: hikit::fonts::role_font(ui, &chrome.send),
+            color: match (stop, props.link_ready || busy) {
+                (true, _) => ink.removed.0,
+                (false, true) => ink.ink.0,
+                (false, false) => ink.ink_3.0,
             },
-        )
+            tracking: chrome.send.tracking,
+            shaper: imba::layout::TextShaper::of(ui),
+        };
+        let key_style = hikit::ui::TextStyle {
+            font: hikit::fonts::mono_font(ui, chrome.send_key_size),
+            color: ink.ink_3.0,
+            tracking: 0.0,
+            shaper: imba::layout::TextShaper::of(ui),
+        };
+        let label = match (stop, busy) {
+            (true, _) => "\u{25A0} Stop",
+            (false, true) => "Steer",
+            (false, false) => "Send",
+        };
+        let mut send = imba::layout::Row::new(arena)
+            .gap(chrome.send_key_gap)
+            .child(on_baseline(&send_style, label.to_owned()));
+        if !stop {
+            send = send.child(on_baseline(&key_style, "\u{2318}\u{23CE}".to_owned()));
+        }
+        let send = send
+            .on_click(move || {
+                ChatPanelCommand::Composer(match stop {
+                    true => ComposerCommand::Stop,
+                    false => ComposerCommand::Submit,
+                })
+            })
+            .layout(
+                arena,
+                Constraints::tight(Size::new(size.width, row_h)).loosen(),
+            );
+        let send_w = send.size().width;
+        let send_x = grid.edge + grid.column - send_w;
+
+        let toolbar_cells_right = this.toolbar.place(
+            arena,
+            &mut panel,
+            store,
+            ui,
+            grid.edge,
+            row_y,
+            row_h,
+            (send_x - chrome.options_gap).max(0.0),
+        );
+        panel.place_boxed(send_x, row_y, send);
+
+        // The shortcut legend (or the link's status), brief,
+        // right against SEND — it yields when the words need
+        // the room.
+        let legend = match props.status.is_empty() {
+            true => "\u{238B} chat".to_owned(),
+            false => props.status.clone(),
+        };
+        let brief = hikit::ui::brief(store, ui);
+        let legend_w = imba::layout::text_advance(ui, &brief.font, &legend);
+        let legend_x = send_x - chrome.options_gap * 2.0 - legend_w;
+        if legend_x >= toolbar_cells_right + chrome.options_gap {
+            panel.place_boxed(
+                legend_x,
+                row_y,
+                on_baseline(&brief, legend).layout(
+                    arena,
+                    Constraints::tight(Size::new(legend_w, row_h)).loosen(),
+                ),
+            );
+        }
+        panel
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, crate::chat::ChatPanelCommand> for ComposerBandLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, crate::chat::ChatPanelCommand> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -679,20 +715,16 @@ impl imba::View for ComposerPane {
         store: &'a imba::store::Store,
         ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                match self.seat.view.and_then(|view| {
-                    crate::chats::Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
-                        .and_then(|panel| panel.display_band(arena, store, ui, view))
-                }) {
-                    Some(laid) => imba::ThunkBox::new(
-                        arena,
-                        imba::layout::Layout::layout(laid, arena, constraints),
-                    ),
-                    None => crate::chats::PaneSeat::boot_leaf(arena, constraints),
-                }
-            },
-        )
+        {
+            match self.seat.view.and_then(|view| {
+                crate::chats::Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
+                    .and_then(|panel| panel.display_band(arena, store, ui, view))
+            }) {
+                Some(shown) => imba::layout::LayoutBox::new(arena, shown),
+                // No view record yet: the shared boot leaf.
+                None => imba::layout::LayoutBox::new(arena, crate::chats::PaneSeat::boot()),
+            }
+        }
     }
 }
 

@@ -4,7 +4,6 @@
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
-    constraints::Constraints,
     container::container,
     event::{Event, EventResult},
     leaf::leaf,
@@ -158,32 +157,65 @@ impl View for Drawer {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let size = constraints.max;
-            let mut surface = container(arena, size);
-            let content = self
-                .content
-                .as_ref()
-                .layout_dyn(arena, store, ui, constraints)
-                .map(DrawerCommand::Content);
-            surface.place(self.offset.value(), 0.0, content);
+        DrawerLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let animating = self.offset.running();
-            let clock = leaf::<DrawerCommand>(size.width, size.height).event(
-                move |_arena, event, _size| match event {
+/// What [`Drawer`] displays: its layout at the offered constraints.
+struct DrawerLayout<'a> {
+    this: &'a Drawer,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for DrawerLayout<'a> {}
+
+impl<'a> DrawerLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <Drawer as imba::View>::Command> + 'a {
+        let DrawerLayout { this, store, ui } = self;
+        let size = constraints.max;
+        let mut surface = container(arena, size);
+        let content = this
+            .content
+            .as_ref()
+            .layout_dyn(arena, store, ui, constraints)
+            .map(DrawerCommand::Content);
+        surface.place(this.offset.value(), 0.0, content);
+
+        let animating = this.offset.running();
+        let clock =
+            leaf::<DrawerCommand>(size.width, size.height).event(move |_arena, event, _size| {
+                match event {
                     Event::AnimationClock { now } if animating => {
                         EventResult::command(DrawerCommand::Tick(*now))
                     }
                     _ => EventResult::Ignored,
-                },
-            );
-            surface.place(0.0, 0.0, clock);
-            surface
-        })
+                }
+            });
+        surface.place(0.0, 0.0, clock);
+        surface
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <Drawer as imba::View>::Command> for DrawerLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <Drawer as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

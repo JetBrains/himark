@@ -1280,71 +1280,103 @@ impl View for TableEditor {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let strip = self.chrome.control_size + 6.0;
+        TableEditorLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let trailing = self.chrome.control_size * 0.5 + 2.0;
+/// What [`TableEditor`] displays: its layout at the offered constraints.
+struct TableEditorLayout<'a> {
+    this: &'a TableEditor,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
 
-            let available = (constraints.max.width - strip - trailing).max(60.0);
-            self.available.store(available.to_bits(), Ordering::Relaxed);
-            let widths = Self::widths_at(&self.intrinsics, available, &self.chrome);
-            let table = self.table_size(&widths);
-            let size = Size::new(
-                table.width + strip + trailing,
-                table.height + strip + trailing,
-            );
-            let mut container = imba::container::container(arena, size);
-            self.place_controls(&mut container, strip, &widths);
+impl<'a> imba::layout::LayoutValue for TableEditorLayout<'a> {}
 
-            let mut y = strip + self.chrome.thickness;
-            for (row_index, (row, height)) in self.rows.iter().zip(&self.row_heights).enumerate() {
-                let mut x = strip + self.chrome.thickness;
-                for (col_index, (cell, width)) in row.iter().zip(&widths).enumerate() {
-                    let cell_width = cell.view.layout_width().max(1.0);
-                    let inner_width = (width - self.chrome.cell_pad_x * 2.0).max(1.0);
-                    let inner_height = (height - self.chrome.cell_pad_y * 2.0).max(1.0);
-                    let widget = imba::layout::Layout::layout(
-                        cell.view.display(arena, store, ui),
-                        arena,
-                        Constraints {
-                            min: Size::new(inner_width.max(cell_width), inner_height),
-                            max: Size::new(cell_width, f32::MAX),
-                        },
-                    )
-                    .map(move |command| TableCommand::Cell {
-                        row: row_index,
-                        col: col_index,
-                        command,
-                    });
-                    container.place(
-                        x + self.chrome.cell_pad_x,
-                        y + self.chrome.cell_pad_y,
-                        widget,
-                    );
-                    x += width + self.chrome.thickness;
-                }
-                y += height + self.chrome.thickness;
+impl<'a> TableEditorLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <TableEditor as imba::View>::Command> + 'a {
+        let TableEditorLayout { this, store, ui } = self;
+        let strip = this.chrome.control_size + 6.0;
+
+        let trailing = this.chrome.control_size * 0.5 + 2.0;
+
+        let available = (constraints.max.width - strip - trailing).max(60.0);
+        this.available.store(available.to_bits(), Ordering::Relaxed);
+        let widths = TableEditor::widths_at(&this.intrinsics, available, &this.chrome);
+        let table = this.table_size(&widths);
+        let size = Size::new(
+            table.width + strip + trailing,
+            table.height + strip + trailing,
+        );
+        let mut container = imba::container::container(arena, size);
+        this.place_controls(&mut container, strip, &widths);
+
+        let mut y = strip + this.chrome.thickness;
+        for (row_index, (row, height)) in this.rows.iter().zip(&this.row_heights).enumerate() {
+            let mut x = strip + this.chrome.thickness;
+            for (col_index, (cell, width)) in row.iter().zip(&widths).enumerate() {
+                let cell_width = cell.view.layout_width().max(1.0);
+                let inner_width = (width - this.chrome.cell_pad_x * 2.0).max(1.0);
+                let inner_height = (height - this.chrome.cell_pad_y * 2.0).max(1.0);
+                let widget = imba::layout::Layout::layout(
+                    cell.view.display(arena, store, ui),
+                    arena,
+                    Constraints {
+                        min: Size::new(inner_width.max(cell_width), inner_height),
+                        max: Size::new(cell_width, f32::MAX),
+                    },
+                )
+                .map(move |command| TableCommand::Cell {
+                    row: row_index,
+                    col: col_index,
+                    command,
+                });
+                container.place(
+                    x + this.chrome.cell_pad_x,
+                    y + this.chrome.cell_pad_y,
+                    widget,
+                );
+                x += width + this.chrome.thickness;
             }
+            y += height + this.chrome.thickness;
+        }
 
-            let relayout = self.needs_relay(available).then_some(available);
-            let painted = &self.painted_focused;
-            container
-                .paint_below(move |_arena, canvas, _rect| {
-                    canvas.save();
-                    canvas.translate(strip, strip);
-                    self.paint_grid(canvas, Rect::from_size(table), &widths);
-                    canvas.restore();
-                })
-                .wrap(move |inner| PaintedFocus {
-                    painted,
-                    relayout,
-                    inner,
-                })
-        })
+        let relayout = this.needs_relay(available).then_some(available);
+        let painted = &this.painted_focused;
+        container
+            .paint_below(move |_arena, canvas, _rect| {
+                canvas.save();
+                canvas.translate(strip, strip);
+                this.paint_grid(canvas, Rect::from_size(table), &widths);
+                canvas.restore();
+            })
+            .wrap(move |inner| PaintedFocus {
+                painted,
+                relayout,
+                inner,
+            })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <TableEditor as imba::View>::Command> for TableEditorLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <TableEditor as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -1555,7 +1587,7 @@ mod tests;
 #[cfg(test)]
 mod hitbox {
     use super::*;
-    use imba::event::{Event, EventResult, MouseButton};
+    use imba::event::{Event, MouseButton};
 
     #[test]
     fn clicking_anywhere_in_an_empty_cell_reaches_it() {
@@ -1630,7 +1662,7 @@ mod hitbox {
         let store = &imba::store::Store::new();
         let ui = ::editor::test_document::test_ui();
         use editor::markup::InlayEditing;
-        use imba::event::{Event, EventResult, MouseButton};
+        use imba::event::{Event, MouseButton};
         let theme = editor::theme::embedded();
         let source = "| a | b |\n| --- | --- |\n| 1 | 2 |";
         let mut editor = TableEditor::new(parse_table(source).expect("a table"), store, ui, &theme);

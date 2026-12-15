@@ -918,7 +918,7 @@ impl SessionTreeView {
     /// how tall it is — the tree's top gap, then the rows above it as
     /// the list measured them. Mirrors `display`.
     #[doc(hidden)]
-    pub fn row_span(&self, store: &Store, ui: &UiCtx, _width: f32, index: usize) -> (f32, f32) {
+    pub fn row_span(&self, store: &Store, _ui: &UiCtx, _width: f32, index: usize) -> (f32, f32) {
         let rows_top = editor::env::Themes::of(store)
             .part(crate::chrome::FilesChrome::KEY)
             .tree_top;
@@ -1759,209 +1759,236 @@ impl View for SessionTreeView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            // SCROLLER-FREE: the view lays its content height; the
-            // scroll sits where the view is MOUNTED — the workbench
-            // pane's ScrollView, a native shell's scroller. Reveals
-            // ride the regular result chain to whichever it is.
-            let theme = editor::env::Themes::of(store);
-            let files = theme.part(crate::chrome::FilesChrome::KEY);
-            let rows_top = files.tree_top;
-            // A panning scroll gives no width limit: the list then
-            // answers the width of its widest row, and the tree
-            // takes that width.
-            let rows = imba::layout::Layout::layout(
-                self.tree.list.display(arena, store, ui),
-                arena,
-                match constraints.open_width() {
-                    true => Constraints {
-                        min: Size::new(constraints.min.width.max(1.0), 0.0),
-                        max: Size::new(constraints.max.width, f32::INFINITY),
-                    },
-                    false => Constraints {
-                        min: Size::new(constraints.max.width.max(1.0), 0.0),
-                        max: Size::new(constraints.max.width.max(1.0), f32::INFINITY),
-                    },
-                },
-            )
-            .map(TreeCommand::Rows);
-            let width = imba::Thunk::size(&rows).width;
-            let size = Size::new(width, imba::Thunk::size(&rows).height + rows_top);
-            let mut overlay = container(arena, size);
-            overlay.place(0.0, rows_top, rows);
+        SessionTreeViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            // The key table lives in the controller's own overlay;
-            // the surface keeps only its dismissal and retheme.
-            let searching = self.tree.list.searching();
-            let editing = self.edit.is_some();
-            let keymap =
-                leaf::<TreeCommand>(size.width, size.height).event(move |_arena, event, _size| {
-                    if editing {
-                        return match event {
-                            Event::KeyDown {
-                                key: InputKey::Enter,
-                                ..
-                            } => EventResult::command(TreeCommand::CommitEdit),
-                            Event::KeyDown {
-                                key: InputKey::Escape,
-                                ..
-                            } => EventResult::command(TreeCommand::CancelEdit),
-                            Event::ThemeChanged => EventResult::command(TreeCommand::Retheme),
-                            _ => EventResult::Ignored,
-                        };
-                    }
-                    match event {
+/// What [`SessionTreeView`] displays: its layout at the offered constraints.
+struct SessionTreeViewLayout<'a> {
+    this: &'a SessionTreeView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for SessionTreeViewLayout<'a> {}
+
+impl<'a> SessionTreeViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <SessionTreeView as imba::View>::Command> + 'a {
+        let SessionTreeViewLayout { this, store, ui } = self;
+        // SCROLLER-FREE: the view lays its content height; the
+        // scroll sits where the view is MOUNTED — the workbench
+        // pane's ScrollView, a native shell's scroller. Reveals
+        // ride the regular result chain to whichever it is.
+        let theme = editor::env::Themes::of(store);
+        let files = theme.part(crate::chrome::FilesChrome::KEY);
+        let rows_top = files.tree_top;
+        // A panning scroll gives no width limit: the list then
+        // answers the width of its widest row, and the tree
+        // takes that width.
+        let rows = imba::layout::Layout::layout(
+            this.tree.list.display(arena, store, ui),
+            arena,
+            match constraints.open_width() {
+                true => Constraints {
+                    min: Size::new(constraints.min.width.max(1.0), 0.0),
+                    max: Size::new(constraints.max.width, f32::INFINITY),
+                },
+                false => Constraints {
+                    min: Size::new(constraints.max.width.max(1.0), 0.0),
+                    max: Size::new(constraints.max.width.max(1.0), f32::INFINITY),
+                },
+            },
+        )
+        .map(TreeCommand::Rows);
+        let width = imba::Thunk::size(&rows).width;
+        let size = Size::new(width, imba::Thunk::size(&rows).height + rows_top);
+        let mut overlay = container(arena, size);
+        overlay.place(0.0, rows_top, rows);
+
+        // The key table lives in the controller's own overlay;
+        // the surface keeps only its dismissal and retheme.
+        let searching = this.tree.list.searching();
+        let editing = this.edit.is_some();
+        let keymap =
+            leaf::<TreeCommand>(size.width, size.height).event(move |_arena, event, _size| {
+                if editing {
+                    return match event {
+                        Event::KeyDown {
+                            key: InputKey::Enter,
+                            ..
+                        } => EventResult::command(TreeCommand::CommitEdit),
                         Event::KeyDown {
                             key: InputKey::Escape,
                             ..
-                        } if !searching => EventResult::command(TreeCommand::Dismiss),
-
+                        } => EventResult::command(TreeCommand::CancelEdit),
                         Event::ThemeChanged => EventResult::command(TreeCommand::Retheme),
                         _ => EventResult::Ignored,
-                    }
-                });
-            overlay.place(0.0, 0.0, keymap);
-
-            // The CURRENT row stands in its own words over the wash:
-            // the name in the title weight, the LIVE dot hanging left
-            // of it. The list's rows are shared ropes that never learn
-            // the cursor, so the mark is derived here, per frame.
-            let edited = self
-                .edit
-                .as_ref()
-                .map(|edit| self.tree.row_key(edit.row_key()).clone());
-            if let Some((index, location)) = self
-                .tree
-                .list
-                .inner()
-                .cursor_index()
-                .and_then(|index| Some((index, self.tree.list.inner().key_at(index)?.clone())))
-            {
-                if edited.as_ref() != Some(&location) {
-                    if let Some((top, height)) = self.tree.list.inner().row_span(index) {
-                        let depth = self.tree.list.inner().depth_at(index) as f32;
-                        overlay.place(
-                            0.0,
-                            rows_top + top,
-                            CurrentRow::new(store, ui, &self.tree.members(&location), depth)
-                                .layout(arena, Constraints::tight(Size::new(width, height))),
-                        );
-                    }
+                    };
                 }
-            }
+                match event {
+                    Event::KeyDown {
+                        key: InputKey::Escape,
+                        ..
+                    } if !searching => EventResult::command(TreeCommand::Dismiss),
 
-            // The inline rename/create: a BARE input in the place of
-            // the name, a hairline under it — no well.
-            let edit_row = self.edit.as_ref().and_then(|edit| {
-                let row = self.tree.row_key(edit.row_key());
-                let index = self.tree.list.inner().row_range(row)?.start;
-                let (top, height) = self.tree.list.inner().row_span(index)?;
-                Some((edit, row, index, top, height))
+                    Event::ThemeChanged => EventResult::command(TreeCommand::Retheme),
+                    _ => EventResult::Ignored,
+                }
             });
-            if let Some((edit, row, index, top, height)) = edit_row {
-                let window = theme.part(::editor::theme::WindowChrome::KEY);
-                let depth = self.tree.list.inner().depth_at(index) as f32;
-                // A rename hides the label of the row under the wash.
-                // The members of a compact row that stand before the
-                // renamed one show again, and the input follows them.
-                let members = self.tree.members(row);
-                let before = members
-                    .iter()
-                    .position(|member| member == edit.row_key())
-                    .unwrap_or(0);
-                let lead = &members[..before];
-                let lead_width = CurrentRow::new(store, ui, lead, depth).names_width(arena);
-                if matches!(edit.target, EditTarget::Rename(_)) {
+        overlay.place(0.0, 0.0, keymap);
+
+        // The CURRENT row stands in its own words over the wash:
+        // the name in the title weight, the LIVE dot hanging left
+        // of it. The list's rows are shared ropes that never learn
+        // the cursor, so the mark is derived here, per frame.
+        let edited = this
+            .edit
+            .as_ref()
+            .map(|edit| this.tree.row_key(edit.row_key()).clone());
+        if let Some((index, location)) = this
+            .tree
+            .list
+            .inner()
+            .cursor_index()
+            .and_then(|index| Some((index, this.tree.list.inner().key_at(index)?.clone())))
+        {
+            if edited.as_ref() != Some(&location) {
+                if let Some((top, height)) = this.tree.list.inner().row_span(index) {
+                    let depth = this.tree.list.inner().depth_at(index) as f32;
                     overlay.place(
                         0.0,
                         rows_top + top,
-                        CurrentRow::new(store, ui, lead, depth)
+                        CurrentRow::new(store, ui, &this.tree.members(&location), depth)
                             .layout(arena, Constraints::tight(Size::new(width, height))),
                     );
                 }
-                let x = text_x(store, depth) + lead_width;
-                let field_width = (size.width - x - window.side_trailing).max(1.0);
-                let field_height = edit.input.content_height().clamp(1.0, height);
-                let input =
-                    imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-                        imba::layout::Layout::layout(
-                            edit.input.display(arena, store, ui),
-                            arena,
-                            Constraints::tight(Size::new(
-                                constraints.max.width.max(1.0),
-                                field_height,
-                            )),
-                        )
-                        .map(TreeCommand::Edit)
-                        .focus_scope(true)
-                    })
-                    .align(imba::layout::Alignment::CenterStart)
-                    .height(height);
+            }
+        }
+
+        // The inline rename/create: a BARE input in the place of
+        // the name, a hairline under it — no well.
+        let edit_row = this.edit.as_ref().and_then(|edit| {
+            let row = this.tree.row_key(edit.row_key());
+            let index = this.tree.list.inner().row_range(row)?.start;
+            let (top, height) = this.tree.list.inner().row_span(index)?;
+            Some((edit, row, index, top, height))
+        });
+        if let Some((edit, row, index, top, height)) = edit_row {
+            let window = theme.part(::editor::theme::WindowChrome::KEY);
+            let depth = this.tree.list.inner().depth_at(index) as f32;
+            // A rename hides the label of the row under the wash.
+            // The members of a compact row that stand before the
+            // renamed one show again, and the input follows them.
+            let members = this.tree.members(row);
+            let before = members
+                .iter()
+                .position(|member| member == edit.row_key())
+                .unwrap_or(0);
+            let lead = &members[..before];
+            let lead_width = CurrentRow::new(store, ui, lead, depth).names_width(arena);
+            if matches!(edit.target, EditTarget::Rename(_)) {
                 overlay.place(
-                    x,
+                    0.0,
                     rows_top + top,
-                    hikit::ui::Hairline::new(files.field_rule.0).bottom().wrap(
-                        input.layout(arena, Constraints::tight(Size::new(field_width, height))),
-                    ),
+                    CurrentRow::new(store, ui, lead, depth)
+                        .layout(arena, Constraints::tight(Size::new(width, height))),
                 );
             }
+            let x = text_x(store, depth) + lead_width;
+            let field_width = (size.width - x - window.side_trailing).max(1.0);
+            let field_height = edit.input.content_height().clamp(1.0, height);
+            let input = edit
+                .input
+                .display(arena, store, ui)
+                .map_layout(TreeCommand::Edit)
+                .focus_scope(true)
+                .height(field_height)
+                .fill_width()
+                .align(imba::layout::Alignment::CenterStart)
+                .height(height);
+            overlay.place(
+                x,
+                rows_top + top,
+                hikit::ui::Hairline::new(files.field_rule.0)
+                    .bottom()
+                    .wrap(input.layout(arena, Constraints::tight(Size::new(field_width, height)))),
+            );
+        }
 
-            let watched = self.tree.by_subscription.clone();
-            let inner = overlay.event(move |_arena, event, _size| match event {
-                Event::UserEvent(payload) => {
-                    if let Some(changed) = payload.downcast_ref::<documents::watch::FilesChanged>()
-                    {
-                        let ours: Vec<documents::watch::Subscription> = changed
-                            .0
-                            .iter()
-                            .copied()
-                            .filter(|subscription| watched.contains_key(subscription))
-                            .collect();
-                        return match ours.is_empty() {
-                            true => EventResult::Ignored,
-                            false => EventResult::command(TreeCommand::Changed(ours)),
-                        };
-                    }
-                    if let Some(died) = payload.downcast_ref::<documents::watch::WatchesDied>() {
-                        let ours: Vec<documents::watch::Subscription> = died
-                            .0
-                            .iter()
-                            .copied()
-                            .filter(|subscription| watched.contains_key(subscription))
-                            .collect();
-                        return match ours.is_empty() {
-                            true => EventResult::Ignored,
-                            false => EventResult::command(TreeCommand::WatchesDied(ours)),
-                        };
-                    }
-                    EventResult::Ignored
+        let watched = this.tree.by_subscription.clone();
+        let inner = overlay.event(move |_arena, event, _size| match event {
+            Event::UserEvent(payload) => {
+                if let Some(changed) = payload.downcast_ref::<documents::watch::FilesChanged>() {
+                    let ours: Vec<documents::watch::Subscription> = changed
+                        .0
+                        .iter()
+                        .copied()
+                        .filter(|subscription| watched.contains_key(subscription))
+                        .collect();
+                    return match ours.is_empty() {
+                        true => EventResult::Ignored,
+                        false => EventResult::command(TreeCommand::Changed(ours)),
+                    };
                 }
-                _ => EventResult::Ignored,
-            });
+                if let Some(died) = payload.downcast_ref::<documents::watch::WatchesDied>() {
+                    let ours: Vec<documents::watch::Subscription> = died
+                        .0
+                        .iter()
+                        .copied()
+                        .filter(|subscription| watched.contains_key(subscription))
+                        .collect();
+                    return match ours.is_empty() {
+                        true => EventResult::Ignored,
+                        false => EventResult::command(TreeCommand::WatchesDied(ours)),
+                    };
+                }
+                EventResult::Ignored
+            }
+            _ => EventResult::Ignored,
+        });
 
-            // Folders join AND leave the session while the dock
-            // stands open — the paint gate folds the drift in as
-            // soon as the channel mirror carries it, and closes
-            // itself once the roots match.
-            let folders = (self.folders)(store);
-            let missing_roots: Vec<ResourceLocation> = folders
-                .iter()
-                .filter(|folder| !self.tree.is_visible(folder))
-                .cloned()
-                .collect();
-            let stale_roots = stale_roots(self.tree.list.inner(), &folders);
-            let editing = self.edit.is_some();
-            inner.wrap(move |inner| FollowShell {
-                inner,
-                missing_roots,
-                stale_roots,
-                editing,
-            })
+        // Folders join AND leave the session while the dock
+        // stands open — the paint gate folds the drift in as
+        // soon as the channel mirror carries it, and closes
+        // itself once the roots match.
+        let folders = (this.folders)(store);
+        let missing_roots: Vec<ResourceLocation> = folders
+            .iter()
+            .filter(|folder| !this.tree.is_visible(folder))
+            .cloned()
+            .collect();
+        let stale_roots = stale_roots(this.tree.list.inner(), &folders);
+        let editing = this.edit.is_some();
+        inner.wrap(move |inner| FollowShell {
+            inner,
+            missing_roots,
+            stale_roots,
+            editing,
         })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <SessionTreeView as imba::View>::Command>
+    for SessionTreeViewLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <SessionTreeView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

@@ -210,49 +210,84 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let size = constraints.max;
-            let divider = self.divider_rect(size);
-            let (first_size, second_origin) = match self.arrangement {
-                Arrangement::Row => (Size::new(divider.left, size.height), (divider.left, 0.0)),
-                Arrangement::Column => (Size::new(size.width, divider.top), (0.0, divider.top)),
-            };
-            let second_size =
-                Size::new(size.width - second_origin.0, size.height - second_origin.1);
-            let first_rect = Rect::from_xywh(0.0, 0.0, first_size.width, first_size.height);
-            let second_rect = Rect::from_xywh(
-                second_origin.0,
-                second_origin.1,
-                second_size.width,
-                second_size.height,
-            );
+        use crate::layout::LayoutExt as _;
+        SplitLayout {
+            split: self,
+            first: self
+                .first
+                .display(arena, store, ui)
+                .map_layout(SplitCommand::First)
+                .focus_scope(self.focused == Pane::First),
+            second: self
+                .second
+                .display(arena, store, ui)
+                .map_layout(SplitCommand::Second)
+                .focus_scope(self.focused == Pane::Second),
+        }
+    }
+}
 
-            let first = crate::layout::Layout::layout(
-                self.first.display(arena, store, ui),
-                arena,
-                Constraints::tight(first_size),
-            )
-            .map(SplitCommand::First)
-            .focus_scope(self.focused == Pane::First);
-            let second = crate::layout::Layout::layout(
-                self.second.display(arena, store, ui),
-                arena,
-                Constraints::tight(second_size),
-            )
-            .map(SplitCommand::Second)
-            .focus_scope(self.focused == Pane::Second);
+/// The two panes, each laid tight to its side of the divider.
+struct SplitLayout<'a, First, Second, FirstLayout, SecondLayout> {
+    split: &'a SplitView<First, Second>,
+    first: FirstLayout,
+    second: SecondLayout,
+}
 
-            let mut panes = container(arena, size);
-            panes.place(first_rect.left, first_rect.top, first);
-            panes.place(second_rect.left, second_rect.top, second);
+impl<First, Second, FirstLayout, SecondLayout> crate::layout::LayoutValue
+    for SplitLayout<'_, First, Second, FirstLayout, SecondLayout>
+{
+}
 
+impl<'a, First, Second, FirstCommand: 'a, SecondCommand: 'a, FirstLayout, SecondLayout>
+    crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>>
+    for SplitLayout<'a, First, Second, FirstLayout, SecondLayout>
+where
+    FirstLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
+    SecondLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
+{
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> crate::ThunkBox<'a, SplitCommand<FirstCommand, SecondCommand>> {
+        let split = self.split;
+        let size = constraints.max;
+        let divider = split.divider_rect(size);
+        let (first_size, second_origin) = match split.arrangement {
+            Arrangement::Row => (Size::new(divider.left, size.height), (divider.left, 0.0)),
+            Arrangement::Column => (Size::new(size.width, divider.top), (0.0, divider.top)),
+        };
+        let second_size = Size::new(size.width - second_origin.0, size.height - second_origin.1);
+        let first_rect = Rect::from_xywh(0.0, 0.0, first_size.width, first_size.height);
+        let second_rect = Rect::from_xywh(
+            second_origin.0,
+            second_origin.1,
+            second_size.width,
+            second_size.height,
+        );
+
+        let mut panes = container(arena, size);
+        panes.place_boxed(
+            first_rect.left,
+            first_rect.top,
+            self.first.layout(arena, Constraints::tight(first_size)),
+        );
+        panes.place_boxed(
+            second_rect.left,
+            second_rect.top,
+            self.second.layout(arena, Constraints::tight(second_size)),
+        );
+
+        crate::ThunkBox::new(
+            arena,
             SplitWidget {
                 panes,
                 first_rect,
                 second_rect,
-                focused: self.focused,
-            }
-        })
+                focused: split.focused,
+            },
+        )
     }
 }
 

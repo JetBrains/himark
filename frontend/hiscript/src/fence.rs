@@ -648,11 +648,7 @@ impl View for ScriptRecordView {
             None => record,
         };
         let stale = self.stale(store);
-        imba::layout::laid(move |arena: &'a Arena, constraints| {
-            record
-                .layout(arena, constraints)
-                .wrap(move |inner| RefreshOnPaint { inner, stale })
-        })
+        record.wrap_widget(move |inner| RefreshOnPaint { inner, stale })
     }
 }
 

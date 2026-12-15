@@ -12,15 +12,12 @@ use std::sync::Arc;
 
 use ::filetree::{SessionTree, SessionTreeView, TreeCommand};
 use editor::location::ResourceLocation;
-use gfx::Size;
 use hikit::modal::{ModalRequest, ModalView, RequestSlot};
 use hikit::sheet;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     event::{Event, EventResult, Key},
-    layout::{Insets, Layout as _, LayoutExt as _},
-    leaf::leaf,
+    layout::{Insets, LayoutExt as _},
     store::Store,
     thunk_ext::ThunkExt as _,
     ui::UiCtx,
@@ -252,158 +249,121 @@ impl View for FolderPicker {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::{fixed, Column};
-            use imba::Thunk as _;
-            let size = constraints.max;
-            let themes = ::editor::env::Themes::of(store);
-            let chrome = &themes.part(::hikit::chrome::PeekerChrome::KEY).jump;
-            let ink = themes.part(::editor::theme::InkChrome::KEY);
-            let sheet = sheet::Sheet(chrome.sheet.clone());
-            let dialog = match self.floored {
-                true => {
-                    // A single column: the matches column's width is
-                    // the dialog's — the preview never mounts here.
-                    let width = list_width(sheet.width_in(size), chrome);
-                    sheet.rect_in(size, Size::new(width, sheet.max_height_in(size)))
-                }
-                false => gfx::Rect::from_size(size),
-            };
-            let width = dialog.width();
-            let loose = |height: f32| Constraints {
-                min: Size::default(),
-                max: Size::new(width, height),
-            };
+        use imba::layout::Column;
+        let themes = ::editor::env::Themes::of(store);
+        let chrome = &themes.part(::hikit::chrome::PeekerChrome::KEY).jump;
+        let ink = themes.part(::editor::theme::InkChrome::KEY);
+        let sheet = sheet::Sheet(chrome.sheet.clone());
 
-            let head = Column::new(arena)
-                .child(hikit::ui::text(
-                    &hikit::ui::caps(store, ui),
-                    self.caption.clone(),
-                ))
-                .pad_insets(Insets {
-                    left: chrome.pad_x,
-                    right: chrome.pad_x,
-                    top: chrome.pad_top,
-                    bottom: chrome.pad_bottom,
-                })
-                .layout(arena, loose(dialog.height()));
-            // The footer: the ACTIONS are BUTTONS — touch has no ⌘⏎
-            // — their words in the live ink, the word itself the
-            // press; the movement hints and the key glyphs ride the
-            // keyboard (floored) face only.
-            let key = sheet::mono(ui, chrome.footer_size, ink.ink_2.0);
-            let word = hikit::ui::brief(store, ui).sized(chrome.footer_size);
-            let live = word.clone().colored(ink.live.0);
-            let gap = chrome.footer_gap;
-            let lead = |first: bool| Insets {
-                left: match first {
-                    true => 0.0,
-                    false => gap,
-                },
-                ..Default::default()
-            };
-            let mut foot_row = imba::layout::Row::new(arena);
-            if self.floored {
-                foot_row = foot_row
-                    .child_by_baseline(hikit::ui::text(&key, "↑↓"))
-                    .child_by_baseline(hikit::ui::text(&word, " move"))
-                    .child_by_baseline(hikit::ui::text(&key, "⏎").pad_insets(lead(false)))
-                    .child_by_baseline(hikit::ui::text(&word, " open"))
-                    .child_by_baseline(hikit::ui::text(&key, "⌘⏎").pad_insets(lead(false)))
-                    .child_by_baseline(hikit::ui::text(&word, " "));
-            }
-            foot_row = foot_row.child_by_baseline(
-                hikit::ui::text(&live, "add folder")
-                    .pad_insets(lead(self.floored))
-                    .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
-                        Event::MouseDown { .. } => {
-                            EventResult::command(FolderPickerCommand::Choose)
-                        }
-                        _ => EventResult::Ignored,
-                    }),
-            );
-            if self.floored {
-                foot_row = foot_row
-                    .child_by_baseline(hikit::ui::text(&key, "esc").pad_insets(lead(false)))
-                    .child_by_baseline(hikit::ui::text(&word, " "));
-            }
-            foot_row = foot_row.child_by_baseline(
-                hikit::ui::text(&live, "close")
-                    .pad_insets(lead(self.floored))
-                    .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
-                        Event::MouseDown { .. } => EventResult::command(FolderPickerCommand::Close),
-                        _ => EventResult::Ignored,
-                    }),
-            );
-            let foot = foot_row
-                .pad_insets(Insets {
-                    left: chrome.pad_x,
-                    right: chrome.pad_x,
-                    top: chrome.footer_pad_y,
-                    bottom: chrome.footer_pad_y,
-                })
-                .layout(arena, loose(dialog.height()));
-            let rows_h = (dialog.height()
-                - head.size().height
-                - foot.size().height
-                - 2.0
-                - 2.0 * chrome.list_pad_y)
-                .max(chrome.row_height);
-            let rows = imba::layout::Layout::layout(
-                self.tree.display(arena, store, ui),
-                arena,
-                Constraints::tight(Size::new(width, rows_h)),
-            )
-            .map(FolderPickerCommand::Tree);
-            let column = Column::new(arena)
-                .child(fixed(head))
-                .child(hikit::ui::rule_h(ink.rule.0, width))
-                .child(fixed(rows).pad_insets(Insets {
-                    top: chrome.list_pad_y,
-                    bottom: chrome.list_pad_y,
-                    ..Default::default()
-                }))
-                .child(hikit::ui::rule_h(ink.rule.0, width))
-                .child(fixed(foot))
-                .sized(width, dialog.height())
-                .layout(arena, loose(dialog.height()));
-            // A press on the sheet's own ground stays on the sheet.
-            let column = imba::thunk_ext::ThunkExt::event(
-                column,
-                |_arena: &Arena, event: &Event<'_>, _size| match event {
-                    Event::MouseDown { .. } => EventResult::handled(),
+        let head = Column::new(arena)
+            .child(hikit::ui::text(
+                &hikit::ui::caps(store, ui),
+                self.caption.clone(),
+            ))
+            .pad_insets(Insets {
+                left: chrome.pad_x,
+                right: chrome.pad_x,
+                top: chrome.pad_top,
+                bottom: chrome.pad_bottom,
+            });
+        // The footer: the ACTIONS are BUTTONS — touch has no ⌘⏎
+        // — their words in the live ink, the word itself the
+        // press; the movement hints and the key glyphs ride the
+        // keyboard (floored) face only.
+        let key = sheet::mono(ui, chrome.footer_size, ink.ink_2.0);
+        let word = hikit::ui::brief(store, ui).sized(chrome.footer_size);
+        let live = word.clone().colored(ink.live.0);
+        let gap = chrome.footer_gap;
+        let lead = |first: bool| Insets {
+            left: match first {
+                true => 0.0,
+                false => gap,
+            },
+            ..Default::default()
+        };
+        let mut foot_row = imba::layout::Row::new(arena);
+        if self.floored {
+            foot_row = foot_row
+                .child_by_baseline(hikit::ui::text(&key, "↑↓"))
+                .child_by_baseline(hikit::ui::text(&word, " move"))
+                .child_by_baseline(hikit::ui::text(&key, "⏎").pad_insets(lead(false)))
+                .child_by_baseline(hikit::ui::text(&word, " open"))
+                .child_by_baseline(hikit::ui::text(&key, "⌘⏎").pad_insets(lead(false)))
+                .child_by_baseline(hikit::ui::text(&word, " "));
+        }
+        foot_row = foot_row.child_by_baseline(
+            hikit::ui::text(&live, "add folder")
+                .pad_insets(lead(self.floored))
+                .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
+                    Event::MouseDown { .. } => EventResult::command(FolderPickerCommand::Choose),
                     _ => EventResult::Ignored,
-                },
-            );
-
-            let mut container = imba::container::container(arena, size);
-            // The click-away catcher behind the dialog; windowed, it
-            // also casts the sheet's shadow.
-            let catcher = leaf::<FolderPickerCommand>(size.width, size.height).event(
-                |_arena, event, _size| match event {
+                }),
+        );
+        if self.floored {
+            foot_row = foot_row
+                .child_by_baseline(hikit::ui::text(&key, "esc").pad_insets(lead(false)))
+                .child_by_baseline(hikit::ui::text(&word, " "));
+        }
+        foot_row = foot_row.child_by_baseline(
+            hikit::ui::text(&live, "close")
+                .pad_insets(lead(self.floored))
+                .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
                     Event::MouseDown { .. } => EventResult::command(FolderPickerCommand::Close),
                     _ => EventResult::Ignored,
-                },
-            );
-            match self.floored {
-                true => {
-                    container.place(0.0, 0.0, catcher.paint_below(sheet.shadow_painter(dialog)));
-                    container.place(dialog.left, dialog.top, sheet.wrap(column));
-                }
-                false => {
-                    container.place(0.0, 0.0, catcher);
-                    container.place(dialog.left, dialog.top, column);
-                }
-            }
-            container
-        })
+                }),
+        );
+        let foot = foot_row.pad_insets(Insets {
+            left: chrome.pad_x,
+            right: chrome.pad_x,
+            top: chrome.footer_pad_y,
+            bottom: chrome.footer_pad_y,
+        });
+        // The tree takes what the bands leave.
+        let rule = || {
+            imba::layout::Fill::<FolderPickerCommand>::new()
+                .height(1.0)
+                .backdrop(hikit::ui::ground(ink.rule.0))
+        };
+        let column = Column::new(arena)
+            .child(head)
+            .child(rule())
+            .weighted(
+                1.0,
+                self.tree
+                    .display(arena, store, ui)
+                    .map_layout(FolderPickerCommand::Tree)
+                    .pad_insets(Insets {
+                        top: chrome.list_pad_y,
+                        bottom: chrome.list_pad_y,
+                        ..Default::default()
+                    }),
+            )
+            .child(rule())
+            .child(foot);
+        match self.floored {
+            // A single column: the matches column's width is the
+            // dialog's — the preview never mounts here. A press
+            // beside the sheet closes.
+            true => imba::layout::LayoutBox::new(
+                arena,
+                sheet
+                    .stand(column, || FolderPickerCommand::Close)
+                    .max_width(chrome.list_width)
+                    .full_height(),
+            ),
+            // A press on the picker's own ground stays on it.
+            false => imba::layout::LayoutBox::new(
+                arena,
+                column
+                    .on_event(|_arena: &Arena, event: &Event<'_>, _size| match event {
+                        Event::MouseDown { .. } => EventResult::handled(),
+                        _ => EventResult::Ignored,
+                    })
+                    .fill_width()
+                    .fill_height(),
+            ),
+        }
     }
-}
-
-/// The picker column's width in a sheet `width` wide — the jump
-/// sheet's matches column, since no preview mounts beside it.
-fn list_width(width: f32, chrome: &::hikit::chrome::JumpSheetChrome) -> f32 {
-    chrome.list_width.min(width).max(1.0)
 }
 
 impl ModalView for FolderPicker {

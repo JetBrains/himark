@@ -339,28 +339,67 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let viewport = constraints.max;
-            let content = crate::layout::Layout::layout(
-                self.content.display(arena, store, ui),
-                arena,
-                match self.pans {
-                    true => Constraints {
-                        min: Size::new(viewport.width, viewport.height),
-                        max: Size::new(f32::MAX, f32::MAX),
-                    },
-                    false => Constraints {
-                        min: Size::new(0.0, viewport.height),
-                        max: Size::new(viewport.width, f32::MAX),
-                    },
-                },
-            );
-            let max_scroll = (content.size().height - viewport.height).max(0.0);
-            let max_pan = match self.pans {
-                true => (content.size().width - viewport.width).max(0.0),
-                false => 0.0,
-            };
+        ScrollLayout {
+            content: self.content.display(arena, store, ui),
+            pans: self.pans,
+            scroll_y: self.scroll_y,
+            scroll_x: self.scroll_x,
+            glide: self.glide,
+            drag: self.drag,
+            scrollbar: ui.get::<ScrollbarStyle>().copied().unwrap_or_default(),
+            surface: self.surface,
+        }
+    }
+}
 
+/// The scroll takes the whole offered size as its viewport and lays
+/// the content with the scrolled axes open: the floor is the
+/// viewport, so short content still fills the pane.
+struct ScrollLayout<ContentLayout> {
+    content: ContentLayout,
+    pans: bool,
+    scroll_y: f32,
+    scroll_x: f32,
+    glide: Option<Glide>,
+    drag: Option<f32>,
+    scrollbar: ScrollbarStyle,
+    surface: crate::event::ScrollSurfaceId,
+}
+
+impl<ContentLayout> crate::layout::LayoutValue for ScrollLayout<ContentLayout> {}
+
+impl<'a, ContentCommand: 'a, ContentLayout> crate::layout::Layout<'a, ScrollCommand<ContentCommand>>
+    for ScrollLayout<ContentLayout>
+where
+    ContentLayout: crate::layout::Layout<'a, ContentCommand> + 'a,
+{
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> crate::ThunkBox<'a, ScrollCommand<ContentCommand>> {
+        let viewport = constraints.max;
+        let content = self.content.layout(
+            arena,
+            match self.pans {
+                true => Constraints {
+                    min: Size::new(viewport.width, viewport.height),
+                    max: Size::new(f32::MAX, f32::MAX),
+                },
+                false => Constraints {
+                    min: Size::new(0.0, viewport.height),
+                    max: Size::new(viewport.width, f32::MAX),
+                },
+            },
+        );
+        let max_scroll = (content.size().height - viewport.height).max(0.0);
+        let max_pan = match self.pans {
+            true => (content.size().width - viewport.width).max(0.0),
+            false => 0.0,
+        };
+
+        crate::ThunkBox::new(
+            arena,
             ScrollWidget {
                 content,
                 viewport,
@@ -372,11 +411,11 @@ where
                     last: glide.last,
                 }),
                 drag: self.drag,
-                scrollbar: ui.get::<ScrollbarStyle>().copied().unwrap_or_default(),
+                scrollbar: self.scrollbar,
                 surface: self.surface,
                 _command: PhantomData,
-            }
-        })
+            },
+        )
     }
 }
 

@@ -656,43 +656,41 @@ impl imba::View for CommitTip {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, _constraints: imba::constraints::Constraints| {
-                let theme = editor::env::Themes::of(store);
-                let chrome = theme.part(::hikit::chrome::ComboChrome::KEY);
-                let colors = theme.part(::hikit::chrome::PeekerChrome::KEY);
-                let font = hikit::fonts::ui_text_font(ui, chrome.value_size);
-                let shaper = imba::layout::TextShaper::of(ui);
-                let pad = 14.0f32;
-                let line_h = chrome.value_size * 1.45;
-                let width = self
-                    .lines
-                    .iter()
-                    .map(|(line, _)| shaper.advance(&font, line))
-                    .fold(120.0f32, f32::max)
-                    + pad * 2.0;
-                let height = self.lines.len() as f32 * line_h + pad * 2.0;
-                let lines = self.lines.clone();
-                imba::leaf::leaf::<Self::Command>(width.min(560.0), height).paint_instead(
-                    move |_arena, canvas, rect| {
-                        let mut paint = gfx::Paint::default();
-                        paint.set_anti_alias(true);
-                        paint.set_color(chrome.menu_fill.0);
-                        canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
-                        let mut y = rect.top + pad + chrome.value_size;
-                        for (line, dim) in &lines {
-                            let color = if *dim {
-                                colors.dim_text.0
-                            } else {
-                                colors.text.0
-                            };
-                            shaper.draw(canvas, &font, line, color, 0.0, rect.left + pad, y);
-                            y += line_h;
-                        }
-                    },
-                )
-            },
-        )
+        imba::layout::fixed({
+            let theme = editor::env::Themes::of(store);
+            let chrome = theme.part(::hikit::chrome::ComboChrome::KEY);
+            let colors = theme.part(::hikit::chrome::PeekerChrome::KEY);
+            let font = hikit::fonts::ui_text_font(ui, chrome.value_size);
+            let shaper = imba::layout::TextShaper::of(ui);
+            let pad = 14.0f32;
+            let line_h = chrome.value_size * 1.45;
+            let width = self
+                .lines
+                .iter()
+                .map(|(line, _)| shaper.advance(&font, line))
+                .fold(120.0f32, f32::max)
+                + pad * 2.0;
+            let height = self.lines.len() as f32 * line_h + pad * 2.0;
+            let lines = self.lines.clone();
+            imba::leaf::leaf::<Self::Command>(width.min(560.0), height).paint_instead(
+                move |_arena, canvas, rect| {
+                    let mut paint = gfx::Paint::default();
+                    paint.set_anti_alias(true);
+                    paint.set_color(chrome.menu_fill.0);
+                    canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
+                    let mut y = rect.top + pad + chrome.value_size;
+                    for (line, dim) in &lines {
+                        let color = if *dim {
+                            colors.dim_text.0
+                        } else {
+                            colors.text.0
+                        };
+                        shaper.draw(canvas, &font, line, color, 0.0, rect.left + pad, y);
+                        y += line_h;
+                    }
+                },
+            )
+        })
     }
 }
 

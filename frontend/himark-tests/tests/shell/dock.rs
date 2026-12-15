@@ -100,20 +100,16 @@ impl View for DockStub {
         _store: &'a Store,
         _ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, StubCommand> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: Constraints| {
-                let size = constraints.max;
-                leaf::<StubCommand>(size.width, size.height).event(|_arena, event, _size| {
-                    match event {
-                        Event::KeyDown {
-                            key: Key::Escape, ..
-                        } => EventResult::command(StubCommand::Close),
-                        Event::KeyDown {
-                            key: Key::Enter, ..
-                        } => EventResult::command(StubCommand::Ask),
-                        _ => EventResult::Ignored,
-                    }
-                })
+        use imba::layout::LayoutExt as _;
+        imba::layout::Fill::<StubCommand>::new().on_event(
+            |_arena: &imba::arena::Arena, event: &Event<'_>, _size| match event {
+                Event::KeyDown {
+                    key: Key::Escape, ..
+                } => EventResult::command(StubCommand::Close),
+                Event::KeyDown {
+                    key: Key::Enter, ..
+                } => EventResult::command(StubCommand::Ask),
+                _ => EventResult::Ignored,
             },
         )
     }

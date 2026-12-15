@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::ui::UiCtx;
-use crate::{arena::Arena, constraints::Constraints, store::Store, thunk_ext::ThunkExt, View};
+use crate::{arena::Arena, constraints::Constraints, store::Store, View};
 
 /// The type-erased command a `DynView` routes — `Box<dyn Any>` with
 /// its `Command` citizenship kept: it clones (`clone_box`) and prints
@@ -79,13 +79,23 @@ pub trait DynView {
         command: DynCommand,
         fx: &mut crate::effect::Effects<'_, DynCommand>,
     );
+    /// `View::display`, erased: the view's layout in an arena box.
+    fn display_dyn<'a>(
+        &'a self,
+        arena: &'a Arena,
+        store: &'a Store,
+        ui: &'a UiCtx,
+    ) -> crate::layout::LayoutBox<'a, DynCommand>;
+
     fn layout_dyn<'a>(
         &'a self,
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
         constraints: Constraints,
-    ) -> crate::ThunkBox<'a, DynCommand>;
+    ) -> crate::ThunkBox<'a, DynCommand> {
+        crate::layout::Layout::layout(self.display_dyn(arena, store, ui), arena, constraints)
+    }
 
     fn destroy_dyn(&mut self, store: &mut Store, fx: &mut crate::effect::Effects<'_, DynCommand>);
 
@@ -122,17 +132,16 @@ where
         }
     }
 
-    fn layout_dyn<'a>(
+    fn display_dyn<'a>(
         &'a self,
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        constraints: Constraints,
-    ) -> crate::ThunkBox<'a, DynCommand> {
-        crate::ThunkBox::new(
+    ) -> crate::layout::LayoutBox<'a, DynCommand> {
+        use crate::layout::LayoutExt as _;
+        crate::layout::LayoutBox::new(
             arena,
-            crate::layout::Layout::layout(self.display(arena, store, ui), arena, constraints)
-                .map(DynCommand::new),
+            self.display(arena, store, ui).map_layout(DynCommand::new),
         )
     }
 
@@ -185,9 +194,7 @@ impl View for Box<dyn DynView> {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            self.as_ref().layout_dyn(arena, store, ui, constraints)
-        })
+        self.as_ref().display_dyn(arena, store, ui)
     }
 
     fn focus_data<'w>(

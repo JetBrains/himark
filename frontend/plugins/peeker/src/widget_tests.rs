@@ -35,9 +35,7 @@ impl imba::View for StubWidget {
         _store: &'a Store,
         _ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            leaf(constraints.max.width, constraints.max.height)
-        })
+        imba::layout::Fill::new()
     }
 }
 

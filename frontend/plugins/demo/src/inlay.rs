@@ -438,46 +438,73 @@ impl View for DemoInlay {
         _store: &'a Store,
         ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-            let size = self.size_for(constraints);
-            let card = imba::leaf::leaf(size.width, size.height)
-                .paint_instead(|_arena, canvas, rect| self.paint(canvas, rect))
-                .event({
-                    let animating = self.size.running();
-                    move |_arena, event, _size| match event {
-                        Event::MouseDown {
-                            mods: _,
-                            button: MouseButton::Left,
-                            ..
-                        } => EventResult::command(DemoInlayCommand::Toggle),
-                        Event::AnimationClock { now } if animating => {
-                            EventResult::command(DemoInlayCommand::Tick(*now))
-                        }
-                        _ => EventResult::Ignored,
+        DemoInlayLayout { this: self, ui }
+    }
+}
+
+/// What [`DemoInlay`] displays: its layout at the offered constraints.
+struct DemoInlayLayout<'a> {
+    this: &'a DemoInlay,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for DemoInlayLayout<'a> {}
+
+impl<'a> DemoInlayLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <DemoInlay as imba::View>::Command> + 'a {
+        let DemoInlayLayout { this, ui } = self;
+        let size = this.size_for(constraints);
+        let card = imba::leaf::leaf(size.width, size.height)
+            .paint_instead(|_arena, canvas, rect| this.paint(canvas, rect))
+            .event({
+                let animating = this.size.running();
+                move |_arena, event, _size| match event {
+                    Event::MouseDown {
+                        mods: _,
+                        button: MouseButton::Left,
+                        ..
+                    } => EventResult::command(DemoInlayCommand::Toggle),
+                    Event::AnimationClock { now } if animating => {
+                        EventResult::command(DemoInlayCommand::Tick(*now))
                     }
-                });
-            // The card's TITLE is an `imba::layout::text` over the painted
-            // chrome at exact baseline parity (top = the old rounded
-            // `baseline(height, mode)` line − ascent, x = the old
-            // 18.0); presses fall through the text to the card leaf
-            // underneath, which keeps the old toggle/clock handling.
-            let font = self.title_font();
-            let ascent = -font.metrics().1.ascent;
-            let mut frame = imba::container::container(arena, size);
-            frame.place(0.0, 0.0, card);
-            frame.place_boxed(
-                18.0,
-                baseline(size.height, self.mode) - ascent,
-                imba::layout::text(
-                    ui,
-                    self.title(),
-                    font,
-                    palette(self.tone, self.expanded).text,
-                )
-                .layout(arena, Constraints::tight(size).loosen()),
-            );
-            frame
-        })
+                    _ => EventResult::Ignored,
+                }
+            });
+        // The card's TITLE is an `imba::layout::text` over the painted
+        // chrome at exact baseline parity (top = the old rounded
+        // `baseline(height, mode)` line − ascent, x = the old
+        // 18.0); presses fall through the text to the card leaf
+        // underneath, which keeps the old toggle/clock handling.
+        let font = this.title_font();
+        let ascent = -font.metrics().1.ascent;
+        let mut frame = imba::container::container(arena, size);
+        frame.place(0.0, 0.0, card);
+        frame.place_boxed(
+            18.0,
+            baseline(size.height, this.mode) - ascent,
+            imba::layout::text(
+                ui,
+                this.title(),
+                font,
+                palette(this.tone, this.expanded).text,
+            )
+            .layout(arena, Constraints::tight(size).loosen()),
+        );
+        frame
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <DemoInlay as imba::View>::Command> for DemoInlayLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <DemoInlay as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

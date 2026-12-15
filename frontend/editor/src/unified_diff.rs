@@ -490,64 +490,96 @@ impl imba::View for UnifiedDiffView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a imba::arena::Arena,
+        _arena: &'a imba::arena::Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: Constraints| {
-                let face: imba::ThunkBox<'a, UnifiedDiffCommand> = match self.inline_face(store) {
-                    Some(view) if self.layout == DiffLayout::Inline => {
-                        // A real THUNK: the projected inlays and the
-                        // face's own realization both happen at
-                        // realize time, BOUNDED by the viewport the
-                        // route delivers — never a full-extent build
-                        // at display (the DiffCanvas.trace lesson).
-                        // The pane hosts the projections itself.
-                        imba::ThunkBox::new(
-                            arena,
-                            InlineThunk {
-                                ui,
-                                store,
-                                arena,
-                                view,
-                                constraints,
-                            }
-                            .map(UnifiedDiffCommand::Inline)
-                            .overlay_host(crate::markup::INLAY_HOST),
-                        )
+        UnifiedDiffViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`UnifiedDiffView`] displays: its layout at the offered constraints.
+struct UnifiedDiffViewLayout<'a> {
+    this: &'a UnifiedDiffView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for UnifiedDiffViewLayout<'a> {}
+
+impl<'a> UnifiedDiffViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <UnifiedDiffView as imba::View>::Command> + 'a {
+        let UnifiedDiffViewLayout { this, store, ui } = self;
+        let face: imba::ThunkBox<'a, UnifiedDiffCommand> = match this.inline_face(store) {
+            Some(view) if this.layout == DiffLayout::Inline => {
+                // A real THUNK: the projected inlays and the
+                // face's own realization both happen at
+                // realize time, BOUNDED by the viewport the
+                // route delivers — never a full-extent build
+                // at display (the DiffCanvas.trace lesson).
+                // The pane hosts the projections itself.
+                imba::ThunkBox::new(
+                    arena,
+                    InlineThunk {
+                        ui,
+                        store,
+                        arena,
+                        view,
+                        constraints,
                     }
+                    .map(UnifiedDiffCommand::Inline)
+                    .overlay_host(crate::markup::INLAY_HOST),
+                )
+            }
 
-                    // The inline face is deferred past the seed. Showing
-                    // the split halves meanwhile had them REPORT their
-                    // half widths, fighting the inline rewrap for the
-                    // pair's one width — on an empty base (a wholly
-                    // added file) the two never agreed, the marks job
-                    // never launched, and the row stood under its
-                    // skeleton for good. A silent band of the asked
-                    // size holds the place; the host's skeleton covers
-                    // it.
-                    None if self.layout == DiffLayout::Inline => imba::ThunkBox::new(
-                        arena,
-                        imba::leaf::leaf::<UnifiedDiffCommand>(
-                            constraints.max.width,
-                            constraints.min.height.max(1.0),
-                        ),
-                    ),
+            // The inline face is deferred past the seed. Showing
+            // the split halves meanwhile had them REPORT their
+            // half widths, fighting the inline rewrap for the
+            // pair's one width — on an empty base (a wholly
+            // added file) the two never agreed, the marks job
+            // never launched, and the row stood under its
+            // skeleton for good. A silent band of the asked
+            // size holds the place; the host's skeleton covers
+            // it.
+            None if this.layout == DiffLayout::Inline => imba::ThunkBox::new(
+                arena,
+                imba::leaf::leaf::<UnifiedDiffCommand>(
+                    constraints.max.width,
+                    constraints.min.height.max(1.0),
+                ),
+            ),
 
-                    _ => imba::ThunkBox::new(
-                        arena,
-                        imba::layout::Layout::layout(
-                            self.split.display(arena, store, ui),
-                            arena,
-                            constraints,
-                        )
-                        .map(UnifiedDiffCommand::Split),
-                    ),
-                };
-                face
-            },
-        )
+            _ => imba::ThunkBox::new(
+                arena,
+                imba::layout::Layout::layout(
+                    this.split.display(arena, store, ui),
+                    arena,
+                    constraints,
+                )
+                .map(UnifiedDiffCommand::Split),
+            ),
+        };
+        face
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <UnifiedDiffView as imba::View>::Command>
+    for UnifiedDiffViewLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <UnifiedDiffView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

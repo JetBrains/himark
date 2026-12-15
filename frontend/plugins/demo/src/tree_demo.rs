@@ -13,12 +13,10 @@ use gfx::{Paint, PathBuilder, Rect, Size};
 use hikit::panel::PanelView;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     event::{Event, EventResult, MouseButton},
     list::{ListCommand, ListSlice, ListView},
     scroll::{ScrollCommand, ScrollView},
     store::Store,
-    thunk_ext::ThunkExt,
     ui::UiCtx,
     View, Widget,
 };
@@ -114,18 +112,50 @@ impl View for TreeDemoRow {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let theme = ::editor::env::Themes::of(store);
-            imba::eager(TreeDemoRowWidget {
-                row: self,
-                color: ::editor::theme::ThemeStyles::styles(&theme)
-                    .base()
-                    .color
-                    .unwrap_or(gfx::Color::from_argb(0xFF, 0x80, 0x80, 0x80)),
-                font: hikit::fonts::ui_text_font(ui, 13.0),
-                size: Size::new(constraints.max.width, ROW_HEIGHT),
-            })
+        TreeDemoRowLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`TreeDemoRow`] displays: its layout at the offered constraints.
+struct TreeDemoRowLayout<'a> {
+    this: &'a TreeDemoRow,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for TreeDemoRowLayout<'a> {}
+
+impl<'a> TreeDemoRowLayout<'a> {
+    fn lay(
+        self,
+        _arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <TreeDemoRow as imba::View>::Command> + 'a {
+        let TreeDemoRowLayout { this, store, ui } = self;
+        let theme = ::editor::env::Themes::of(store);
+        imba::eager(TreeDemoRowWidget {
+            row: this,
+            color: ::editor::theme::ThemeStyles::styles(&theme)
+                .base()
+                .color
+                .unwrap_or(gfx::Color::from_argb(0xFF, 0x80, 0x80, 0x80)),
+            font: hikit::fonts::ui_text_font(ui, 13.0),
+            size: Size::new(constraints.max.width, ROW_HEIGHT),
         })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <TreeDemoRow as imba::View>::Command> for TreeDemoRowLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <TreeDemoRow as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -302,10 +332,12 @@ impl View for TreeDemoView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            imba::layout::Layout::layout(self.rows.display(arena, store, ui), arena, constraints)
-                .map(Command::Rows)
-        })
+        {
+            use imba::layout::LayoutExt as _;
+            self.rows
+                .display(arena, store, ui)
+                .map_layout(Command::Rows)
+        }
     }
 }
 

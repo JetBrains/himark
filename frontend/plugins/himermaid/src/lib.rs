@@ -14,10 +14,7 @@ use editor::reparse::SyntaxLanguage;
 use editor::reparse::SyntaxLanguages;
 use editor::reparse::SyntaxTree;
 use gfx::{Canvas, Rect, Size};
-use imba::{
-    arena::Arena, constraints::Constraints, store::Store, svg::SvgView, thunk_ext::ThunkExt,
-    ui::UiCtx, View,
-};
+use imba::{arena::Arena, store::Store, svg::SvgView, thunk_ext::ThunkExt, ui::UiCtx, View};
 use text::text::Text;
 
 pub fn register(registry: &mut SyntaxLanguages) {
@@ -260,11 +257,38 @@ impl View for MermaidView {
         _store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let size = self.scaled(constraints.max.width);
-            imba::leaf::leaf(size.width, size.height)
-                .paint_instead(move |_, canvas, rect| self.paint(ui, canvas, rect))
-        })
+        MermaidViewLayout { this: self, ui }
+    }
+}
+
+/// What [`MermaidView`] displays: its layout at the offered constraints.
+struct MermaidViewLayout<'a> {
+    this: &'a MermaidView,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for MermaidViewLayout<'a> {}
+
+impl<'a> MermaidViewLayout<'a> {
+    fn lay(
+        self,
+        _arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <MermaidView as imba::View>::Command> + 'a {
+        let MermaidViewLayout { this, ui } = self;
+        let size = this.scaled(constraints.max.width);
+        imba::leaf::leaf(size.width, size.height)
+            .paint_instead(move |_, canvas, rect| this.paint(ui, canvas, rect))
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <MermaidView as imba::View>::Command> for MermaidViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <MermaidView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

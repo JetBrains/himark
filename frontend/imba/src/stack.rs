@@ -129,20 +129,42 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(
-            move |_arena: &'a Arena, constraints: Constraints| StackWidget {
-                base: crate::layout::Layout::layout(
-                    self.base.display(arena, store, ui),
-                    arena,
-                    constraints,
-                ),
-                modal: self.modal.as_ref().map(|modal| {
-                    crate::layout::Layout::layout(
-                        modal.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                }),
+        StackLayout {
+            base: self.base.display(arena, store, ui),
+            modal: self
+                .modal
+                .as_ref()
+                .map(|modal| modal.display(arena, store, ui)),
+        }
+    }
+}
+
+/// The base and the modal over it, both laid with the same
+/// constraints; the stack is as large as its base.
+struct StackLayout<BaseLayout, ModalLayout> {
+    base: BaseLayout,
+    modal: Option<ModalLayout>,
+}
+
+impl<BaseLayout, ModalLayout> crate::layout::LayoutValue for StackLayout<BaseLayout, ModalLayout> {}
+
+impl<'a, BaseCommand: 'a, ModalCommand: 'a, BaseLayout, ModalLayout>
+    crate::layout::Layout<'a, StackCommand<BaseCommand, ModalCommand>>
+    for StackLayout<BaseLayout, ModalLayout>
+where
+    BaseLayout: crate::layout::Layout<'a, BaseCommand> + 'a,
+    ModalLayout: crate::layout::Layout<'a, ModalCommand> + 'a,
+{
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> crate::ThunkBox<'a, StackCommand<BaseCommand, ModalCommand>> {
+        crate::ThunkBox::new(
+            arena,
+            StackWidget {
+                base: self.base.layout(arena, constraints),
+                modal: self.modal.map(|modal| modal.layout(arena, constraints)),
             },
         )
     }

@@ -285,21 +285,19 @@ impl View for TestInlay {
         _store: &'a Store,
         _ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, _constraints: imba::constraints::Constraints| {
-                use imba::event::{Event, EventResult, MouseButton};
-                use imba::thunk_ext::ThunkExt;
+        imba::layout::fixed({
+            use imba::event::{Event, EventResult, MouseButton};
+            use imba::thunk_ext::ThunkExt;
 
-                imba::leaf::leaf(self.width, self.height).event(|_, event, _| match event {
-                    Event::MouseDown {
-                        mods: _,
-                        button: MouseButton::Left,
-                        ..
-                    } => EventResult::command(TestInlayCommand::Grow),
-                    _ => EventResult::Ignored,
-                })
-            },
-        )
+            imba::leaf::leaf(self.width, self.height).event(|_, event, _| match event {
+                Event::MouseDown {
+                    mods: _,
+                    button: MouseButton::Left,
+                    ..
+                } => EventResult::command(TestInlayCommand::Grow),
+                _ => EventResult::Ignored,
+            })
+        })
     }
 }
 
@@ -334,17 +332,15 @@ impl View for FocusProbe {
         _store: &'a Store,
         _ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, _constraints: imba::constraints::Constraints| {
-                use imba::event::{Event, EventResult};
-                use imba::thunk_ext::ThunkExt;
+        imba::layout::fixed({
+            use imba::event::{Event, EventResult};
+            use imba::thunk_ext::ThunkExt;
 
-                imba::leaf::leaf(40.0, 20.0).event(|_, event, _| match event {
-                    Event::Paint { focused: false, .. } => EventResult::command(ProbeCommand::Poke),
-                    _ => EventResult::Ignored,
-                })
-            },
-        )
+            imba::leaf::leaf(40.0, 20.0).event(|_, event, _| match event {
+                Event::Paint { focused: false, .. } => EventResult::command(ProbeCommand::Poke),
+                _ => EventResult::Ignored,
+            })
+        })
     }
 }
 

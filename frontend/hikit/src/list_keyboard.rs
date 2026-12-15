@@ -597,97 +597,150 @@ where
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let inner = imba::layout::Layout::layout(
-                self.inner.display(arena, store, ui),
+        ListKeyboardLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// The inner list at the offered constraints, the search pill over its top right corner and the key table over the whole of it.
+struct ListKeyboardLayout<'a, T, S>
+where
+    T: ListOps + Clone,
+    T::Command: Send + 'static,
+    S: Searcher<View = T, Key = T::Key>,
+{
+    this: &'a ListKeyboardController<T, S>,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a, T, S> imba::layout::LayoutValue for ListKeyboardLayout<'a, T, S>
+where
+    T: ListOps + Clone,
+    T::Command: Send + 'static,
+    S: Searcher<View = T, Key = T::Key>,
+{
+}
+
+impl<'a, T, S> ListKeyboardLayout<'a, T, S>
+where
+    T: ListOps + Clone,
+    T::Command: Send + 'static,
+    S: Searcher<View = T, Key = T::Key>,
+{
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ListKeyboardController<T, S> as imba::View>::Command> + 'a {
+        let ListKeyboardLayout { this, store, ui } = self;
+        let inner =
+            imba::layout::Layout::layout(this.inner.display(arena, store, ui), arena, constraints)
+                .map(ListKeyCommand::Inner);
+        // A KEYBOARD controller has no layout opinion: the
+        // container mirrors whatever the inner answered — the
+        // sizing law (ThunkBox) guarantees that is a real size.
+        let size = imba::Thunk::size(&inner);
+        let mut root = imba::container::container(arena, size);
+        root.place(0.0, 0.0, inner);
+
+        let searching = this.searching();
+
+        if let Some(lane) = this.search.as_ref().filter(|_| this.pill) {
+            let chrome = editor::env::Themes::of(store).part(crate::chrome::PeekerChrome::KEY);
+            // The pill wraps the input editor's TRUE line height —
+            // the chrome never clips the text it hosts.
+            let input_height = lane.input.content_height().max(1.0);
+            let pill_height = (input_height + 6.0).max(chrome.row_height * 0.75);
+
+            let input = imba::layout::Layout::layout(
+                lane.input.display(arena, store, ui),
                 arena,
-                constraints,
+                Constraints::tight(Size::new(PILL_INPUT_WIDTH, input_height)),
             )
-            .map(ListKeyCommand::Inner);
-            // A KEYBOARD controller has no layout opinion: the
-            // container mirrors whatever the inner answered — the
-            // sizing law (ThunkBox) guarantees that is a real size.
-            let size = imba::Thunk::size(&inner);
-            let mut root = imba::container::container(arena, size);
-            root.place(0.0, 0.0, inner);
-
-            let searching = self.searching();
-
-            if let Some(lane) = self.search.as_ref().filter(|_| self.pill) {
-                let chrome = editor::env::Themes::of(store).part(crate::chrome::PeekerChrome::KEY);
-                // The pill wraps the input editor's TRUE line height —
-                // the chrome never clips the text it hosts.
-                let input_height = lane.input.content_height().max(1.0);
-                let pill_height = (input_height + 6.0).max(chrome.row_height * 0.75);
-
-                let input = imba::layout::Layout::layout(
-                    lane.input.display(arena, store, ui),
-                    arena,
-                    Constraints::tight(Size::new(PILL_INPUT_WIDTH, input_height)),
-                )
-                .map(ListKeyCommand::Input)
-                .wrap(move |inner| ChainGate {
-                    inner,
-                    open: searching,
+            .map(ListKeyCommand::Input)
+            .wrap(move |inner| ChainGate {
+                inner,
+                open: searching,
+            });
+            let pill_width = PILL_INPUT_WIDTH + 16.0;
+            let mut pill = imba::container::container(arena, Size::new(pill_width, pill_height));
+            if searching {
+                let fill = chrome.background.0;
+                let rule = chrome.rule.0;
+                let backdrop = imba::leaf::leaf::<
+                    <ListKeyboardController<T, S> as imba::View>::Command,
+                >(pill_width, pill_height)
+                .paint_instead(move |_arena, canvas, rect| {
+                    let mut paint = Paint::default();
+                    paint.set_anti_alias(true);
+                    paint.set_color(fill);
+                    canvas.draw_round_rect(rect, 6.0, 6.0, &paint);
+                    let mut edge = Paint::default();
+                    edge.set_anti_alias(true);
+                    edge.set_color(rule);
+                    edge.set_style(gfx::paint::Style::Stroke);
+                    canvas.draw_round_rect(
+                        Rect::from_xywh(
+                            rect.left + 0.5,
+                            rect.top + 0.5,
+                            rect.width() - 1.0,
+                            rect.height() - 1.0,
+                        ),
+                        6.0,
+                        6.0,
+                        &edge,
+                    );
                 });
-                let pill_width = PILL_INPUT_WIDTH + 16.0;
-                let mut pill =
-                    imba::container::container(arena, Size::new(pill_width, pill_height));
-                if searching {
-                    let fill = chrome.background.0;
-                    let rule = chrome.rule.0;
-                    let backdrop = imba::leaf::leaf::<Self::Command>(pill_width, pill_height)
-                        .paint_instead(move |_arena, canvas, rect| {
-                            let mut paint = Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_color(fill);
-                            canvas.draw_round_rect(rect, 6.0, 6.0, &paint);
-                            let mut edge = Paint::default();
-                            edge.set_anti_alias(true);
-                            edge.set_color(rule);
-                            edge.set_style(gfx::paint::Style::Stroke);
-                            canvas.draw_round_rect(
-                                Rect::from_xywh(
-                                    rect.left + 0.5,
-                                    rect.top + 0.5,
-                                    rect.width() - 1.0,
-                                    rect.height() - 1.0,
-                                ),
-                                6.0,
-                                6.0,
-                                &edge,
-                            );
-                        });
-                    pill.place(0.0, 0.0, backdrop);
-                }
-                pill.place(8.0, ((pill_height - input_height) * 0.5).max(0.0), input);
-                root.place((size.width - pill_width - 8.0).max(0.0), 4.0, pill);
+                pill.place(0.0, 0.0, backdrop);
             }
+            pill.place(8.0, ((pill_height - input_height) * 0.5).max(0.0), input);
+            root.place((size.width - pill_width - 8.0).max(0.0), 4.0, pill);
+        }
 
-            let stale = searching
-                && self.search.as_ref().is_some_and(|lane| {
-                    lane.launched.as_ref().is_some_and(|(query, generation)| {
-                        *generation != lane.searcher.generation(&self.inner)
-                            || *query != self.query()
-                    })
-                });
-            // The ONE keymap overlay — the same table `focus_data`
-            // answers, for surfaces whose keys arrive down the widget
-            // tree; the per-surface duplicates are gone.
-            let keymap = imba::leaf::leaf::<Self::Command>(size.width, size.height).event(
-                move |_arena, event, _size| match event {
-                    Event::Paint { .. } if stale => EventResult::command(ListKeyCommand::Refresh),
-                    Event::KeyDown { key, .. } => self.table_key(*key),
-                    _ => EventResult::Ignored,
-                },
-            );
-            root.place(0.0, 0.0, keymap);
-            root
-        })
+        let stale = searching
+            && this.search.as_ref().is_some_and(|lane| {
+                lane.launched.as_ref().is_some_and(|(query, generation)| {
+                    *generation != lane.searcher.generation(&this.inner) || *query != this.query()
+                })
+            });
+        // The ONE keymap overlay — the same table `focus_data`
+        // answers, for surfaces whose keys arrive down the widget
+        // tree; the per-surface duplicates are gone.
+        let keymap = imba::leaf::leaf::<<ListKeyboardController<T, S> as imba::View>::Command>(
+            size.width,
+            size.height,
+        )
+        .event(move |_arena, event, _size| match event {
+            Event::Paint { .. } if stale => EventResult::command(ListKeyCommand::Refresh),
+            Event::KeyDown { key, .. } => this.table_key(*key),
+            _ => EventResult::Ignored,
+        });
+        root.place(0.0, 0.0, keymap);
+        root
+    }
+}
+
+impl<'a, T, S> imba::layout::Layout<'a, <ListKeyboardController<T, S> as imba::View>::Command>
+    for ListKeyboardLayout<'a, T, S>
+where
+    T: ListOps + Clone,
+    T::Command: Send + 'static,
+    S: Searcher<View = T, Key = T::Key>,
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ListKeyboardController<T, S> as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

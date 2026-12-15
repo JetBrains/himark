@@ -8,7 +8,6 @@ use editor::editor_view::EditorCommand;
 use documents::entity_view::EditorIdView;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     scroll::{ScrollCommand, ScrollView},
     split::{Arrangement, Pane, SplitCommand, SplitView},
     store::Store,
@@ -401,29 +400,24 @@ impl View for Panel {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let content: imba::ThunkBox<'a, PanelCommand> = match self {
-                Self::Editor(pane) => imba::ThunkBox::new(
+        {
+            use imba::layout::LayoutExt as _;
+            let content = match self {
+                Panel::Editor(pane) => imba::layout::LayoutBox::new(
                     arena,
-                    imba::layout::Layout::layout(
-                        pane.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                    .map(PanelCommand::Editor)
-                    .overlay_host(editor::sticky::HOST)
-                    .overlay_host(editor::scroll_stripe::HOST),
+                    pane.display(arena, store, ui)
+                        .map_layout(PanelCommand::Editor)
+                        .overlay_host(editor::sticky::HOST)
+                        .overlay_host(editor::scroll_stripe::HOST),
                 ),
-                Self::Plugin(view) => imba::ThunkBox::new(
+                Panel::Plugin(view) => imba::layout::LayoutBox::new(
                     arena,
-                    view.layout_dyn(arena, store, ui, constraints)
-                        .map(PanelCommand::Plugin),
+                    view.display_dyn(arena, store, ui)
+                        .map_layout(PanelCommand::Plugin),
                 ),
             };
-            let mut panel = imba::container::container(arena, constraints.max);
-            panel.place_boxed(0.0, 0.0, content);
-            panel
-        })
+            content.fill_width().fill_height()
+        }
     }
 }
 
@@ -779,43 +773,37 @@ impl View for WorkbenchNode {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let widget: imba::ThunkBox<'a, NodeCommand> = match self {
-                Self::Leaf(slot) => imba::ThunkBox::new(
+        {
+            use imba::layout::LayoutExt as _;
+            match self {
+                WorkbenchNode::Leaf(slot) => imba::layout::LayoutBox::new(
                     arena,
-                    imba::layout::Layout::layout(
-                        slot.panel.display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                    .map(wrap_leaf(slot.panel_id())),
+                    slot.panel
+                        .display(arena, store, ui)
+                        .map_layout(wrap_leaf(slot.panel_id())),
                 ),
-
-                Self::Split(split) => {
-                    let divider = split.divider_rect(constraints.max);
+                WorkbenchNode::Split(split) => {
                     let theme = ::editor::env::Themes::of(store);
                     let window = &theme.part(::editor::theme::WindowChrome::KEY);
                     let color = window.divider.0;
                     let inset = window.divider_inset;
-                    imba::ThunkBox::new(
+                    imba::layout::LayoutBox::new(
                         arena,
-                        imba::layout::Layout::layout(
-                            split.display(arena, store, ui),
-                            arena,
-                            constraints,
-                        )
-                        .map(|command| NodeCommand::Split(Box::new(command)))
-                        .paint_below(move |_arena, canvas, _| {
-                            let mut paint = gfx::Paint::default();
-                            paint.set_anti_alias(true);
-                            paint.set_color(color);
-                            canvas.draw_rect(divider.with_offset((-inset, 0.0)), &paint);
-                        }),
+                        split
+                            .display(arena, store, ui)
+                            .map_layout(|command| NodeCommand::Split(Box::new(command)))
+                            .backdrop(
+                                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, rect: gfx::Rect| {
+                                    let divider = split.divider_rect(rect.size());
+                                    let mut paint = gfx::Paint::default();
+                                    paint.set_anti_alias(true);
+                                    paint.set_color(color);
+                                    canvas.draw_rect(divider.with_offset((-inset, 0.0)), &paint);
+                                },
+                            ),
                     )
                 }
-            };
-
-            widget
-        })
+            }
+        }
     }
 }

@@ -276,71 +276,103 @@ impl View for ChangesFace {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, ChangesCommand> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
-            let width = constraints.max.width.max(1.0);
-            let totals = self.canvas.totals(store);
-            let mut column = Column::new(arena);
-            // The SUMMARY strip heads the face while files stand: the
-            // totals, and a press toggling every file.
-            if totals.files > 0 {
-                let summary = crate::diff_summary::SummaryLine::new(
-                    store,
-                    ui,
-                    crate::diff_summary::SummarySpec {
-                        totals,
-                        collapsed: self.canvas.collapsed(store),
-                    },
-                );
-                let (lead, strip) = (summary.lead(), summary.strip_height());
-                let laid = imba::layout::Layout::layout(
-                    summary.on_press(|| ChangesCommand::Canvas(CanvasCommand::ToggleAll)),
-                    arena,
-                    Constraints::tight(Size::new((width - lead).max(1.0), strip)).loosen(),
-                );
-                column = column.child(imba::layout::fixed(laid).pad_insets(Insets {
-                    left: lead,
-                    ..Default::default()
-                }));
-            }
-            let branch = working_branch(store, &self.canvas);
-            let (head, rewrap) =
-                self.composer
-                    .display(arena, store, ui, width, totals, branch.as_deref());
-            let head = head
-                .map(ChangesCommand::Composer)
-                .focus_scope(self.focus == FaceFocus::Head)
-                .wrap(|inner| FocusOn {
-                    inner,
-                    ask: ChangesCommand::Focus(FaceFocus::Head),
-                })
-                .wrap(move |inner| AskOnPaint {
-                    inner,
-                    ask: rewrap.map(ChangesCommand::Composer),
-                });
-            // The canvas takes the ceiling the shell gave, less the
-            // head above it — the list's own viewport arithmetic.
-            let head_height = imba::Thunk::size(&head).height;
-            column = column.child(imba::layout::fixed(imba::ThunkBox::new(arena, head)));
-            let canvas = imba::layout::Layout::layout(
-                self.canvas.display(arena, store, ui),
-                arena,
-                Constraints {
-                    min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
-                    max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+        ChangesFaceLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`ChangesFace`] displays: its layout at the offered constraints.
+struct ChangesFaceLayout<'a> {
+    this: &'a ChangesFace,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for ChangesFaceLayout<'a> {}
+
+impl<'a> ChangesFaceLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ChangesFace as imba::View>::Command> + 'a {
+        let ChangesFaceLayout { this, store, ui } = self;
+        use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
+        let width = constraints.max.width.max(1.0);
+        let totals = this.canvas.totals(store);
+        let mut column = Column::new(arena);
+        // The SUMMARY strip heads the face while files stand: the
+        // totals, and a press toggling every file.
+        if totals.files > 0 {
+            let summary = crate::diff_summary::SummaryLine::new(
+                store,
+                ui,
+                crate::diff_summary::SummarySpec {
+                    totals,
+                    collapsed: this.canvas.collapsed(store),
                 },
-            )
-            .map(ChangesCommand::Canvas)
-            .focus_scope(self.focus == FaceFocus::Canvas)
+            );
+            let (lead, strip) = (summary.lead(), summary.strip_height());
+            let laid = imba::layout::Layout::layout(
+                summary.on_press(|| ChangesCommand::Canvas(CanvasCommand::ToggleAll)),
+                arena,
+                Constraints::tight(Size::new((width - lead).max(1.0), strip)).loosen(),
+            );
+            column = column.child(imba::layout::fixed(laid).pad_insets(Insets {
+                left: lead,
+                ..Default::default()
+            }));
+        }
+        let branch = working_branch(store, &this.canvas);
+        let (head, rewrap) =
+            this.composer
+                .display(arena, store, ui, width, totals, branch.as_deref());
+        let head = head
+            .map(ChangesCommand::Composer)
+            .focus_scope(this.focus == FaceFocus::Head)
             .wrap(|inner| FocusOn {
                 inner,
-                ask: ChangesCommand::Focus(FaceFocus::Canvas),
+                ask: ChangesCommand::Focus(FaceFocus::Head),
+            })
+            .wrap(move |inner| AskOnPaint {
+                inner,
+                ask: rewrap.map(ChangesCommand::Composer),
             });
-            column
-                .child(imba::layout::fixed(canvas))
-                .width(width)
-                .layout(arena, constraints)
-        })
+        // The canvas takes the ceiling the shell gave, less the
+        // head above it — the list's own viewport arithmetic.
+        let head_height = imba::Thunk::size(&head).height;
+        column = column.child(imba::layout::fixed(imba::ThunkBox::new(arena, head)));
+        let canvas = imba::layout::Layout::layout(
+            this.canvas.display(arena, store, ui),
+            arena,
+            Constraints {
+                min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
+                max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+            },
+        )
+        .map(ChangesCommand::Canvas)
+        .focus_scope(this.focus == FaceFocus::Canvas)
+        .wrap(|inner| FocusOn {
+            inner,
+            ask: ChangesCommand::Focus(FaceFocus::Canvas),
+        });
+        column
+            .child(imba::layout::fixed(canvas))
+            .width(width)
+            .layout(arena, constraints)
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <ChangesFace as imba::View>::Command> for ChangesFaceLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ChangesFace as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

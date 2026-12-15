@@ -76,6 +76,106 @@ impl Sheet {
     }
 }
 
+impl Sheet {
+    /// `content` standing on this sheet in the window: see
+    /// [`Standing`]. A press beside the sheet answers `close()`.
+    pub fn stand<L, F>(self, content: L, close: F) -> Standing<L, F> {
+        Standing {
+            sheet: self,
+            content,
+            close,
+            max_width: f32::MAX,
+            full_height: false,
+        }
+    }
+}
+
+/// Content standing on a [`Sheet`] in a window. The layout takes the
+/// whole room it is offered. The content is laid at the sheet's
+/// width and its own height, up to the tallest the sheet may grow,
+/// and placed centered under the window's top on the sheet's
+/// surface. A press on the sheet stays on the sheet; a press beside
+/// it answers the close command. The shadow is painted behind.
+pub struct Standing<L, F> {
+    sheet: Sheet,
+    content: L,
+    close: F,
+    max_width: f32,
+    full_height: bool,
+}
+
+impl<L, F> Standing<L, F> {
+    /// The sheet is at most `width` wide.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
+        self
+    }
+
+    /// The sheet is as tall as it may grow, whatever the content's
+    /// own height.
+    pub fn full_height(mut self) -> Self {
+        self.full_height = true;
+        self
+    }
+}
+
+impl<L, F> imba::layout::LayoutValue for Standing<L, F> {}
+
+impl<'a, Command: 'a, L, F> imba::layout::Layout<'a, Command> for Standing<L, F>
+where
+    L: imba::layout::Layout<'a, Command> + 'a,
+    F: Fn() -> Command + 'a,
+{
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
+        use imba::event::{Event, EventResult};
+        use imba::thunk_ext::ThunkExt as _;
+        let room = constraints.max;
+        let width = self.sheet.width_in(room).min(self.max_width).max(1.0);
+        let tallest = self.sheet.max_height_in(room);
+        let content = self.content.layout(
+            arena,
+            imba::constraints::Constraints {
+                min: Size::new(
+                    width,
+                    match self.full_height {
+                        true => tallest,
+                        false => 0.0,
+                    },
+                ),
+                max: Size::new(width, tallest),
+            },
+        );
+        let rect = self.sheet.rect_in(room, imba::Thunk::size(&content));
+        let close = self.close;
+        let mut window = imba::container::container(arena, room);
+        window.place(
+            0.0,
+            0.0,
+            imba::leaf::leaf::<Command>(room.width, room.height)
+                .event(move |_arena, event, _size| match event {
+                    Event::MouseDown { .. } => EventResult::command(close()),
+                    _ => EventResult::Ignored,
+                })
+                .paint_below(self.sheet.shadow_painter(rect)),
+        );
+        window.place(
+            rect.left,
+            rect.top,
+            self.sheet
+                .wrap(content)
+                .event(|_arena, event, _size| match event {
+                    Event::MouseDown { .. } => EventResult::handled(),
+                    _ => EventResult::Ignored,
+                }),
+        );
+        imba::ThunkBox::new(arena, window)
+    }
+}
+
 /// A chrome style at a ramp rung, in `color`.
 pub fn styled(ui: &UiCtx, role: &TypeRole, color: gfx::Color) -> TextStyle {
     TextStyle {

@@ -25,12 +25,7 @@ impl crate::View for Stub {
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
     {
-        crate::layout::laid(
-            move |_arena: &'a crate::arena::Arena,
-                  _constraints: crate::constraints::Constraints| {
-                crate::leaf::leaf::<std::convert::Infallible>(10.0, 30.0)
-            },
-        )
+        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(10.0, 30.0))
     }
 }
 
@@ -127,18 +122,14 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
             _store: &'a Store,
             _ui: &'a UiCtx,
         ) -> impl crate::layout::Layout<'a, EchoedPoint> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(
-                move |_arena: &'a crate::arena::Arena, _constraints: Constraints| {
-                    crate::leaf::leaf::<EchoedPoint>(200.0, 30.0).event(|_arena, event, _size| {
-                        match event {
-                            Event::MouseDrag { point, .. } => {
-                                EventResult::command(EchoedPoint(*point))
-                            }
-                            _ => EventResult::Ignored,
-                        }
-                    })
-                },
-            )
+            crate::layout::fixed({
+                crate::leaf::leaf::<EchoedPoint>(200.0, 30.0).event(|_arena, event, _size| {
+                    match event {
+                        Event::MouseDrag { point, .. } => EventResult::command(EchoedPoint(*point)),
+                        _ => EventResult::Ignored,
+                    }
+                })
+            })
         }
     }
 
@@ -273,12 +264,7 @@ impl crate::View for Emitter {
     ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
     {
         let emits = self.emits;
-        crate::layout::laid(
-            move |_arena: &'a crate::arena::Arena,
-                  _constraints: crate::constraints::Constraints| {
-                crate::eager(EmitterWidget { emits })
-            },
-        )
+        crate::layout::fixed(crate::eager(EmitterWidget { emits }))
     }
 }
 
@@ -544,12 +530,7 @@ fn a_splice_copies_refcounts_not_rows() {
             _store: &'a crate::store::Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, Nudge> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(
-                move |_arena: &'a crate::arena::Arena,
-                      _constraints: crate::constraints::Constraints| {
-                    crate::leaf::leaf::<Nudge>(10.0, 30.0)
-                },
-            )
+            crate::layout::fixed(crate::leaf::leaf::<Nudge>(10.0, 30.0))
         }
     }
 
@@ -622,12 +603,7 @@ impl crate::View for Wide {
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
     {
-        crate::layout::laid(
-            move |_arena: &'a crate::arena::Arena,
-                  _constraints: crate::constraints::Constraints| {
-                crate::leaf::leaf::<std::convert::Infallible>(self.0, 30.0)
-            },
-        )
+        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(self.0, 30.0))
     }
 }
 

@@ -6,9 +6,8 @@
 //! speak ids, locations and verbs — a window-coupled ask rides the
 //! verb lane's shell escape, built by the shell's own helpers.
 
-use gfx::Size;
 use imba::store::Store;
-use imba::{arena::Arena, constraints::Constraints, dyn_view::DynCommand, ui::UiCtx, View};
+use imba::{arena::Arena, dyn_view::DynCommand, ui::UiCtx, View};
 
 /// A one-slot mailbox for a view's outbound request. Cloning a view
 /// never clones its pending ask — the clone starts empty.
@@ -117,9 +116,7 @@ impl View for Box<dyn ModalView> {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            self.as_ref().layout_dyn(arena, store, ui, constraints)
-        })
+        self.as_ref().display_dyn(arena, store, ui)
     }
 }
 
@@ -210,24 +207,15 @@ where
         store: &'a Store,
         ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        let _ = arena;
+        use imba::layout::LayoutExt as _;
         // The STICKY bands plant HERE, with the scroll physics (the
         // parity law): the ScrollView translates the bubbled anchors
         // by its offset, so a band pinned to the content's visible
         // top lands at this wrapper's top. The mounted road has no
         // Scrolled — there the bands bubble out to the shell.
-        imba::layout::laid(move |arena: &'a imba::arena::Arena, constraints| {
-            use imba::thunk_ext::ThunkExt as _;
-            imba::ThunkBox::new(
-                arena,
-                imba::layout::Layout::layout(
-                    self.scroll.display(arena, store, ui),
-                    arena,
-                    constraints,
-                )
-                .overlay_host(imba::list::STICKY_HOST),
-            )
-        })
+        self.scroll
+            .display(arena, store, ui)
+            .overlay_host(imba::list::STICKY_HOST)
     }
 }
 
@@ -398,14 +386,10 @@ impl<V: View> View for Dressed<V> {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        let surface = self.surface;
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            surface.wrap(imba::layout::Layout::layout(
-                self.inner.display(arena, store, ui),
-                arena,
-                constraints,
-            ))
-        })
+        use imba::layout::LayoutExt as _;
+        self.inner
+            .display(arena, store, ui)
+            .backdrop(self.surface.painter())
     }
 }
 
@@ -503,29 +487,15 @@ impl<V: View> View for Paneled<V> {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::Layout as _;
-            use imba::layout::LayoutExt as _;
-            let size = constraints.max;
-            let ink = ::editor::env::Themes::of(store).part(::editor::theme::InkChrome::KEY);
-            let width = size.width.max(1.0);
-            let column = self
-                .inner
-                .display(arena, store, ui)
-                .sized(width, size.height)
-                .backdrop(crate::ui::ground(ink.ground.0))
-                .shield()
-                .layout(arena, Constraints::tight(Size::new(width, size.height)));
-            let mut surface = imba::container::container(arena, Size::new(width, size.height));
-            surface.place_boxed(0.0, 0.0, column);
-            surface.place_boxed(
-                width - 1.0,
-                0.0,
-                crate::ui::rule_v::<V::Command>(ink.rule.0, size.height)
-                    .layout(arena, Constraints::tight(Size::new(1.0, size.height))),
-            );
-            surface
-        })
+        use imba::layout::LayoutExt as _;
+        let ink = ::editor::env::Themes::of(store).part(::editor::theme::InkChrome::KEY);
+        self.inner
+            .display(arena, store, ui)
+            .backdrop(crate::ui::ground(ink.ground.0))
+            .shield()
+            .paint_above(crate::ui::Hairline::new(ink.rule.0).right().painter())
+            .fill_width()
+            .fill_height()
     }
 }
 

@@ -225,86 +225,113 @@ impl View for Dock {
     /// it.
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::Layout as _;
-            use imba::layout::LayoutExt as _;
-            let size = constraints.max;
-            let revealed = self.revealed();
-            let edge = size.width - revealed;
-            let mut surface = container(arena, size);
+        DockLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let theme = ::editor::env::Themes::of(store);
-            let ink = theme.part(::editor::theme::InkChrome::KEY);
-            let body_width = self.width.max(1.0);
+/// What [`Dock`] displays: its layout at the offered constraints.
+struct DockLayout<'a> {
+    this: &'a Dock,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
 
-            let content = imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
-                self.content
-                    .as_ref()
-                    .layout_dyn(arena, store, ui, constraints)
-                    .map(DockCommand::Content)
-            });
-            let body = imba::layout::Column::new(arena)
-                .weighted(1.0, content)
-                .sized(body_width, size.height)
-                .backdrop(hikit::ui::ground(ink.ground.0))
-                .shield();
-            surface.place_boxed(
-                edge,
-                0.0,
-                body.layout(
-                    arena,
-                    Constraints::tight(Size::new(body_width, size.height)),
-                ),
-            );
-            // The column's edge rule stands OVER its ground — the
-            // split tree's mirror of the chat divider.
-            surface.place_boxed(
-                edge,
-                0.0,
-                hikit::ui::rule_v::<DockCommand>(ink.rule.0, size.height)
-                    .layout(arena, Constraints::tight(Size::new(1.0, size.height))),
-            );
+impl<'a> imba::layout::LayoutValue for DockLayout<'a> {}
 
-            let animating = self.reveal.running();
-            let resizing = self.resizing;
-            let surface_width = size.width;
-            let handle = leaf::<DockCommand>(HANDLE_REACH * 2.0, size.height).event(
-                move |_arena, event, _leaf_size| match event {
-                    Event::AnimationClock { now } if animating => {
-                        EventResult::command(DockCommand::Tick(*now))
-                    }
-                    Event::MouseDown { .. } if !animating => {
-                        EventResult::command(DockCommand::BeginResize)
-                    }
-                    Event::MouseDrag { point, .. } if resizing => {
-                        let width = (surface_width - (edge - HANDLE_REACH) - point.x)
-                            .clamp(DOCK_MIN_WIDTH, surface_width * DOCK_MAX_RATIO);
-                        EventResult::command(DockCommand::Resize(width))
-                    }
-                    Event::MouseUp { .. } if resizing => {
-                        EventResult::command(DockCommand::EndResize)
-                    }
+impl<'a> DockLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <Dock as imba::View>::Command> + 'a {
+        let DockLayout { this, store, ui } = self;
+        use imba::layout::Layout as _;
+        use imba::layout::LayoutExt as _;
+        let size = constraints.max;
+        let revealed = this.revealed();
+        let edge = size.width - revealed;
+        let mut surface = container(arena, size);
+
+        let theme = ::editor::env::Themes::of(store);
+        let ink = theme.part(::editor::theme::InkChrome::KEY);
+        let body_width = this.width.max(1.0);
+
+        let content = this
+            .content
+            .as_ref()
+            .display_dyn(arena, store, ui)
+            .map_layout(DockCommand::Content);
+        let body = imba::layout::Column::new(arena)
+            .weighted(1.0, content)
+            .sized(body_width, size.height)
+            .backdrop(hikit::ui::ground(ink.ground.0))
+            .shield();
+        surface.place_boxed(
+            edge,
+            0.0,
+            body.layout(
+                arena,
+                Constraints::tight(Size::new(body_width, size.height)),
+            ),
+        );
+        // The column's edge rule stands OVER its ground — the
+        // split tree's mirror of the chat divider.
+        surface.place_boxed(
+            edge,
+            0.0,
+            hikit::ui::rule_v::<DockCommand>(ink.rule.0, size.height)
+                .layout(arena, Constraints::tight(Size::new(1.0, size.height))),
+        );
+
+        let animating = this.reveal.running();
+        let resizing = this.resizing;
+        let surface_width = size.width;
+        let handle = leaf::<DockCommand>(HANDLE_REACH * 2.0, size.height).event(
+            move |_arena, event, _leaf_size| match event {
+                Event::AnimationClock { now } if animating => {
+                    EventResult::command(DockCommand::Tick(*now))
+                }
+                Event::MouseDown { .. } if !animating => {
+                    EventResult::command(DockCommand::BeginResize)
+                }
+                Event::MouseDrag { point, .. } if resizing => {
+                    let width = (surface_width - (edge - HANDLE_REACH) - point.x)
+                        .clamp(DOCK_MIN_WIDTH, surface_width * DOCK_MAX_RATIO);
+                    EventResult::command(DockCommand::Resize(width))
+                }
+                Event::MouseUp { .. } if resizing => EventResult::command(DockCommand::EndResize),
+                _ => EventResult::Ignored,
+            },
+        );
+        surface.place(edge - HANDLE_REACH, 0.0, handle);
+
+        if animating {
+            let clock =
+                leaf::<DockCommand>(1.0, 1.0).event(move |_arena, event, _size| match event {
+                    Event::AnimationClock { now } => EventResult::command(DockCommand::Tick(*now)),
                     _ => EventResult::Ignored,
-                },
-            );
-            surface.place(edge - HANDLE_REACH, 0.0, handle);
+                });
+            surface.place(0.0, 0.0, clock);
+        }
+        surface
+    }
+}
 
-            if animating {
-                let clock =
-                    leaf::<DockCommand>(1.0, 1.0).event(move |_arena, event, _size| match event {
-                        Event::AnimationClock { now } => {
-                            EventResult::command(DockCommand::Tick(*now))
-                        }
-                        _ => EventResult::Ignored,
-                    });
-                surface.place(0.0, 0.0, clock);
-            }
-            surface
-        })
+impl<'a> imba::layout::Layout<'a, <Dock as imba::View>::Command> for DockLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <Dock as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

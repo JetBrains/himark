@@ -123,6 +123,30 @@ impl View for PairPane {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
+        PairPaneLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`PairPane`] displays: its layout at the offered constraints.
+struct PairPaneLayout<'a> {
+    this: &'a PairPane,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for PairPaneLayout<'a> {}
+
+impl<'a> PairPaneLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <PairPane as imba::View>::Command> + 'a {
+        let PairPaneLayout { this, store, ui } = self;
         // A real THUNK: the gathered view moves into the arena, and
         // `realize` lays it ONCE, bounded by the honest viewport —
         // the widget closes over the result and every later ask
@@ -130,18 +154,27 @@ impl View for PairPane {
         // pre-built widget behind `eager` that re-laid the whole
         // split per ask and invented viewports for `focus_data`
         // (the DiffCanvas.trace lesson).
-        imba::layout::laid(
-            move |arena: &'a Arena, constraints: Constraints| GatheredThunk {
-                view: documents::OpenDocuments::diff_view_ref(store, self.documents, self.id)
-                    .and_then(|pair| gathered(pair, store, self.documents))
-                    .map(|view| &*arena.alloc(view)),
-                store,
-                ui,
-                arena,
-                constraints,
-                laid: std::cell::Cell::new(None),
-            },
-        )
+
+        GatheredThunk {
+            view: documents::OpenDocuments::diff_view_ref(store, this.documents, this.id)
+                .and_then(|pair| gathered(pair, store, this.documents))
+                .map(|view| &*arena.alloc(view)),
+            store,
+            ui,
+            arena,
+            constraints,
+            laid: std::cell::Cell::new(None),
+        }
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <PairPane as imba::View>::Command> for PairPaneLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <PairPane as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

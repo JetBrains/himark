@@ -1926,25 +1926,21 @@ impl ChatPanel {
     ) -> Option<impl imba::layout::Layout<'a, ChatPanelCommand> + imba::layout::LayoutValue + 'a>
     {
         let view = self.views.get(&id)?;
-        Some(imba::layout::laid(
-            move |_arena: &'a Arena, constraints: Constraints| {
-                view.panel_width
-                    .store(constraints.max.width.max(1.0).to_bits(), Ordering::Relaxed);
-                if constraints.max.height.is_finite() {
-                    view.rows_height
-                        .store(constraints.max.height.to_bits(), Ordering::Relaxed);
-                }
-                imba::ThunkBox::new(
-                    arena,
-                    imba::layout::Layout::layout(
-                        view.rows.content().display(arena, store, ui),
-                        arena,
-                        constraints,
-                    )
-                    .map(|command| ChatPanelCommand::Rows(ScrollCommand::Content(command))),
-                )
-            },
-        ))
+        Some({
+            use imba::layout::LayoutExt as _;
+            view.rows
+                .content()
+                .display(arena, store, ui)
+                .map_layout(|command| ChatPanelCommand::Rows(ScrollCommand::Content(command)))
+                .record_constraints(move |constraints: Constraints| {
+                    view.panel_width
+                        .store(constraints.max.width.max(1.0).to_bits(), Ordering::Relaxed);
+                    if constraints.max.height.is_finite() {
+                        view.rows_height
+                            .store(constraints.max.height.to_bits(), Ordering::Relaxed);
+                    }
+                })
+        })
     }
 
     /// The composer BAND standalone, at its natural height — the
@@ -1981,106 +1977,134 @@ impl ChatPanel {
                 nominal_height: 800.0,
             },
         );
-        Some(imba::layout::laid(
-            move |_arena: &'a Arena, constraints: Constraints| {
-                use imba::thunk_ext::ThunkExt as _;
-                imba::layout::Layout::layout(band, arena, constraints).wrap(move |inner| {
-                    SyncToolbarOnPaint {
-                        inner,
-                        stale: toolbar_stale,
-                    }
-                })
-            },
-        ))
+        use imba::layout::LayoutExt as _;
+        Some(band.wrap_widget(move |inner| SyncToolbarOnPaint {
+            inner,
+            stale: toolbar_stale,
+        }))
     }
 
     pub(crate) fn display_view<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
         id: ChatViewId,
     ) -> Option<impl imba::layout::Layout<'a, ChatPanelCommand> + imba::layout::LayoutValue + 'a>
     {
         let view = self.views.get(&id)?;
-        Some(imba::layout::laid(
-            move |_arena: &'a Arena, constraints: Constraints| {
-                let size = constraints.max;
-                let theme = env::Themes::of(store);
-                let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
-                view.panel_width
-                    .store(size.width.max(1.0).to_bits(), Ordering::Relaxed);
+        Some(ChatViewLayout {
+            this: self,
+            store,
+            ui,
+            view,
+        })
+    }
+}
 
-                let (band_h, stack_h, toolbar_h) =
-                    view.band.heights(store, &self.stack, size.height);
-                let rows_height = (size.height - band_h - stack_h - toolbar_h).max(1.0);
-                view.rows_height
-                    .store(rows_height.to_bits(), Ordering::Relaxed);
+/// One chat view's whole face: the transcript standing on the composer band. It records the panel width and the rows' height it was laid at.
+struct ChatViewLayout<'a> {
+    this: &'a ChatPanel,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+    view: &'a ChatView,
+}
 
-                let mut panel = container(arena, size);
+impl<'a> imba::layout::LayoutValue for ChatViewLayout<'a> {}
 
-                // The transcript stands ON the composer (docs/Design.md:
-                // the list is bottom-anchored): a short conversation
-                // sits down by the input, not up under the header.
-                let laid_height = view.rows.content().total_height().clamp(1.0, rows_height);
-                panel.place(
-                    0.0,
-                    rows_height - laid_height,
-                    imba::layout::Layout::layout(
-                        view.rows.display(arena, store, ui),
-                        arena,
-                        Constraints {
-                            min: Size::new(size.width, laid_height),
-                            max: Size::new(size.width, laid_height),
-                        },
-                    )
-                    .map(ChatPanelCommand::Rows)
-                    .focus_scope(view.focus == ChatArea::Transcript),
-                );
+impl<'a> ChatViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, ChatPanelCommand> + 'a {
+        let ChatViewLayout {
+            this,
+            store,
+            ui,
+            view,
+        } = self;
+        let size = constraints.max;
+        let theme = env::Themes::of(store);
+        let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
+        view.panel_width
+            .store(size.width.max(1.0).to_bits(), Ordering::Relaxed);
 
-                let band_props = crate::composer::BandProps {
-                    status: self.link_status(),
-                    busy: self.busy(),
-                    link_ready: matches!(self.state, Link::Ready),
-                    focused: view.focus == ChatArea::Composer,
-                    stack: &self.stack,
-                    nominal_height: size.height,
-                };
-                panel.place(
-                    0.0,
-                    rows_height,
-                    imba::layout::Layout::layout(
-                        view.band.display(arena, store, ui, band_props),
-                        arena,
-                        Constraints::tight(Size::new(size.width, band_h + stack_h + toolbar_h)),
-                    ),
-                );
-                let strip_origin = std::sync::Arc::clone(&view.band.toolbar.strip_origin);
-                let toolbar_stale = (self.catalog.channel)(store, &self.session_id())
-                    .map(|channel| {
-                        let agents = (self.catalog.agents)(store, self.server);
-                        let picks = (self.catalog.folder_picks)(store, &self.session_id());
-                        crate::session_toolbar::SessionToolbar::fingerprint(
-                            &agents, &channel, &picks,
-                        )
-                    })
-                    .is_some_and(|fingerprint| fingerprint != view.band.toolbar.synced);
+        let (band_h, stack_h, toolbar_h) = view.band.heights(store, &this.stack, size.height);
+        let rows_height = (size.height - band_h - stack_h - toolbar_h).max(1.0);
+        view.rows_height
+            .store(rows_height.to_bits(), Ordering::Relaxed);
 
-                let rows_height_ = rows_height;
-                let focus = view.focus;
-                let boot = matches!(self.state, Link::Idle);
-                let strip_top = size.height - toolbar_h + chrome.options_top;
-                panel.wrap_realized(move |panel| ChatWidget {
-                    panel,
-                    rows_height: rows_height_,
-                    focus,
-                    boot,
-                    toolbar_stale,
-                    strip_origin,
-                    strip_top,
-                })
-            },
-        ))
+        let mut panel = container(arena, size);
+
+        // The transcript stands ON the composer (docs/Design.md:
+        // the list is bottom-anchored): a short conversation
+        // sits down by the input, not up under the header.
+        let laid_height = view.rows.content().total_height().clamp(1.0, rows_height);
+        panel.place(
+            0.0,
+            rows_height - laid_height,
+            imba::layout::Layout::layout(
+                view.rows.display(arena, store, ui),
+                arena,
+                Constraints {
+                    min: Size::new(size.width, laid_height),
+                    max: Size::new(size.width, laid_height),
+                },
+            )
+            .map(ChatPanelCommand::Rows)
+            .focus_scope(view.focus == ChatArea::Transcript),
+        );
+
+        let band_props = crate::composer::BandProps {
+            status: this.link_status(),
+            busy: this.busy(),
+            link_ready: matches!(this.state, Link::Ready),
+            focused: view.focus == ChatArea::Composer,
+            stack: &this.stack,
+            nominal_height: size.height,
+        };
+        panel.place(
+            0.0,
+            rows_height,
+            imba::layout::Layout::layout(
+                view.band.display(arena, store, ui, band_props),
+                arena,
+                Constraints::tight(Size::new(size.width, band_h + stack_h + toolbar_h)),
+            ),
+        );
+        let strip_origin = std::sync::Arc::clone(&view.band.toolbar.strip_origin);
+        let toolbar_stale = (this.catalog.channel)(store, &this.session_id())
+            .map(|channel| {
+                let agents = (this.catalog.agents)(store, this.server);
+                let picks = (this.catalog.folder_picks)(store, &this.session_id());
+                crate::session_toolbar::SessionToolbar::fingerprint(&agents, &channel, &picks)
+            })
+            .is_some_and(|fingerprint| fingerprint != view.band.toolbar.synced);
+
+        let rows_height_ = rows_height;
+        let focus = view.focus;
+        let boot = matches!(this.state, Link::Idle);
+        let strip_top = size.height - toolbar_h + chrome.options_top;
+        panel.wrap_realized(move |panel| ChatWidget {
+            panel,
+            rows_height: rows_height_,
+            focus,
+            boot,
+            toolbar_stale,
+            strip_origin,
+            strip_top,
+        })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, ChatPanelCommand> for ChatViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, ChatPanelCommand> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

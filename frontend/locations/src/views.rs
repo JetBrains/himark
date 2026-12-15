@@ -314,10 +314,9 @@ impl imba::View for ResultLabel {
         store: &'a Store,
         ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        use imba::layout::{Layout as _, LayoutExt as _};
+        use imba::layout::LayoutExt as _;
         let theme = editor::env::Themes::of(store);
         let find = theme.part(crate::chrome::FindChrome::KEY);
-        let ink = theme.part(::editor::theme::InkChrome::KEY);
         let window = theme.part(::editor::theme::WindowChrome::KEY);
         let tree = theme.part(::hikit::chrome::TreeChrome::KEY);
         let lead = (window.side_text_edge - tree.text_x).max(0.0);
@@ -330,90 +329,126 @@ impl imba::View for ResultLabel {
             right: window.side_trailing,
             bottom: 0.0,
         };
+        ResultLabelLayout {
+            this: self,
+            store,
+            ui,
+        }
+        .pad_insets(insets)
+    }
+}
+
+/// What [`ResultLabel`] displays: its layout at the offered constraints.
+struct ResultLabelLayout<'a> {
+    this: &'a ResultLabel,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for ResultLabelLayout<'a> {}
+
+impl<'a> ResultLabelLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <ResultLabel as imba::View>::Command> + 'a {
+        let ResultLabelLayout { this, store, ui } = self;
+        use imba::layout::{Layout as _, LayoutExt as _};
+        use imba::View as _;
+        let theme = editor::env::Themes::of(store);
+        let find = theme.part(crate::chrome::FindChrome::KEY);
+        let ink = theme.part(::editor::theme::InkChrome::KEY);
         // Every row stands as tall as the tree's own: the row rank's
         // text block plus its air.
         let row_style = hikit::ui::RowStyle::drawer(store, ui);
         let height = row_style.label.line_height() + 2.0 * row_style.air;
-        imba::layout::laid(move |arena: &'a imba::arena::Arena, constraints| {
-            let row: imba::ThunkBox<'a, Self::Command> = match self.kind {
-                ResultKind::Directory => self
-                    .label
-                    .display(arena, store, ui)
-                    .layout(arena, constraints),
-                ResultKind::File => {
-                    let style = role_style(ui, &find.file, ink.ink.0);
-                    imba::layout::Row::new(arena)
-                        .child_by_baseline(hikit::ui::text(&style, self.label.text()))
-                        .weighted(1.0, imba::layout::Fill::new().height(0.0))
-                        .align(imba::layout::Alignment::CenterStart)
-                        .height(height)
-                        .layout(arena, constraints)
-                }
-                ResultKind::Hit { line } => {
-                    let words = self.label.text();
-                    let plain = hikit::ui::TextStyle {
-                        font: hikit::fonts::mono_font(ui, find.hit_size),
-                        color: find.hit.0,
-                        tracking: 0.0,
-                        shaper: imba::layout::TextShaper::of(ui),
-                    };
-                    let mut strong = plain.clone().colored(ink.ink_bright.0);
-                    strong.font.set_embolden(find.match_weight >= 600.0);
-                    let mut hit = imba::layout::Row::new(arena);
-                    match self.match_span(store, words) {
-                        Some(span) => {
-                            if span.start > 0 {
-                                hit = hit.child_by_baseline(hikit::ui::text(
-                                    &plain,
-                                    &words[..span.start],
-                                ));
-                            }
-                            hit = hit.child_by_baseline(MatchUnderline {
-                                text: hikit::ui::text(&strong, &words[span.clone()]),
-                                color: ink.live.0,
-                                thickness: find.underline,
-                                offset: find.underline_offset,
-                            });
-                            if span.end < words.len() {
-                                hit = hit
-                                    .child_by_baseline(hikit::ui::text(&plain, &words[span.end..]));
-                            }
+
+        let row: imba::ThunkBox<'a, <ResultLabel as imba::View>::Command> = match this.kind {
+            ResultKind::Directory => this
+                .label
+                .display(arena, store, ui)
+                .layout(arena, constraints),
+            ResultKind::File => {
+                let style = role_style(ui, &find.file, ink.ink.0);
+                imba::layout::Row::new(arena)
+                    .child_by_baseline(hikit::ui::text(&style, this.label.text()))
+                    .weighted(1.0, imba::layout::Fill::new().height(0.0))
+                    .align(imba::layout::Alignment::CenterStart)
+                    .height(height)
+                    .layout(arena, constraints)
+            }
+            ResultKind::Hit { line } => {
+                let words = this.label.text();
+                let plain = hikit::ui::TextStyle {
+                    font: hikit::fonts::mono_font(ui, find.hit_size),
+                    color: find.hit.0,
+                    tracking: 0.0,
+                    shaper: imba::layout::TextShaper::of(ui),
+                };
+                let mut strong = plain.clone().colored(ink.ink_bright.0);
+                strong.font.set_embolden(find.match_weight >= 600.0);
+                let mut hit = imba::layout::Row::new(arena);
+                match this.match_span(store, words) {
+                    Some(span) => {
+                        if span.start > 0 {
+                            hit = hit
+                                .child_by_baseline(hikit::ui::text(&plain, &words[..span.start]));
                         }
-                        None => hit = hit.child_by_baseline(hikit::ui::text(&plain, words)),
+                        hit = hit.child_by_baseline(MatchUnderline {
+                            text: hikit::ui::text(&strong, &words[span.clone()]),
+                            color: ink.live.0,
+                            thickness: find.underline,
+                            offset: find.underline_offset,
+                        });
+                        if span.end < words.len() {
+                            hit =
+                                hit.child_by_baseline(hikit::ui::text(&plain, &words[span.end..]));
+                        }
                     }
-                    let number = hikit::ui::margin(store, ui)
-                        .sized(find.line_size)
-                        .colored(ink.mono_dim.0);
-                    // A panning scroll opens the width: the words then
-                    // stand at their full width, so the list measures
-                    // the whole line. Under a limit they take the room
-                    // that the number leaves.
-                    let line_row = match constraints.open_width() {
-                        true => imba::layout::Row::new(arena).child_by_baseline(hit),
-                        false => imba::layout::Row::new(arena).weighted(1.0, hit),
-                    };
-                    line_row
-                        .child_by_baseline(
-                            hikit::ui::text(&number, format!("{}", line + 1)).pad_insets(
-                                imba::layout::Insets {
-                                    left: hikit::ui::space::S,
-                                    ..Default::default()
-                                },
-                            ),
-                        )
-                        .align(imba::layout::Alignment::CenterStart)
-                        .height(height)
-                        .layout(arena, constraints)
+                    None => hit = hit.child_by_baseline(hikit::ui::text(&plain, words)),
                 }
-            };
-            // The row body consumes nothing: an unclaimed click is the
-            // LIST's to answer (docs/ui/list-keyboard.md §2).
-            imba::thunk_ext::ThunkExt::event(row, |_arena, event, _size| match event {
-                imba::event::Event::MouseDown { .. } => imba::event::EventResult::handled(),
-                _ => imba::event::EventResult::Ignored,
-            })
+                let number = hikit::ui::margin(store, ui)
+                    .sized(find.line_size)
+                    .colored(ink.mono_dim.0);
+                // A panning scroll opens the width: the words then
+                // stand at their full width, so the list measures
+                // the whole line. Under a limit they take the room
+                // that the number leaves.
+                let line_row = match constraints.open_width() {
+                    true => imba::layout::Row::new(arena).child_by_baseline(hit),
+                    false => imba::layout::Row::new(arena).weighted(1.0, hit),
+                };
+                line_row
+                    .child_by_baseline(
+                        hikit::ui::text(&number, format!("{}", line + 1)).pad_insets(
+                            imba::layout::Insets {
+                                left: hikit::ui::space::S,
+                                ..Default::default()
+                            },
+                        ),
+                    )
+                    .align(imba::layout::Alignment::CenterStart)
+                    .height(height)
+                    .layout(arena, constraints)
+            }
+        };
+        // The row body consumes nothing: an unclaimed click is the
+        // LIST's to answer (docs/ui/list-keyboard.md §2).
+        imba::thunk_ext::ThunkExt::event(row, |_arena, event, _size| match event {
+            imba::event::Event::MouseDown { .. } => imba::event::EventResult::handled(),
+            _ => imba::event::EventResult::Ignored,
         })
-        .pad_insets(insets)
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <ResultLabel as imba::View>::Command> for ResultLabelLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <ResultLabel as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

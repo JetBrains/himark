@@ -7,80 +7,19 @@
 //! compose them, nothing places pixels by hand.
 
 use editor::theme::TypeRole;
-use gfx::{Paint, Rect, Size};
-use hikit::chrome::SheetChrome;
+use gfx::{Paint, Rect};
 use hikit::modal::{ModalRequest, ModalView};
 use hikit::ui::TextStyle;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     dyn_view::DynCommand,
-    event::{Event, EventResult},
     layout::{Insets, LayoutExt as _},
-    leaf::leaf,
     store::Store,
-    thunk_ext::ThunkExt as _,
     ui::UiCtx,
     View,
 };
 
-/// THE one boxed surface the design keeps: a centered sheet — flat
-/// fill, hairline border, soft radius, soft drop shadow. The page
-/// behind dims nothing.
-#[derive(Clone)]
-pub(crate) struct Sheet(pub(crate) SheetChrome);
-
-impl Sheet {
-    /// The sheet's width in a window `room` wide: its own width, or
-    /// the window less a gutter each side.
-    pub(crate) fn width_in(&self, room: Size) -> f32 {
-        self.0.width.min(room.width - 2.0 * self.0.gutter).max(1.0)
-    }
-
-    /// The tallest the sheet may grow in `room`.
-    pub(crate) fn max_height_in(&self, room: Size) -> f32 {
-        (room.height - self.0.top - self.0.bottom).max(1.0)
-    }
-
-    /// The sheet's rect for content `size`, centered under the top.
-    pub(crate) fn rect_in(&self, room: Size, size: Size) -> Rect {
-        Rect::from_xywh(
-            ((room.width - size.width) * 0.5).max(0.0),
-            self.0.top,
-            size.width,
-            size.height,
-        )
-    }
-
-    /// The fill and border, under the content it decorates.
-    pub(crate) fn wrap<'a, Command: 'a>(
-        &self,
-        inner: impl imba::thunk_ext::ThunkExt<'a, Command> + 'a,
-    ) -> impl imba::Thunk<'a, Command> + 'a {
-        hikit::ui::Surface::bordered(self.0.fill.0, self.0.border.0)
-            .radius(self.0.radius)
-            .wrap(inner)
-    }
-
-    /// The soft drop shadow, painted by whatever stands BEHIND the
-    /// sheet — the sheet's own box clips what it paints.
-    pub(crate) fn shadow_painter(&self, sheet: Rect) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
-        let chrome = self.0.clone();
-        move |_arena, canvas, _rect| {
-            if chrome.shadow_blur <= 0.0 {
-                return;
-            }
-            // A CSS blur radius is twice the gaussian's sigma.
-            canvas.draw_blurred_round_rect(
-                sheet.with_offset((0.0, chrome.shadow_dy)),
-                chrome.radius,
-                chrome.radius,
-                chrome.shadow_blur * 0.5,
-                chrome.shadow.0,
-            );
-        }
-    }
-}
+pub(crate) use hikit::sheet::Sheet;
 
 /// A modal STANDING ON a sheet: the view inside lays its content at
 /// the sheet's width and its own height; the dressing centers it
@@ -138,44 +77,9 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        let sheet = &self.sheet;
-        let close = self.close;
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let room = constraints.max;
-            let width = sheet.width_in(room);
-            let content = imba::layout::Layout::layout(
-                self.inner.display(arena, store, ui),
-                arena,
-                Constraints {
-                    min: Size::new(width, 0.0),
-                    max: Size::new(width, sheet.max_height_in(room)),
-                },
-            );
-            let rect = sheet.rect_in(room, imba::Thunk::size(&content));
-            let mut window = imba::container::container(arena, room);
-            window.place(
-                0.0,
-                0.0,
-                leaf::<V::Command>(room.width, room.height)
-                    .event(move |_arena, event, _size| match event {
-                        Event::MouseDown { .. } => EventResult::command(close()),
-                        _ => EventResult::Ignored,
-                    })
-                    .paint_below(sheet.shadow_painter(rect)),
-            );
-            // A press on the sheet's own ground stays on the sheet.
-            window.place(
-                rect.left,
-                rect.top,
-                sheet
-                    .wrap(content)
-                    .event(|_arena, event, _size| match event {
-                        Event::MouseDown { .. } => EventResult::handled(),
-                        _ => EventResult::Ignored,
-                    }),
-            );
-            window
-        })
+        self.sheet
+            .clone()
+            .stand(self.inner.display(arena, store, ui), self.close)
     }
 }
 

@@ -222,50 +222,82 @@ impl View for CompletionRow {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                let theme = crate::env::Themes::of(store);
-                let chrome = theme.part(crate::theme::PopupChrome::KEY).as_ref().clone();
-                let height = chrome.row_height.max(1.0);
-                let width = constraints.max.width.max(1.0);
-                let font = popup_font(ui, chrome.row_size);
-                let shaper = imba::layout::TextShaper::of(ui);
-                let pad = 12.0;
-                let text = match self.dim {
-                    true => chrome.dim_text.0,
-                    false => chrome.text.0,
-                };
-                let dim = chrome.dim_text.0;
-                imba::leaf::leaf::<Self::Command>(width, height).paint_instead(
-                    move |_arena, canvas, rect| {
-                        let baseline = rect.top + rect.height() * 0.5 + chrome.row_size * 0.36;
-                        let label_width = shaper.draw(
-                            canvas,
-                            &font,
-                            &self.label,
-                            text,
-                            0.0,
-                            rect.left + pad,
-                            baseline,
+        CompletionRowLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`CompletionRow`] displays: its layout at the offered constraints.
+struct CompletionRowLayout<'a> {
+    this: &'a CompletionRow,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for CompletionRowLayout<'a> {}
+
+impl<'a> CompletionRowLayout<'a> {
+    fn lay(
+        self,
+        _arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <CompletionRow as imba::View>::Command> + 'a {
+        let CompletionRowLayout { this, store, ui } = self;
+        let theme = crate::env::Themes::of(store);
+        let chrome = theme.part(crate::theme::PopupChrome::KEY).as_ref().clone();
+        let height = chrome.row_height.max(1.0);
+        let width = constraints.max.width.max(1.0);
+        let font = popup_font(ui, chrome.row_size);
+        let shaper = imba::layout::TextShaper::of(ui);
+        let pad = 12.0;
+        let text = match this.dim {
+            true => chrome.dim_text.0,
+            false => chrome.text.0,
+        };
+        let dim = chrome.dim_text.0;
+        imba::leaf::leaf::<<CompletionRow as imba::View>::Command>(width, height).paint_instead(
+            move |_arena, canvas, rect| {
+                let baseline = rect.top + rect.height() * 0.5 + chrome.row_size * 0.36;
+                let label_width = shaper.draw(
+                    canvas,
+                    &font,
+                    &this.label,
+                    text,
+                    0.0,
+                    rect.left + pad,
+                    baseline,
+                );
+                if let Some(trail) = &this.trail {
+                    let room = rect.width() - pad * 2.0 - label_width - 16.0;
+                    if room > 40.0 {
+                        let advance = shaper.advance(&font, trail);
+                        let x = rect.right - pad - advance.min(room);
+                        canvas.save();
+                        canvas.clip_rect(
+                            gfx::Rect::from_xywh(x, rect.top, room, rect.height()),
+                            true,
                         );
-                        if let Some(trail) = &self.trail {
-                            let room = rect.width() - pad * 2.0 - label_width - 16.0;
-                            if room > 40.0 {
-                                let advance = shaper.advance(&font, trail);
-                                let x = rect.right - pad - advance.min(room);
-                                canvas.save();
-                                canvas.clip_rect(
-                                    gfx::Rect::from_xywh(x, rect.top, room, rect.height()),
-                                    true,
-                                );
-                                shaper.draw(canvas, &font, trail, dim, 0.0, x, baseline);
-                                canvas.restore();
-                            }
-                        }
-                    },
-                )
+                        shaper.draw(canvas, &font, trail, dim, 0.0, x, baseline);
+                        canvas.restore();
+                    }
+                }
             },
         )
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <CompletionRow as imba::View>::Command>
+    for CompletionRowLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <CompletionRow as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 
@@ -320,47 +352,35 @@ impl View for CompletionPopupView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: imba::constraints::Constraints| {
-                let theme = crate::env::Themes::of(store);
-                let chrome = theme.part(crate::theme::PopupChrome::KEY).as_ref().clone();
-                let row_height = chrome.row_height.max(1.0);
-                let visible = self.rows.min(VISIBLE_ROWS).max(1);
-                let width = POPUP_WIDTH.min(constraints.max.width.max(1.0));
-                let height =
-                    (visible as f32 * row_height + 2.0).min(constraints.max.height.max(row_height));
-                let mut popup =
-                    imba::container::Container::new(arena, gfx::Size::new(width, height));
-                let fill = chrome.background.0;
-                let border = chrome.rule.0;
-                popup.place(
-                    0.0,
-                    0.0,
-                    imba::leaf::leaf::<CompletionCommand>(width, height).paint_instead(
-                        move |_arena, canvas, rect| {
-                            let mut paint = gfx::Paint::default();
-                            paint.set_color(fill);
-                            canvas.draw_rect(rect, &paint);
-                            paint.set_stroke(true);
-                            paint.set_stroke_width(1.0);
-                            paint.set_color(border);
-                            canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
-                        },
-                    ),
-                );
-                let rows = imba::layout::Layout::layout(
-                    self.list.display(arena, store, ui),
-                    arena,
-                    imba::constraints::Constraints::tight(gfx::Size::new(
-                        width - 2.0,
-                        height - 2.0,
-                    )),
+        {
+            use imba::layout::LayoutExt as _;
+            let theme = crate::env::Themes::of(store);
+            let chrome = theme.part(crate::theme::PopupChrome::KEY);
+            let row_height = chrome.row_height.max(1.0);
+            let visible = self.rows.min(VISIBLE_ROWS).max(1);
+            let fill = chrome.background.0;
+            let border = chrome.rule.0;
+            // The frame is one pixel inside the popup's own bounds.
+            self.list
+                .display(arena, store, ui)
+                .map_layout(CompletionCommand::Rows)
+                .pad(1.0)
+                .backdrop(
+                    move |_arena: &imba::arena::Arena,
+                          canvas: &gfx::Canvas<'_>,
+                          rect: gfx::Rect| {
+                        let mut paint = gfx::Paint::default();
+                        paint.set_color(fill);
+                        canvas.draw_rect(rect, &paint);
+                        paint.set_stroke(true);
+                        paint.set_stroke_width(1.0);
+                        paint.set_color(border);
+                        canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
+                    },
                 )
-                .map(CompletionCommand::Rows);
-                popup.place(1.0, 1.0, rows);
-                popup
-            },
-        )
+                .prefer_width(POPUP_WIDTH)
+                .prefer_height(visible as f32 * row_height + 2.0)
+        }
     }
 }
 

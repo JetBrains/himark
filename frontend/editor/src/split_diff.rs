@@ -1300,58 +1300,92 @@ impl View for SplitDiffView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width;
-            let half = ((width - CENTER_GAP) * 0.5).max(1.0);
-            let half_constraints = Constraints {
-                min: Size::new(half, 0.0),
-                max: Size::new(half, f32::MAX),
-            };
-            let left = imba::layout::Layout::layout(
-                self.left.display(arena, store, ui),
-                arena,
-                half_constraints,
-            )
-            .map(SplitDiffCommand::Left);
-            let right = imba::layout::Layout::layout(
-                self.right.display(arena, store, ui),
-                arena,
-                half_constraints,
-            )
-            .map(SplitDiffCommand::Right);
-            let height = left.size().height.max(right.size().height);
-            let divider = crate::env::Themes::of(store)
-                .part(crate::theme::WindowChrome::KEY)
-                .divider
-                .0;
-            let mut pair = container(arena, Size::new(width, height));
-            pair.place(0.0, 0.0, left);
-            pair.place(half + CENTER_GAP, 0.0, right);
+        SplitDiffViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let pair = pair.wrap_realized(move |pair| PairChain { pair });
+/// What [`SplitDiffView`] displays: its layout at the offered constraints.
+struct SplitDiffViewLayout<'a> {
+    this: &'a SplitDiffView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
 
-            pair.paint_above(move |_arena, canvas, rect| {
-                let mut paint = gfx::Paint::default();
-                paint.set_color(divider);
-                canvas.draw_rect(
-                    gfx::Rect::from_xywh(
-                        rect.left + half + CENTER_GAP * 0.5 - 0.5,
-                        rect.top,
-                        1.0,
-                        rect.height(),
-                    ),
-                    &paint,
-                );
-            })
-            // The pair hosts the projected inlays ONCE, above both
-            // panes: the right pane's fold strip lands here and spans
-            // the whole split, gutters included.
-            .overlay_host(crate::markup::INLAY_HOST)
+impl<'a> imba::layout::LayoutValue for SplitDiffViewLayout<'a> {}
+
+impl<'a> SplitDiffViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <SplitDiffView as imba::View>::Command> + 'a {
+        let SplitDiffViewLayout { this, store, ui } = self;
+        let width = constraints.max.width;
+        let half = ((width - CENTER_GAP) * 0.5).max(1.0);
+        let half_constraints = Constraints {
+            min: Size::new(half, 0.0),
+            max: Size::new(half, f32::MAX),
+        };
+        let left = imba::layout::Layout::layout(
+            this.left.display(arena, store, ui),
+            arena,
+            half_constraints,
+        )
+        .map(SplitDiffCommand::Left);
+        let right = imba::layout::Layout::layout(
+            this.right.display(arena, store, ui),
+            arena,
+            half_constraints,
+        )
+        .map(SplitDiffCommand::Right);
+        let height = left.size().height.max(right.size().height);
+        let divider = crate::env::Themes::of(store)
+            .part(crate::theme::WindowChrome::KEY)
+            .divider
+            .0;
+        let mut pair = container(arena, Size::new(width, height));
+        pair.place(0.0, 0.0, left);
+        pair.place(half + CENTER_GAP, 0.0, right);
+
+        let pair = pair.wrap_realized(move |pair| PairChain { pair });
+
+        pair.paint_above(move |_arena, canvas, rect| {
+            let mut paint = gfx::Paint::default();
+            paint.set_color(divider);
+            canvas.draw_rect(
+                gfx::Rect::from_xywh(
+                    rect.left + half + CENTER_GAP * 0.5 - 0.5,
+                    rect.top,
+                    1.0,
+                    rect.height(),
+                ),
+                &paint,
+            );
         })
+        // The pair hosts the projected inlays ONCE, above both
+        // panes: the right pane's fold strip lands here and spans
+        // the whole split, gutters included.
+        .overlay_host(crate::markup::INLAY_HOST)
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <SplitDiffView as imba::View>::Command>
+    for SplitDiffViewLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <SplitDiffView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

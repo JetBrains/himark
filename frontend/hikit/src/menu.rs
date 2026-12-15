@@ -1,11 +1,9 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Paint, Size};
 use imba::{
-    constraints::Constraints,
     effect::Effects,
-    leaf::leaf,
+    layout::LayoutExt,
     list::{ListCommand, ListOps, ListSlice, ListView},
     scroll::{ScrollCommand, ScrollView},
     store::Store,
@@ -125,45 +123,33 @@ impl View for MenuView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        use imba::layout::LayoutExt as _;
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, constraints: Constraints| {
-                let chrome = editor::env::Themes::of(store).part(crate::chrome::ComboChrome::KEY);
-                let width = self
-                    .widest(store, ui)
-                    .max(chrome.menu_min_width)
-                    .min(constraints.max.width.max(1.0));
-                let height = (self.len() as f32 * chrome.menu_row_height + 2.0)
-                    .min(constraints.max.height.max(chrome.menu_row_height + 2.0));
-                let mut menu = imba::container::Container::new(arena, Size::new(width, height));
-                let fill = chrome.menu_fill.0;
-                let border = chrome.menu_border.0;
-                menu.place(
-                    0.0,
-                    0.0,
-                    leaf::<MenuCommand>(width, height).paint_instead(
-                        move |_arena, canvas, rect| {
-                            let mut paint = Paint::default();
-                            paint.set_color(fill);
-                            canvas.draw_rect(rect, &paint);
-                            paint.set_stroke(true);
-                            paint.set_stroke_width(1.0);
-                            paint.set_color(border);
-                            canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
-                        },
-                    ),
-                );
-                let rows = imba::layout::Layout::layout(
-                    self.rows
-                        .display(arena, store, ui)
-                        .map_layout(|command| MenuCommand::Rows(Box::new(command))),
-                    arena,
-                    Constraints::tight(Size::new(width - 2.0, height - 2.0)),
-                );
-                menu.place(1.0, 1.0, rows);
-                menu
-            },
-        )
+        {
+            let chrome = editor::env::Themes::of(store).part(crate::chrome::ComboChrome::KEY);
+            let width = self.widest(store, ui).max(chrome.menu_min_width);
+            let height = self.len() as f32 * chrome.menu_row_height + 2.0;
+            let fill = chrome.menu_fill.0;
+            let border = chrome.menu_border.0;
+            // The frame is one pixel inside the menu's own bounds.
+            self.rows
+                .display(arena, store, ui)
+                .map_layout(|command| MenuCommand::Rows(Box::new(command)))
+                .pad(1.0)
+                .backdrop(
+                    move |_arena: &imba::arena::Arena,
+                          canvas: &gfx::Canvas<'_>,
+                          rect: gfx::Rect| {
+                        let mut paint = gfx::Paint::default();
+                        paint.set_color(fill);
+                        canvas.draw_rect(rect, &paint);
+                        paint.set_stroke(true);
+                        paint.set_stroke_width(1.0);
+                        paint.set_color(border);
+                        canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
+                    },
+                )
+                .prefer_width(width)
+                .prefer_height(height)
+        }
     }
 }
 

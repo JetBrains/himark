@@ -13,7 +13,7 @@ use ghostty_sys::{
     GHOSTTY_MOUSE_BUTTON_LEFT, GHOSTTY_MOUSE_BUTTON_MIDDLE, GHOSTTY_MOUSE_BUTTON_RIGHT,
 };
 use imba::event::{Event, EventResult, Key, Modifiers, MouseButton};
-use imba::{arena::Arena, constraints::Constraints, store::Store, ui::UiCtx, View, Widget};
+use imba::{arena::Arena, store::Store, ui::UiCtx, View, Widget};
 
 use crate::vt::{Colors, CursorShape, Frame, Select};
 use crate::{Press, Session, TerminalId, Terminals};
@@ -180,38 +180,72 @@ impl View for TerminalView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let Some(session) = Terminals::session_ref(store, self.terminals, self.id) else {
-                let blank = imba::ThunkBox::new(
-                    arena,
-                    imba::leaf::leaf(constraints.max.width, constraints.max.height),
-                );
-                return blank;
-            };
-            let chrome = editor::env::Themes::of(store).part(crate::chrome::TerminalChrome::KEY);
-            session.set_colors(Colors::from_chrome(&chrome));
-            let fonts = grid_fonts(ui, &chrome);
-            let cell = cell_metrics(&fonts.normal);
-            let fallbacks = ui.env(|| FallbackFaces {
-                by_char: Default::default(),
-            });
-            imba::ThunkBox::new(
+        TerminalViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
+
+/// What [`TerminalView`] displays: its layout at the offered constraints.
+struct TerminalViewLayout<'a> {
+    this: &'a TerminalView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for TerminalViewLayout<'a> {}
+
+impl<'a> TerminalViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <TerminalView as imba::View>::Command> + 'a {
+        let TerminalViewLayout { this, store, ui } = self;
+        let Some(session) = Terminals::session_ref(store, this.terminals, this.id) else {
+            let blank = imba::ThunkBox::new(
                 arena,
-                imba::eager(TerminalWidget {
-                    session,
-                    size: constraints.max,
-                    chrome,
-                    fonts,
-                    cell,
-                    fallbacks,
-                    surface: imba::event::ScrollSurfaceId::keyed(self.id.raw()),
-                }),
-            )
-        })
+                imba::leaf::leaf(constraints.max.width, constraints.max.height),
+            );
+            return blank;
+        };
+        let chrome = editor::env::Themes::of(store).part(crate::chrome::TerminalChrome::KEY);
+        session.set_colors(Colors::from_chrome(&chrome));
+        let fonts = grid_fonts(ui, &chrome);
+        let cell = cell_metrics(&fonts.normal);
+        let fallbacks = ui.env(|| FallbackFaces {
+            by_char: Default::default(),
+        });
+        imba::ThunkBox::new(
+            arena,
+            imba::eager(TerminalWidget {
+                session,
+                size: constraints.max,
+                chrome,
+                fonts,
+                cell,
+                fallbacks,
+                surface: imba::event::ScrollSurfaceId::keyed(this.id.raw()),
+            }),
+        )
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <TerminalView as imba::View>::Command>
+    for TerminalViewLayout<'a>
+{
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <TerminalView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

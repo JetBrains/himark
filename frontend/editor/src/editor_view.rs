@@ -1142,173 +1142,205 @@ impl View for EditorView {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let document = &self.document;
-            let editor_id = self.editor;
-            let gutter = self.gutter_width.max(0.0);
+        EditorViewLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let stripes = self.base.as_ref().map(|(_, id)| *id);
+/// What [`EditorView`] displays: its layout at the offered constraints.
+struct EditorViewLayout<'a> {
+    this: &'a EditorView,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
 
-            let target_width = constraints.max.width - gutter;
-            let softwrap = document.softwrap(editor_id);
-            let core_height = document
-                .content_height(editor_id)
-                .max(constraints.min.height);
+impl<'a> imba::layout::LayoutValue for EditorViewLayout<'a> {}
 
-            let core_size = match softwrap {
-                true => Size::new(
-                    document
-                        .layout_width(editor_id)
-                        .max(constraints.min.width - gutter),
-                    core_height,
-                ),
-                false => Size::new(document.max_width(editor_id).max(target_width), core_height),
-            };
-            let size = match softwrap {
-                true => Size::new(core_size.width + gutter, core_size.height),
-                false => Size::new(gutter + target_width.max(0.0), core_size.height),
-            };
-            let focused = match crate::env::FrameFocus::of(store) {
-                Some(seat) => document.seat_key(editor_id) == Some(seat),
-                None => document.focus(editor_id) == EditorFocus::Text,
-            };
-            lazy(size, move |viewport| {
-                let shared = std::rc::Rc::new(SharedViewport {
-                    document,
-                    editor: editor_id,
-                    theme: crate::env::Themes::of(store),
-                    store,
-                    ui,
-                    number_lines: gutter > 0.0,
-                    stripes,
-                    focused,
-                    cell: std::cell::RefCell::new(None),
-                });
-                let mut root = container(arena, size);
-                if gutter > 0.0 {
-                    root.place(
-                        0.0,
-                        0.0,
-                        imba::eager(EditorGutterView {
-                            shared: shared.clone(),
-                            size: Size::new(gutter, size.height),
-                        }),
-                    );
-                }
+impl<'a> EditorViewLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <EditorView as imba::View>::Command> + 'a {
+        let EditorViewLayout { this, store, ui } = self;
+        let document = &this.document;
+        let editor_id = this.editor;
+        let gutter = this.gutter_width.max(0.0);
 
-                let mut core = container(arena, core_size);
-                core.place(
+        let stripes = this.base.as_ref().map(|(_, id)| *id);
+
+        let target_width = constraints.max.width - gutter;
+        let softwrap = document.softwrap(editor_id);
+        let core_height = document
+            .content_height(editor_id)
+            .max(constraints.min.height);
+
+        let core_size = match softwrap {
+            true => Size::new(
+                document
+                    .layout_width(editor_id)
+                    .max(constraints.min.width - gutter),
+                core_height,
+            ),
+            false => Size::new(document.max_width(editor_id).max(target_width), core_height),
+        };
+        let size = match softwrap {
+            true => Size::new(core_size.width + gutter, core_size.height),
+            false => Size::new(gutter + target_width.max(0.0), core_size.height),
+        };
+        let focused = match crate::env::FrameFocus::of(store) {
+            Some(seat) => document.seat_key(editor_id) == Some(seat),
+            None => document.focus(editor_id) == EditorFocus::Text,
+        };
+        lazy(size, move |viewport| {
+            let shared = std::rc::Rc::new(SharedViewport {
+                document,
+                editor: editor_id,
+                theme: crate::env::Themes::of(store),
+                store,
+                ui,
+                number_lines: gutter > 0.0,
+                stripes,
+                focused,
+                cell: std::cell::RefCell::new(None),
+            });
+            let mut root = container(arena, size);
+            if gutter > 0.0 {
+                root.place(
                     0.0,
                     0.0,
-                    imba::eager(EditorCoreView {
+                    imba::eager(EditorGutterView {
                         shared: shared.clone(),
-                        size: core_size,
-                        surface: imba::event::ScrollSurfaceId::keyed(editor_id.surface_key()),
-                        target_width,
-                        reports_geometry: self.reports_geometry,
-                        location: self.location.as_ref(),
+                        size: Size::new(gutter, size.height),
                     }),
                 );
-                // The frame's viewport, derived once — the gutter and
-                // the core paints reuse this same build.
-                let data = shared.viewport(viewport.top..viewport.bottom);
-                self.place_visible_inlays(editor_id, arena, store, ui, &mut core, &data);
-                // The text origin's horizontal pan: softwrap never
-                // pans; otherwise the core slides left by the clamped
-                // horizontal scroll inside a clipping window. Popups
-                // and overlays anchor from the same origin.
-                let scroll_x = match softwrap {
-                    true => 0.0,
-                    false => document
-                        .scroll_x(editor_id)
-                        .min((core_size.width - target_width).max(0.0)),
-                };
-                match softwrap {
-                    true => root.place(gutter, 0.0, core),
-                    false => {
-                        let mut window =
-                            container(arena, Size::new(target_width.max(0.0), size.height));
-                        window.place(-scroll_x, 0.0, core);
-                        root.place(gutter, 0.0, window);
-                    }
-                }
+            }
 
-                // The find bar pinned over the top of the VISIBLE
-                // viewport — re-placed per realize as the viewport
-                // moves, so it never scrolls away.
-                if let Some(find) = document.find(editor_id) {
-                    root.place(
-                        0.0,
-                        viewport.top,
-                        find.layout(arena, store, ui, size.width)
-                            .map(EditorCommand::Find),
-                    );
+            let mut core = container(arena, core_size);
+            core.place(
+                0.0,
+                0.0,
+                imba::eager(EditorCoreView {
+                    shared: shared.clone(),
+                    size: core_size,
+                    surface: imba::event::ScrollSurfaceId::keyed(editor_id.surface_key()),
+                    target_width,
+                    reports_geometry: this.reports_geometry,
+                    location: this.location.as_ref(),
+                }),
+            );
+            // The frame's viewport, derived once — the gutter and
+            // the core paints reuse this same build.
+            let data = shared.viewport(viewport.top..viewport.bottom);
+            this.place_visible_inlays(editor_id, arena, store, ui, &mut core, &data);
+            // The text origin's horizontal pan: softwrap never
+            // pans; otherwise the core slides left by the clamped
+            // horizontal scroll inside a clipping window. Popups
+            // and overlays anchor from the same origin.
+            let scroll_x = match softwrap {
+                true => 0.0,
+                false => document
+                    .scroll_x(editor_id)
+                    .min((core_size.width - target_width).max(0.0)),
+            };
+            match softwrap {
+                true => root.place(gutter, 0.0, core),
+                false => {
+                    let mut window =
+                        container(arena, Size::new(target_width.max(0.0), size.height));
+                    window.place(-scroll_x, 0.0, core);
+                    root.place(gutter, 0.0, window);
                 }
+            }
 
-                // The postlines stand in the VISIBLE box of the text,
-                // over the core: a horizontal pan moves the text
-                // under them and never moves them out of sight. The
-                // box of this frame bounds a wrapped core too: its
-                // wrap width follows the box one frame late.
-                self.place_postlines(
-                    editor_id,
-                    arena,
-                    store,
-                    ui,
-                    &mut root,
-                    &data,
-                    PostlineBox {
-                        text_left: gutter - scroll_x,
-                        left: gutter,
-                        right: gutter
-                            + match softwrap {
-                                true => core_size.width.min(target_width),
-                                false => target_width,
-                            }
-                            .max(0.0),
-                    },
+            // The find bar pinned over the top of the VISIBLE
+            // viewport — re-placed per realize as the viewport
+            // moves, so it never scrolls away.
+            if let Some(find) = document.find(editor_id) {
+                root.place(
+                    0.0,
+                    viewport.top,
+                    find.layout(arena, store, ui, size.width)
+                        .map(EditorCommand::Find),
                 );
+            }
 
-                let popup_origin = gfx::Point::new(gutter - scroll_x, 0.0);
-                let mut popups = self.assist_overlays(arena, store, ui, popup_origin);
-                popups.extend(crate::popup::projected_overlays(
+            // The postlines stand in the VISIBLE box of the text,
+            // over the core: a horizontal pan moves the text
+            // under them and never moves them out of sight. The
+            // box of this frame bounds a wrapped core too: its
+            // wrap width follows the box one frame late.
+            this.place_postlines(
+                editor_id,
+                arena,
+                store,
+                ui,
+                &mut root,
+                &data,
+                PostlineBox {
+                    text_left: gutter - scroll_x,
+                    left: gutter,
+                    right: gutter
+                        + match softwrap {
+                            true => core_size.width.min(target_width),
+                            false => target_width,
+                        }
+                        .max(0.0),
+                },
+            );
+
+            let popup_origin = gfx::Point::new(gutter - scroll_x, 0.0);
+            let mut popups = this.assist_overlays(arena, store, ui, popup_origin);
+            popups.extend(crate::popup::projected_overlays(
+                &document,
+                editor_id,
+                arena,
+                store,
+                ui,
+                &data,
+                popup_origin,
+            ));
+
+            if gutter > 0.0 {
+                popups.extend(crate::sticky::sticky_overlays(
                     &document,
                     editor_id,
+                    store,
+                    ui,
+                    &crate::env::Themes::of(store),
                     arena,
-                    store,
-                    ui,
-                    &data,
-                    popup_origin,
+                    viewport,
+                    popup_origin.x,
+                    gutter,
+                    size.width,
                 ));
-
-                if gutter > 0.0 {
-                    popups.extend(crate::sticky::sticky_overlays(
-                        &document,
-                        editor_id,
-                        store,
-                        ui,
-                        &crate::env::Themes::of(store),
-                        arena,
-                        viewport,
-                        popup_origin.x,
-                        gutter,
-                        size.width,
-                    ));
-                }
-                EditorChain {
-                    inner: root.realize_into(viewport),
-                    view: self,
-                    theme: crate::env::Themes::of(store),
-                    store,
-                    ui,
-                    popups,
-                }
-            })
+            }
+            EditorChain {
+                inner: root.realize_into(viewport),
+                view: this,
+                theme: crate::env::Themes::of(store),
+                store,
+                ui,
+                popups,
+            }
         })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <EditorView as imba::View>::Command> for EditorViewLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <EditorView as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

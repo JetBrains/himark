@@ -17,7 +17,6 @@ use crate::{
     document::Document,
     document_layout::DocumentLayout,
     editor_view::EditorView,
-    markup::BlockStyle,
     test_document::{
         fenced_code_document, header_marks, hidden_document, list_document, marked_document,
         plain_document,
@@ -1819,11 +1818,7 @@ impl imba::View for FixedInlay {
         _store: &'a imba::store::Store,
         _ui: &'a imba::ui::UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(
-            move |_arena: &'a imba::arena::Arena, _constraints: imba::constraints::Constraints| {
-                imba::leaf::leaf(self.width, self.height)
-            },
-        )
+        imba::layout::fixed(imba::leaf::leaf(self.width, self.height))
     }
 }
 
@@ -6125,23 +6120,18 @@ mod postline {
             _store: &'a imba::store::Store,
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Press> + imba::layout::LayoutValue + 'a {
-            imba::layout::laid(
-                move |_arena: &'a imba::arena::Arena,
-                      constraints: imba::constraints::Constraints| {
-                    imba::thunk_ext::ThunkExt::event(
-                        imba::leaf::leaf::<Press>(
-                            TAG.min(constraints.max.width),
-                            constraints.max.height,
-                        ),
-                        |_arena, event, _size| match event {
-                            imba::event::Event::MouseDown { .. } => {
-                                imba::event::EventResult::command(Press)
-                            }
-                            _ => imba::event::EventResult::Ignored,
-                        },
-                    )
-                },
-            )
+            use imba::layout::LayoutExt as _;
+            imba::layout::Fill::<Press>::new()
+                .on_event(
+                    |_arena: &imba::arena::Arena, event: &imba::event::Event<'_>, _size| match event
+                    {
+                        imba::event::Event::MouseDown { .. } => {
+                            imba::event::EventResult::command(Press)
+                        }
+                        _ => imba::event::EventResult::Ignored,
+                    },
+                )
+                .max_width(TAG)
         }
     }
 

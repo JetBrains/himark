@@ -1,7 +1,6 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
 use hikit::list_keyboard::ListKeyCommand;
 use hikit::list_keyboard::ListKeyboardController;
 use hikit::modal::ModalRequest;
@@ -9,10 +8,8 @@ use hikit::modal::ModalView;
 use himark::app::AppCommand;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     event::{Event, EventResult, Key},
-    layout::{Insets, Layout as _, LayoutExt as _},
-    leaf::leaf,
+    layout::{Insets, LayoutExt as _},
     list::{ListCommand, ListOps, ListSlice, ListView},
     scroll::{ScrollCommand, ScrollView},
     store::Store,
@@ -376,137 +373,116 @@ impl View for PaletteView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            use imba::layout::{fixed, Column};
-            use imba::Thunk as _;
-            let width = constraints.max.width;
-            let themes = ::editor::env::Themes::of(store);
-            let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
-            let chrome = &peeker.palette;
-            let ink = themes.part(::editor::theme::InkChrome::KEY);
-            let loose = Constraints {
-                min: Size::default(),
-                max: Size::new(width, constraints.max.height),
-            };
+        use imba::layout::Column;
+        let themes = ::editor::env::Themes::of(store);
+        let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
+        let chrome = &peeker.palette;
+        let ink = themes.part(::editor::theme::InkChrome::KEY);
 
-            let input_width = (width - 2.0 * chrome.pad_x).max(1.0);
-            let input_height = self.input.content_height().max(1.0);
-            let input = imba::layout::Layout::layout(
-                self.input.display(arena, store, ui),
-                arena,
-                Constraints::tight(Size::new(input_width, input_height)),
-            )
-            .map(PaletteCommand::Input);
+        let input = self
+            .input
+            .display(arena, store, ui)
+            .map_layout(PaletteCommand::Input)
+            .height(self.input.content_height().max(1.0))
+            .fill_width();
 
-            let count = format!("{} of {} commands", self.matches.len(), self.entries.len());
-            let head = Column::new(arena)
-                .child(hikit::ui::text(&hikit::ui::caps(store, ui), "COMMAND"))
-                .child(fixed(input).pad_insets(Insets {
-                    top: chrome.label_gap,
+        let count = format!("{} of {} commands", self.matches.len(), self.entries.len());
+        let head = Column::new(arena)
+            .child(hikit::ui::text(&hikit::ui::caps(store, ui), "COMMAND"))
+            .child(input.pad_insets(Insets {
+                top: chrome.label_gap,
+                ..Default::default()
+            }))
+            .child(
+                hikit::ui::text(&hikit::ui::brief(store, ui), count).pad_insets(Insets {
+                    top: chrome.count_gap,
                     ..Default::default()
-                }))
-                .child(
-                    hikit::ui::text(&hikit::ui::brief(store, ui), count).pad_insets(Insets {
-                        top: chrome.count_gap,
-                        ..Default::default()
-                    }),
-                )
-                .pad_insets(Insets {
-                    left: chrome.pad_x,
-                    right: chrome.pad_x,
-                    top: chrome.pad_top,
-                    bottom: chrome.pad_bottom,
-                })
-                .layout(arena, loose);
-
-            let hint = hikit::ui::brief(store, ui).sized(chrome.footer_size);
-            let foot = sheet::key_hints(
-                arena,
-                &[("↑↓", "move"), ("⏎", "run"), ("esc", "close")],
-                &sheet::mono(ui, chrome.footer_size, ink.ink_2.0),
-                &hint,
-                chrome.footer_gap,
+                }),
             )
             .pad_insets(Insets {
                 left: chrome.pad_x,
                 right: chrome.pad_x,
-                top: chrome.footer_pad_y,
-                bottom: chrome.footer_pad_y,
-            })
-            .layout(arena, loose);
+                top: chrome.pad_top,
+                bottom: chrome.pad_bottom,
+            });
 
-            // The rows take what the bands leave, up to the cap.
-            let pads = chrome.list_pad_top + chrome.list_pad_bottom;
-            let room =
-                constraints.max.height - head.size().height - foot.size().height - 2.0 - pads;
-            let rows: imba::ThunkBox<'a, PaletteCommand> = match self.matches.is_empty() {
-                true => imba::layout::Layout::layout(
-                    hikit::ui::text(
-                        &sheet::styled(ui, &chrome.row, ink.ink_3.0),
-                        "no matching commands",
-                    )
-                    .pad_insets(Insets {
-                        left: chrome.pad_x,
-                        ..Default::default()
-                    })
-                    .align(imba::layout::Alignment::CenterStart)
-                    .sized(width, chrome.row_height),
-                    arena,
-                    loose,
-                ),
-                false => {
-                    let total = self.list.inner().content().total_height();
-                    let height = total
-                        .min(chrome.list_max_height)
-                        .min(room)
-                        .max(chrome.row_height);
-                    imba::ThunkBox::new(
-                        arena,
-                        imba::layout::Layout::layout(
-                            self.list.display(arena, store, ui),
-                            arena,
-                            Constraints::tight(Size::new(width, height)),
-                        )
-                        .map(PaletteCommand::Rows),
-                    )
-                }
-            };
+        let hint = hikit::ui::brief(store, ui).sized(chrome.footer_size);
+        let foot = sheet::key_hints(
+            arena,
+            &[("↑↓", "move"), ("⏎", "run"), ("esc", "close")],
+            &sheet::mono(ui, chrome.footer_size, ink.ink_2.0),
+            &hint,
+            chrome.footer_gap,
+        )
+        .pad_insets(Insets {
+            left: chrome.pad_x,
+            right: chrome.pad_x,
+            top: chrome.footer_pad_y,
+            bottom: chrome.footer_pad_y,
+        });
 
-            let column = Column::new(arena)
-                .child(fixed(head))
-                .child(hikit::ui::rule_h(chrome.rule.0, width))
-                .child(fixed(rows).pad_insets(Insets {
-                    top: chrome.list_pad_top,
-                    bottom: chrome.list_pad_bottom,
+        // The rows take what the bands leave, up to the cap.
+        let empty = self.matches.is_empty();
+        let rows = match empty {
+            true => imba::layout::LayoutBox::new(
+                arena,
+                hikit::ui::text(
+                    &sheet::styled(ui, &chrome.row, ink.ink_3.0),
+                    "no matching commands",
+                )
+                .pad_insets(Insets {
+                    left: chrome.pad_x,
                     ..Default::default()
-                }))
-                .child(hikit::ui::rule_h(chrome.rule.0, width))
-                .child(fixed(foot))
-                .layout(arena, loose);
+                })
+                .align(imba::layout::Alignment::CenterStart)
+                .height(chrome.row_height)
+                .fill_width(),
+            ),
+            false => {
+                let total = self.list.inner().content().total_height();
+                imba::layout::LayoutBox::new(
+                    arena,
+                    self.list
+                        .display(arena, store, ui)
+                        .map_layout(PaletteCommand::Rows)
+                        .prefer_height(total.min(chrome.list_max_height).max(chrome.row_height))
+                        .fill_width(),
+                )
+            }
+        };
+        let rule = || {
+            imba::layout::Fill::<PaletteCommand>::new()
+                .height(1.0)
+                .backdrop(hikit::ui::ground(chrome.rule.0))
+        };
+        let column = Column::new(arena)
+            .child(head)
+            .child(rule())
+            .shrinking(rows.pad_insets(Insets {
+                top: chrome.list_pad_top,
+                bottom: chrome.list_pad_bottom,
+                ..Default::default()
+            }))
+            .child(rule())
+            .child(foot)
+            .loose();
 
-            // Enter-with-nothing and Escape close, wherever the
-            // keyboard stands inside the sheet.
-            let size = column.size();
-            let empty = self.matches.is_empty();
-            let mut sheet = imba::container::container(arena, size);
-            sheet.place_boxed(0.0, 0.0, column);
-            sheet.place(
-                0.0,
-                0.0,
-                leaf::<PaletteCommand>(size.width, size.height).event(
-                    move |_arena, event, _size| match event {
-                        Event::KeyDown {
-                            key: Key::Enter, ..
-                        } if empty => EventResult::command(PaletteCommand::Close),
-                        Event::KeyDown {
-                            key: Key::Escape, ..
-                        } => EventResult::command(PaletteCommand::Close),
-                        _ => EventResult::Ignored,
-                    },
-                ),
-            );
-            sheet
-        })
+        // Enter-with-nothing and Escape close, wherever the
+        // keyboard stands inside the sheet: the key table lies over
+        // the column and hears the keys first.
+        imba::layout::ZBox::new(arena)
+            .child(column)
+            .child_match_parent(imba::layout::Fill::<PaletteCommand>::new().on_event(
+                move |_arena: &Arena, event: &Event<'_>, _size| match event {
+                    Event::KeyDown {
+                        key: Key::Enter, ..
+                    } if empty => EventResult::command(PaletteCommand::Close),
+                    Event::KeyDown {
+                        key: Key::Escape, ..
+                    } => EventResult::command(PaletteCommand::Close),
+                    _ => EventResult::Ignored,
+                },
+            ))
     }
 }
 

@@ -23,7 +23,6 @@ use hikit::tree_item::{TreeItemCommand, TreeLabelCommand};
 use hikit::ui::TextStyle;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
     effect::Effects,
     event::{Event, EventResult},
     layout::{Alignment, Column, Insets, Layout, LayoutExt as _, Row},
@@ -301,20 +300,20 @@ impl View for DockRow {
 
     fn display<'a>(
         &'a self,
-        _arena: &'a Arena,
+        arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |arena: &'a Arena, constraints: Constraints| {
+        {
             let kind = self.key.kind();
             if *kind == ResourceType::new(GRAPH_KIND) {
-                return Layout::layout(self.branch_line(arena, store, ui), arena, constraints);
+                imba::layout::LayoutBox::new(arena, self.branch_line(arena, store, ui))
+            } else if *kind == ResourceType::new(COMMIT_KIND) {
+                imba::layout::LayoutBox::new(arena, self.commit_row(arena, store, ui))
+            } else {
+                imba::layout::LayoutBox::new(arena, self.hung(arena, store, ui))
             }
-            if *kind == ResourceType::new(COMMIT_KIND) {
-                return Layout::layout(self.commit_row(arena, store, ui), arena, constraints);
-            }
-            Layout::layout(self.hung(arena, store, ui), arena, constraints)
-        })
+        }
     }
 }
 

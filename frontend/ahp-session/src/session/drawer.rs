@@ -815,148 +815,180 @@ impl View for AgentsPanel {
 
     fn display<'a>(
         &'a self,
-        arena: &'a Arena,
+        _arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let size = constraints.max;
-            let mut overlay = container(arena, size);
+        AgentsPanelLayout {
+            this: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            // The panel's FLOOR and its width belong to the window
-            // slot that stands this view up (`hikit::modal::Paneled`)
-            // — a mounted host draws its own island. The drawer draws
-            // its own HEAD: the column header every column wears —
-            // the name, the host count, the "Add host" word.
-            let themes = ::editor::env::Themes::of(store);
-            let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
-            let ink = themes.part(::editor::theme::InkChrome::KEY);
-            let host_count = Agents::list(store).len();
-            let header = hikit::header::ColumnHeader::new(arena, store, ui, chrome.inset)
-                .title("Sessions")
-                .subtitle(match host_count {
-                    1 => "1 host".to_owned(),
-                    count => format!("{count} hosts"),
-                })
-                .button("Add host", || AgentsCommand::AddHost);
-            let head_height = header.band_height();
-            let head = imba::layout::Layout::layout(
-                header,
+/// What [`AgentsPanel`] displays: its layout at the offered constraints.
+struct AgentsPanelLayout<'a> {
+    this: &'a AgentsPanel,
+    store: &'a imba::store::Store,
+    ui: &'a imba::ui::UiCtx,
+}
+
+impl<'a> imba::layout::LayoutValue for AgentsPanelLayout<'a> {}
+
+impl<'a> AgentsPanelLayout<'a> {
+    fn lay(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> impl imba::Thunk<'a, <AgentsPanel as imba::View>::Command> + 'a {
+        let AgentsPanelLayout { this, store, ui } = self;
+        let size = constraints.max;
+        let mut overlay = container(arena, size);
+
+        // The panel's FLOOR and its width belong to the window
+        // slot that stands this view up (`hikit::modal::Paneled`)
+        // — a mounted host draws its own island. The drawer draws
+        // its own HEAD: the column header every column wears —
+        // the name, the host count, the "Add host" word.
+        let themes = ::editor::env::Themes::of(store);
+        let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
+        let ink = themes.part(::editor::theme::InkChrome::KEY);
+        let host_count = Agents::list(store).len();
+        let header = hikit::header::ColumnHeader::new(arena, store, ui, chrome.inset)
+            .title("Sessions")
+            .subtitle(match host_count {
+                1 => "1 host".to_owned(),
+                count => format!("{count} hosts"),
+            })
+            .button("Add host", || AgentsCommand::AddHost);
+        let head_height = header.band_height();
+        let head = imba::layout::Layout::layout(
+            header,
+            arena,
+            Constraints::tight(Size::new(size.width, head_height)),
+        );
+
+        // The tailnet's progress, while a node is on its way.
+        let status = this.tailnet_word(store).map(|word| {
+            let style = hikit::ui::brief(store, ui).sized(chrome.status_size);
+            imba::layout::Layout::layout(
+                hikit::ui::text(&style, word)
+                    .align(imba::layout::Alignment::CenterStart)
+                    .sized(
+                        (size.width - 2.0 * chrome.inset).max(1.0),
+                        chrome.status_line,
+                    )
+                    .pad_insets(imba::layout::Insets {
+                        left: chrome.inset,
+                        ..Default::default()
+                    }),
                 arena,
-                Constraints::tight(Size::new(size.width, head_height)),
-            );
-
-            // The tailnet's progress, while a node is on its way.
-            let status = self.tailnet_word(store).map(|word| {
-                let style = hikit::ui::brief(store, ui).sized(chrome.status_size);
-                imba::layout::Layout::layout(
-                    hikit::ui::text(&style, word)
-                        .align(imba::layout::Alignment::CenterStart)
-                        .sized(
-                            (size.width - 2.0 * chrome.inset).max(1.0),
-                            chrome.status_line,
-                        )
-                        .pad_insets(imba::layout::Insets {
-                            left: chrome.inset,
-                            ..Default::default()
-                        }),
-                    arena,
-                    Constraints::tight(Size::new(size.width, chrome.status_line)).loosen(),
-                )
-            });
-            let status_height = status.as_ref().map_or(0.0, |_| chrome.status_line);
-            let rows_top = head_height + status_height;
-
-            let mut panel = container(arena, size);
-            let adding_height = self.adding_height(store);
-            let rows = imba::layout::Layout::layout(
-                self.list.display(arena, store, ui),
-                arena,
-                Constraints::tight(Size::new(
-                    size.width,
-                    (size.height - rows_top - adding_height).max(1.0),
-                )),
+                Constraints::tight(Size::new(size.width, chrome.status_line)).loosen(),
             )
-            .map(AgentsCommand::Rows);
-            panel.place_boxed(0.0, 0.0, head);
-            if let Some(status) = status {
-                panel.place_boxed(0.0, head_height, status);
+        });
+        let status_height = status.as_ref().map_or(0.0, |_| chrome.status_line);
+        let rows_top = head_height + status_height;
+
+        let mut panel = container(arena, size);
+        let adding_height = this.adding_height(store);
+        let rows = imba::layout::Layout::layout(
+            this.list.display(arena, store, ui),
+            arena,
+            Constraints::tight(Size::new(
+                size.width,
+                (size.height - rows_top - adding_height).max(1.0),
+            )),
+        )
+        .map(AgentsCommand::Rows);
+        panel.place_boxed(0.0, 0.0, head);
+        if let Some(status) = status {
+            panel.place_boxed(0.0, head_height, status);
+        }
+        panel.place(0.0, rows_top, rows);
+        match &this.adding {
+            Some(Adding::Url(input)) => {
+                panel.place(
+                    0.0,
+                    size.height - adding_height,
+                    this.add_host_field(arena, store, ui, input, size.width),
+                );
             }
-            panel.place(0.0, rows_top, rows);
-            match &self.adding {
-                Some(Adding::Url(input)) => {
-                    panel.place(
-                        0.0,
-                        size.height - adding_height,
-                        self.add_host_field(arena, store, ui, input, size.width),
-                    );
-                }
-                Some(Adding::Menu(menu)) => {
-                    // A press anywhere else closes the menu; the menu
-                    // itself stands under the header's trailing word.
-                    let catcher = leaf::<AgentsCommand>(size.width, size.height).event(
-                        |_arena, event, _size| match event {
+            Some(Adding::Menu(menu)) => {
+                // A press anywhere else closes the menu; the menu
+                // itself stands under the header's trailing word.
+                let catcher =
+                    leaf::<AgentsCommand>(size.width, size.height).event(|_arena, event, _size| {
+                        match event {
                             Event::MouseDown { .. } => {
                                 EventResult::command(AgentsCommand::CancelAddHost)
                             }
                             _ => EventResult::Ignored,
-                        },
-                    );
-                    panel.place(0.0, 0.0, catcher);
-                    let combo = themes.part(hikit::chrome::ComboChrome::KEY);
-                    let width = menu
-                        .widest(store, ui)
-                        .max(combo.menu_min_width)
-                        .min((size.width - 2.0 * chrome.inset).max(1.0));
-                    let height = menu.len() as f32 * combo.menu_row_height + 2.0;
-                    let menu = imba::layout::Layout::layout(
-                        menu.display(arena, store, ui),
-                        arena,
-                        Constraints::tight(Size::new(width, height)),
-                    )
-                    .map(AgentsCommand::AddHostMenu);
-                    panel.place(size.width - chrome.inset - width, head_height, menu);
-                }
-                None => {}
+                        }
+                    });
+                panel.place(0.0, 0.0, catcher);
+                let combo = themes.part(hikit::chrome::ComboChrome::KEY);
+                let width = menu
+                    .widest(store, ui)
+                    .max(combo.menu_min_width)
+                    .min((size.width - 2.0 * chrome.inset).max(1.0));
+                let height = menu.len() as f32 * combo.menu_row_height + 2.0;
+                let menu = imba::layout::Layout::layout(
+                    menu.display(arena, store, ui),
+                    arena,
+                    Constraints::tight(Size::new(width, height)),
+                )
+                .map(AgentsCommand::AddHostMenu);
+                panel.place(size.width - chrome.inset - width, head_height, menu);
             }
-            let _ = ink;
+            None => {}
+        }
+        let _ = ink;
 
-            overlay.place(0.0, 0.0, panel);
+        overlay.place(0.0, 0.0, panel);
 
-            // The key table lives in the controller's own overlay;
-            // the surface keeps its add-host modes and dismissal.
-            let adding = self.adding.is_some();
-            let url_field = matches!(self.adding, Some(Adding::Url(_)));
-            let searching = self.list.searching();
-            let keymap = leaf::<AgentsCommand>(size.width, size.height).event(
-                move |_arena, event, _size| {
-                    if adding {
-                        return match event {
-                            Event::KeyDown {
-                                key: InputKey::Enter,
-                                ..
-                            } if url_field => EventResult::command(AgentsCommand::SubmitAddHost),
-                            Event::KeyDown {
-                                key: InputKey::Escape,
-                                ..
-                            } => EventResult::command(AgentsCommand::CancelAddHost),
-                            _ => EventResult::Ignored,
-                        };
-                    }
-                    match event {
+        // The key table lives in the controller's own overlay;
+        // the surface keeps its add-host modes and dismissal.
+        let adding = this.adding.is_some();
+        let url_field = matches!(this.adding, Some(Adding::Url(_)));
+        let searching = this.list.searching();
+        let keymap =
+            leaf::<AgentsCommand>(size.width, size.height).event(move |_arena, event, _size| {
+                if adding {
+                    return match event {
+                        Event::KeyDown {
+                            key: InputKey::Enter,
+                            ..
+                        } if url_field => EventResult::command(AgentsCommand::SubmitAddHost),
                         Event::KeyDown {
                             key: InputKey::Escape,
                             ..
-                        } if !searching => EventResult::command(AgentsCommand::Dismiss),
+                        } => EventResult::command(AgentsCommand::CancelAddHost),
                         _ => EventResult::Ignored,
-                    }
-                },
-            );
-            overlay.place(0.0, 0.0, keymap);
+                    };
+                }
+                match event {
+                    Event::KeyDown {
+                        key: InputKey::Escape,
+                        ..
+                    } if !searching => EventResult::command(AgentsCommand::Dismiss),
+                    _ => EventResult::Ignored,
+                }
+            });
+        overlay.place(0.0, 0.0, keymap);
 
-            let boot = self.seen != Some(super::state::Hosts::generation(store));
-            overlay.wrap(move |inner| BootShell { inner, boot })
-        })
+        let boot = this.seen != Some(super::state::Hosts::generation(store));
+        overlay.wrap(move |inner| BootShell { inner, boot })
+    }
+}
+
+impl<'a> imba::layout::Layout<'a, <AgentsPanel as imba::View>::Command> for AgentsPanelLayout<'a> {
+    fn layout(
+        self,
+        arena: &'a imba::arena::Arena,
+        constraints: imba::constraints::Constraints,
+    ) -> imba::ThunkBox<'a, <AgentsPanel as imba::View>::Command> {
+        imba::ThunkBox::new(arena, self.lay(arena, constraints))
     }
 }
 

@@ -2012,99 +2012,130 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            // A panning scroll does not constrain the width: the list
-            // is then as wide as its widest row, and never narrower
-            // than the viewport.
-            let panned = constraints.open_width();
-            let width = match panned {
-                true => self.widest_row().max(constraints.min.width),
-                false => constraints.max.width,
-            };
-            self.laid_width
-                .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            self.panned
-                .store(panned, std::sync::atomic::Ordering::Relaxed);
+        ListLayout {
+            list: self,
+            store,
+            ui,
+        }
+    }
+}
 
-            let rect_of = |key: &K| -> Option<Rect> {
-                let index = self.own_row_index(key)?;
-                let mut cursor = self.items.cursor();
-                if !cursor.seek_to_index(index as u32) {
-                    return None;
+/// The list at the offered width (or, under a panning scroll, at its
+/// widest row) and the total height of its rows.
+struct ListLayout<'a, T: Clone, K: Clone + Eq + Hash> {
+    list: &'a ListView<T, K>,
+    store: &'a Store,
+    ui: &'a UiCtx,
+}
+
+impl<T: Clone, K: Clone + Eq + Hash> crate::layout::LayoutValue for ListLayout<'_, T, K> {}
+
+impl<'a, T, K> crate::layout::Layout<'a, ListCommand<T::Command>> for ListLayout<'a, T, K>
+where
+    T: View + Clone,
+    T::Command: Send + 'static,
+    K: Clone + Eq + Hash + Send + Sync + 'static,
+{
+    fn layout(
+        self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> crate::ThunkBox<'a, ListCommand<T::Command>> {
+        let ListLayout { list, store, ui } = self;
+        // A panning scroll does not constrain the width: the list
+        // is then as wide as its widest row, and never narrower
+        // than the viewport.
+        let panned = constraints.open_width();
+        let width = match panned {
+            true => list.widest_row().max(constraints.min.width),
+            false => constraints.max.width,
+        };
+        list.laid_width
+            .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        list.panned
+            .store(panned, std::sync::atomic::Ordering::Relaxed);
+
+        let rect_of = |key: &K| -> Option<Rect> {
+            let index = list.own_row_index(key)?;
+            let mut cursor = list.items.cursor();
+            if !cursor.seek_to_index(index as u32) {
+                return None;
+            }
+            let top = cursor.position().metric_at(ROW_PX) as f32;
+            let height = cursor.element_metrics().metric_at(ROW_PX) as f32;
+            Some(Rect::from_xywh(0.0, top, width.max(1.0), height))
+        };
+        // The armed keyed reveal outranks the selection's: it is
+        // explicit navigation. A key that left the list resolves
+        // to a `Revealed` round trip that disarms it. The TAIL
+        // ask fills remaining silence: the bottom edge, resolved
+        // against the LIVE total, riding Jump so the follow (and
+        // a fresh view's first landing) never glides.
+        let total = list.items.metrics().metric_at(ROW_PX) as f32;
+        let (reveal, reveal_lost) = match &list.row_reveal {
+            Some((key, placement)) => match rect_of(key) {
+                Some(rect) => {
+                    if std::env::var_os("HIMARK_TRACE_REVEAL").is_some() {
+                        eprintln!("[reveal] list realize: armed row resolves to {rect:?}");
+                    }
+                    (Some((rect, *placement, crate::event::Motion::Auto)), false)
                 }
-                let top = cursor.position().metric_at(ROW_PX) as f32;
-                let height = cursor.element_metrics().metric_at(ROW_PX) as f32;
-                Some(Rect::from_xywh(0.0, top, width.max(1.0), height))
-            };
-            // The armed keyed reveal outranks the selection's: it is
-            // explicit navigation. A key that left the list resolves
-            // to a `Revealed` round trip that disarms it. The TAIL
-            // ask fills remaining silence: the bottom edge, resolved
-            // against the LIVE total, riding Jump so the follow (and
-            // a fresh view's first landing) never glides.
-            let total = self.items.metrics().metric_at(ROW_PX) as f32;
-            let (reveal, reveal_lost) = match &self.row_reveal {
-                Some((key, placement)) => match rect_of(key) {
-                    Some(rect) => {
-                        if std::env::var_os("HIMARK_TRACE_REVEAL").is_some() {
-                            eprintln!("[reveal] list realize: armed row resolves to {rect:?}");
-                        }
-                        (Some((rect, *placement, crate::event::Motion::Auto)), false)
+                None => {
+                    if std::env::var_os("HIMARK_TRACE_REVEAL").is_some() {
+                        eprintln!("[reveal] list realize: armed row NOT IN LIST (lost)");
                     }
-                    None => {
-                        if std::env::var_os("HIMARK_TRACE_REVEAL").is_some() {
-                            eprintln!("[reveal] list realize: armed row NOT IN LIST (lost)");
-                        }
-                        (None, true)
-                    }
-                },
-                None => (
-                    self.selection
-                        .as_ref()
-                        .filter(|selection| selection.reveal)
-                        .and_then(|selection| rect_of(selection.cursor.as_ref()?))
-                        .map(|rect| {
-                            (
-                                rect,
-                                crate::event::Placement::EnsureVisible,
-                                crate::event::Motion::Auto,
-                            )
-                        }),
-                    false,
-                ),
-            };
-            // The follow mode's standing ask: a 2px strip above the
-            // very edge (the satisfaction check tolerates fractional
-            // scroller landings), resolved against the LIVE total on
-            // every realize.
-            let tail_ask = self
-                .tail_reveal
-                .then(|| Rect::from_xywh(0.0, (total - 2.0).max(0.0), width.max(1.0), 1.0));
+                    (None, true)
+                }
+            },
+            None => (
+                list.selection
+                    .as_ref()
+                    .filter(|selection| selection.reveal)
+                    .and_then(|selection| rect_of(selection.cursor.as_ref()?))
+                    .map(|rect| {
+                        (
+                            rect,
+                            crate::event::Placement::EnsureVisible,
+                            crate::event::Motion::Auto,
+                        )
+                    }),
+                false,
+            ),
+        };
+        // The follow mode's standing ask: a 2px strip above the
+        // very edge (the satisfaction check tolerates fractional
+        // scroller landings), resolved against the LIVE total on
+        // every realize.
+        let tail_ask = list
+            .tail_reveal
+            .then(|| Rect::from_xywh(0.0, (total - 2.0).max(0.0), width.max(1.0), 1.0));
+        crate::ThunkBox::new(
+            arena,
             ListWidget {
-                items: &self.items,
-                structure: &self.structure,
-                selectable: self.selection.is_some(),
-                selection: self.selection.as_ref(),
-                matches: &self.matches,
-                settle_to: self.settle_to,
-                viewport_top: self.viewport_top,
+                items: &list.items,
+                structure: &list.structure,
+                selectable: list.selection.is_some(),
+                selection: list.selection.as_ref(),
+                matches: &list.matches,
+                settle_to: list.settle_to,
+                viewport_top: list.viewport_top,
                 reveal,
                 reveal_lost,
                 tail_ask,
-                reveal_stall: self.reveal_stall,
-                animations: &self.animations,
-                separators: self.separators,
-                sticky: self.sticky.as_ref().map(|source| source(store)),
+                reveal_stall: list.reveal_stall,
+                animations: &list.animations,
+                separators: list.separators,
+                sticky: list.sticky.as_ref().map(|source| source(store)),
                 store,
                 ui,
                 child_constraints: Constraints {
                     min: Size::default(),
                     max: Size::new(width, f32::MAX),
                 },
-                size: Size::new(width, self.items.metrics().metric_at(ROW_PX) as f32),
-                focused: self.focused,
-            }
-        })
+                size: Size::new(width, list.items.metrics().metric_at(ROW_PX) as f32),
+                focused: list.focused,
+            },
+        )
     }
 }
 

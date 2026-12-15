@@ -1,16 +1,13 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
 use imba::{
     arena::Arena,
-    constraints::Constraints,
-    container::container,
     effect::Effects,
     list::{ListCommand, ListView},
     store::Store,
     ui::UiCtx,
-    Thunk, View,
+    View,
 };
 
 use crate::cell::{Cell, CellCommand, CellKind, DiffHeader, LineRole};
@@ -176,22 +173,14 @@ impl View for TurnView {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let width = constraints.max.width.max(1.0);
-            let content_width = Self::content_width(width);
-            let inner = imba::layout::Layout::layout(
-                self.cells.display(arena, store, ui),
-                arena,
-                Constraints {
-                    min: Size::new(content_width, 0.0),
-                    max: Size::new(content_width, f32::MAX),
-                },
-            );
-            let height = inner.size().height;
-            let mut row = container(arena, Size::new(width, height));
-            row.place(((width - content_width) / 2.0).max(0.0), 0.0, inner);
-            row
-        })
+        {
+            use imba::layout::LayoutExt as _;
+            // The cells take the whole width and their own height.
+            self.cells
+                .display(arena, store, ui)
+                .fill_width()
+                .open_height()
+        }
     }
 }
 

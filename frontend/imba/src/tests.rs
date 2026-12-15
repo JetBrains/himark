@@ -230,9 +230,7 @@ impl View for FixedContent {
         _store: &'a Store,
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
-            crate::eager(FixedWidget { size: self.size })
-        })
+        crate::layout::fixed(crate::eager(FixedWidget { size: self.size }))
     }
 }
 
@@ -345,7 +343,7 @@ impl View for PanContent {
         _store: &'a Store,
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, f32> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
+        crate::layout::fixed({
             crate::eager(PanWidget {
                 surface: self.surface,
                 height: 500.0,
@@ -469,9 +467,7 @@ fn a_fitted_view_never_claims() {
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, f32> + crate::layout::LayoutValue + 'a {
-            crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
-                crate::leaf::leaf(100.0, 50.0)
-            })
+            crate::layout::fixed(crate::leaf::leaf(100.0, 50.0))
         }
     }
     let view = ScrollView::new(Short);
@@ -713,7 +709,7 @@ fn boxed_dyn_view_routes_commands_back_to_the_typed_view() {
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a
         {
-            crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
+            crate::layout::fixed({
                 leaf(10.0, 10.0).event(|_, event, _| match event {
                     Event::MouseDown { .. } => EventResult::command(CounterCommand::Add(2)),
                     _ => EventResult::Ignored,
@@ -1018,12 +1014,9 @@ impl View for Row {
         _store: &'a Store,
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let _ = constraints;
-            crate::eager(RowWidget {
-                height: self.height,
-            })
-        })
+        crate::layout::fixed(crate::eager(RowWidget {
+            height: self.height,
+        }))
     }
 
     fn focus_data<'w>(

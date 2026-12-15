@@ -407,6 +407,12 @@ impl Hairline {
         self
     }
 
+    /// The rules as a painter — for `LayoutExt::backdrop` and
+    /// `LayoutExt::paint_above`.
+    pub fn painter(self) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
+        move |_arena, canvas, rect| self.paint(canvas, rect)
+    }
+
     /// The DECORATOR: the rules take the widget they decorate and
     /// paint under it, along the inner's laid edges.
     pub fn wrap<'a, Command: 'a>(

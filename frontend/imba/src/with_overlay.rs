@@ -195,48 +195,45 @@ where
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a {
-        crate::layout::laid(move |_arena: &'a Arena, constraints: Constraints| {
-            let inner = crate::layout::Layout::layout(
-                self.view.display(arena, store, ui),
-                arena,
-                constraints,
-            )
-            .map(WithOverlayCommand::Host);
-            let Some(overlay) = &self.overlay else {
-                return ThunkBox::new(arena, inner);
-            };
-            let placement = self.placement;
-            let backdrop = self.backdrop;
-            ThunkBox::new(
-                arena,
-                inner.overlay(crate::overlay::WINDOW, move |host: Size, anchor: Rect| {
-                    let content = ThunkBox::new(
+        use crate::layout::{LayoutBox, LayoutExt as _};
+        let inner = self
+            .view
+            .display(arena, store, ui)
+            .map_layout(WithOverlayCommand::Host);
+        let Some(overlay) = &self.overlay else {
+            return LayoutBox::new(arena, inner);
+        };
+        let placement = self.placement;
+        let backdrop = self.backdrop;
+        LayoutBox::new(
+            arena,
+            inner.overlay(crate::overlay::WINDOW, move |host: Size, anchor: Rect| {
+                let content = ThunkBox::new(
+                    arena,
+                    crate::layout::Layout::layout(
+                        overlay.display(arena, store, ui),
                         arena,
-                        crate::layout::Layout::layout(
-                            overlay.display(arena, store, ui),
-                            arena,
-                            Constraints::tight(host).loosen(),
-                        )
-                        .map(WithOverlayCommand::Overlay),
+                        Constraints::tight(host).loosen(),
+                    )
+                    .map(WithOverlayCommand::Overlay),
+                );
+                let origin = placement.origin(host, anchor, content.size());
+                let mut placed = Vec::with_capacity(2);
+                if backdrop {
+                    let veil = leaf::<Self::Command>(host.width, host.height).event(
+                        |_arena, event, _size| match event {
+                            Event::MouseDown { .. } => {
+                                EventResult::command(WithOverlayCommand::Dismiss)
+                            }
+                            _ => EventResult::Ignored,
+                        },
                     );
-                    let origin = placement.origin(host, anchor, content.size());
-                    let mut placed = Vec::with_capacity(2);
-                    if backdrop {
-                        let veil = leaf::<Self::Command>(host.width, host.height).event(
-                            |_arena, event, _size| match event {
-                                Event::MouseDown { .. } => {
-                                    EventResult::command(WithOverlayCommand::Dismiss)
-                                }
-                                _ => EventResult::Ignored,
-                            },
-                        );
-                        placed.push((Point::new(0.0, 0.0), ThunkBox::new(arena, veil)));
-                    }
-                    placed.push((origin, content));
-                    placed
-                }),
-            )
-        })
+                    placed.push((Point::new(0.0, 0.0), ThunkBox::new(arena, veil)));
+                }
+                placed.push((origin, content));
+                placed
+            }),
+        )
     }
 }
 
@@ -289,9 +286,7 @@ mod tests {
             _ui: &'a UiCtx,
         ) -> impl crate::layout::Layout<'a, u32> + crate::layout::LayoutValue + 'a {
             let (width, height) = (self.0, self.1);
-            crate::layout::laid(move |_arena: &'a Arena, _constraints: Constraints| {
-                leaf(width, height)
-            })
+            crate::layout::fixed(leaf(width, height))
         }
     }
 

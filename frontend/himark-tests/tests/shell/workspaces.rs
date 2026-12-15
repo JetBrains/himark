@@ -144,15 +144,7 @@ fn switching_dismisses_the_overlays_first() {
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, std::convert::Infallible> + imba::layout::LayoutValue + 'a
         {
-            imba::layout::laid(
-                move |_arena: &'a imba::arena::Arena,
-                      constraints: imba::constraints::Constraints| {
-                    imba::leaf::leaf::<std::convert::Infallible>(
-                        constraints.max.width,
-                        constraints.max.height,
-                    )
-                },
-            )
+            imba::layout::Fill::<std::convert::Infallible>::new()
         }
     }
     impl hikit::modal::ModalView for NullModal {
