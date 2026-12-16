@@ -65,5 +65,31 @@
   Open: the horizontal bar takes no press, a reveal does not pan, the search pill stands at the content edge.
   Tests: `the_list_answers_its_widest_row_when_nothing_limits_the_width`,
   `a_panning_scroll_moves_sideways_by_the_extent_of_the_list`, `the_tree_pans_to_a_name_wider_than_the_dock`.
-- [ ] on linux chat send should be ctrl-enter, not cmd-enter
+- [x] on linux chat send should be ctrl-enter, not cmd-enter
+  The chat, the commit box and the folder picker asked for the command key. They now ask for the confirm
+  modifier of the platform (`Modifiers::confirms`): command on Apple hosts and the web, control elsewhere.
+  The hint beside the button follows. Not verified on Linux yet.
 - [x] diagnostics in editor just show squiggles now. let's follow Xcode and show the error message in something I would call a "Postline". it is aligned to the right of the code line, occupying whatever space is available. clicking on it shows a popup from it, with a full error text, disappearing on click-away, similar to completion popup. They are twins of inlays, they can never impact the layout rope, another option in Markup probably, they may contain arbitrary Views.  
+- [ ] browser does not reconnect to tailnet after sleep, iOS too. 
+- [ ] push notifications design. agent questions and turns should ping user whenever they are. I have no idea how to do that yet
+  Not fixed: no cause found, and a sleep of a browser or a phone cannot be reproduced on this machine.
+  Read so far: the desktop app redials a tailnet host every 15 s after a sleep and gets through (app log).
+  iOS kicks the node on each foregrounding (`himark_tailnet_resume`). The web build has no wake signal at all,
+  and its node is ephemeral: after a long sleep the tailnet drops it, the node asks for a login, and the page
+  opens the login URL with `window.open` outside a user gesture, which a browser blocks.
+  Needed: the browser console and the iOS log after a wake.
+- [x] git log is yet again stale after commit and does not seem to update
+  The host was right: it sent the new commit 90 ms after the commit (app log). Each session keeps its own
+  history, and two sessions on one folder read one channel over one connection. The wire kept one queue for
+  the channel, so each update reached one session only; the Changes dock had the same fault. A session that
+  closed a commit's files also closed the channel for the others. Each reader now has its own tap on the
+  channel (`TapId`), and the channel closes with its last tap.
+  Tests: `two_sessions_on_one_folder_both_follow_a_commit`, `every_tap_of_a_feed_hears_every_action`.
+- [x] font in terminal on linux is off
+  None of the families of the theme is a system font on Linux, and the generic name "monospace" was not
+  understood, so the grid got the proportional default of the platform. A generic name now resolves to the
+  system's family for it, and a terminal that finds no family uses the JetBrains Mono of the binary.
+  Not verified on Linux yet. Test: `the_grid_is_monospace_when_the_system_has_none_of_the_theme_families`.
+- [x] push notifications design. agent questions and turns should ping user whenever they are. I have no idea how to do that yet. 
+  Written: `docs/push-notifications.md`. Nothing is built.
+- [ ] tab symbol is rendered as box
