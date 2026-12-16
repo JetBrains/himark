@@ -45,6 +45,18 @@ pub fn code_typeface() -> Typeface {
         .clone()
 }
 
+static CODE_CUTS: OnceLock<[Typeface; 4]> = OnceLock::new();
+
+/// The code face's four cuts: regular, bold, italic, bold italic.
+pub fn code_typeface_cuts() -> [Typeface; 4] {
+    CODE_CUTS
+        .get_or_init(|| {
+            JETBRAINS_MONO
+                .map(|cut| Typeface::from_bytes(cut, 0).expect("embedded JetBrains Mono loads"))
+        })
+        .clone()
+}
+
 /// The CHROME FONT ships in the binary too: Bricolage Grotesque, one
 /// variable family (opsz · wdth · wght) for every chrome size — the
 /// typographic redesign's whole UI voice (docs/Design.md). Both text

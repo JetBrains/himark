@@ -434,10 +434,22 @@ fn typeface_of(system: &mut System, font: &fontique::FontInfo) -> Option<Typefac
 }
 
 /// The system face for `family` nearest `style` — what
-/// `FontMgr::matchFamilyStyle` answered.
+/// `FontMgr::matchFamilyStyle` answered. A generic name ("monospace",
+/// "sans-serif", "serif", "system-ui") is the first family that the
+/// platform lists for it.
 pub fn match_family_style(family: &str, style: FontStyle) -> Option<Typeface> {
     let mut system = system().lock().expect("the system font collection");
-    let id = system.collection.family_id(family)?;
+    let generic = match family {
+        "monospace" => Some(fontique::GenericFamily::Monospace),
+        "sans-serif" => Some(fontique::GenericFamily::SansSerif),
+        "serif" => Some(fontique::GenericFamily::Serif),
+        "system-ui" => Some(fontique::GenericFamily::SystemUi),
+        _ => None,
+    };
+    let id = match generic {
+        Some(generic) => system.collection.generic_families(generic).next()?,
+        None => system.collection.family_id(family)?,
+    };
     let info = system.collection.family(id)?;
     let font = info
         .match_font(

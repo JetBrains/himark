@@ -377,13 +377,32 @@ impl FallbackFaces {
 fn grid_fonts(ui: &UiCtx, chrome: &crate::chrome::TerminalChrome) -> GridFonts {
     let states = chrome.font_families.clone();
     let faces = ui.env(|| {
-        let style = |style: gfx::FontStyle| editor::env::ui_typeface(ui, &states, style);
-        let normal = style(gfx::FontStyle::normal()).expect("a monospace typeface");
-        TerminalTypefaces {
-            bold: style(gfx::FontStyle::bold()).unwrap_or_else(|| normal.clone()),
-            italic: style(gfx::FontStyle::italic()).unwrap_or_else(|| normal.clone()),
-            bold_italic: style(gfx::FontStyle::bold_italic()).unwrap_or_else(|| normal.clone()),
-            normal,
+        // The first family of the theme that the system has. A grid
+        // needs a monospace face: when the system has none of them,
+        // the code face of the binary stands in, never the platform's
+        // proportional default.
+        let style = |style: gfx::FontStyle| {
+            states
+                .iter()
+                .find_map(|family| gfx::font::match_family_style(family, style))
+        };
+        match style(gfx::FontStyle::normal()) {
+            Some(normal) => TerminalTypefaces {
+                bold: style(gfx::FontStyle::bold()).unwrap_or_else(|| normal.clone()),
+                italic: style(gfx::FontStyle::italic()).unwrap_or_else(|| normal.clone()),
+                bold_italic: style(gfx::FontStyle::bold_italic()).unwrap_or_else(|| normal.clone()),
+                normal,
+            },
+            None => {
+                let [normal, bold, italic, bold_italic] =
+                    editor::embedded_fonts::code_typeface_cuts();
+                TerminalTypefaces {
+                    normal,
+                    bold,
+                    italic,
+                    bold_italic,
+                }
+            }
         }
     });
     let font = |face: &gfx::Typeface| {
@@ -816,5 +835,44 @@ impl<'a> Widget<'a, TerminalCommand> for TerminalWidget<'a> {
             }
             _ => EventResult::Ignored,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grid_is_monospace_when_the_system_has_none_of_the_theme_families() {
+        let ui = UiCtx::dont_use_too_slow();
+        let chrome = crate::chrome::TerminalChrome {
+            font_families: vec!["No Such Family".to_owned()],
+            ..Default::default()
+        };
+        let fonts = grid_fonts(&ui, &chrome);
+        for font in [
+            &fonts.normal,
+            &fonts.bold,
+            &fonts.italic,
+            &fonts.bold_italic,
+        ] {
+            assert_eq!(
+                font.measure_str("i"),
+                font.measure_str("M"),
+                "a proportional face stands in the grid"
+            );
+        }
+    }
+
+    #[test]
+    fn a_generic_family_name_is_a_family_of_the_system() {
+        // The last family of the theme is "monospace". A system that
+        // lists a family for it answers a face with one advance.
+        let Some(face) = gfx::font::match_family_style("monospace", gfx::FontStyle::normal())
+        else {
+            return;
+        };
+        let font = Font::from_typeface(face, 16.0);
+        assert_eq!(font.measure_str("i"), font.measure_str("M"));
     }
 }
