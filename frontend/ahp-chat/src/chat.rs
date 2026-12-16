@@ -1852,7 +1852,7 @@ impl ChatPanel {
                     EventResult::command(ChatPanelCommand::Composer(ComposerCommand::ToggleExpand))
                 }
 
-                (Key::Enter, mods) if mods.command && focus == ChatArea::Composer => {
+                (Key::Enter, mods) if mods.confirms() && focus == ChatArea::Composer => {
                     EventResult::command(ChatPanelCommand::Send)
                 }
                 _ => EventResult::Ignored,

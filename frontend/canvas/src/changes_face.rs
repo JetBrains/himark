@@ -526,7 +526,7 @@ impl Composer {
         // box's own focus data.
         let own = imba::focus::FocusData {
             on_key: Some(Box::new(|key, mods| match key {
-                imba::event::Key::Enter if mods.command => {
+                imba::event::Key::Enter if mods.confirms() => {
                     EventResult::command(ComposerCommand::Commit)
                 }
                 _ => EventResult::Ignored,
@@ -679,7 +679,10 @@ impl Composer {
         let words = Row::new(arena)
             .gap(diff.commit_key_gap)
             .child_by_baseline(hikit::ui::text(&action, "Commit"))
-            .child_by_baseline(hikit::ui::text(&hikit::ui::margin(store, ui), "⌘⏎"))
+            .child_by_baseline(hikit::ui::text(
+                &hikit::ui::margin(store, ui),
+                imba::event::Modifiers::confirm_hint(),
+            ))
             .on_click(|| ComposerCommand::Commit);
         let action_row = Column::new(arena)
             .child(hikit::ui::rule_h(ink.rule_strong.0, measure))

@@ -41,6 +41,35 @@ pub struct Modifiers {
     pub command: bool,
 }
 
+impl Modifiers {
+    /// Whether the platform's confirm modifier is down: command on
+    /// Apple hosts and in the web build (whose keymap is the macOS
+    /// map), control elsewhere. The chord that sends a message or
+    /// commits is this modifier with Enter.
+    pub fn confirms(&self) -> bool {
+        match Self::confirm_is_command() {
+            true => self.command,
+            false => self.control,
+        }
+    }
+
+    /// The confirm chord as a hint beside a button.
+    pub fn confirm_hint() -> &'static str {
+        match Self::confirm_is_command() {
+            true => "⌘⏎",
+            false => "Ctrl+Enter",
+        }
+    }
+
+    fn confirm_is_command() -> bool {
+        cfg!(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_family = "wasm"
+        ))
+    }
+}
+
 /// The pointer shape the shell should show — a hit test's answer
 /// (`EventResult::Pointer`), derived per pointer event and applied by
 /// the shell right away. Never stored: a stored shape is state to

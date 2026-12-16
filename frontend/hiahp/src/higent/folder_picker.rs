@@ -191,7 +191,7 @@ impl View for FolderPicker {
                 FolderPickerCommand::Close,
             )],
             on_key: Some(Box::new(move |key, mods| match key {
-                Key::Enter if mods.command && !busy => {
+                Key::Enter if mods.confirms() && !busy => {
                     EventResult::command(FolderPickerCommand::Choose)
                 }
                 Key::Escape if !busy => EventResult::command(FolderPickerCommand::Close),
@@ -288,7 +288,10 @@ impl View for FolderPicker {
                 .child_by_baseline(hikit::ui::text(&word, " move"))
                 .child_by_baseline(hikit::ui::text(&key, "⏎").pad_insets(lead(false)))
                 .child_by_baseline(hikit::ui::text(&word, " open"))
-                .child_by_baseline(hikit::ui::text(&key, "⌘⏎").pad_insets(lead(false)))
+                .child_by_baseline(
+                    hikit::ui::text(&key, imba::event::Modifiers::confirm_hint())
+                        .pad_insets(lead(false)),
+                )
                 .child_by_baseline(hikit::ui::text(&word, " "));
         }
         foot_row = foot_row.child_by_baseline(
