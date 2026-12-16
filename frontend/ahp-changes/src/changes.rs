@@ -54,6 +54,10 @@ pub struct ChangesWire {
 
     session: Option<SessionWire>,
     folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
+
+    /// This driver's tap on the channels it reads: another session on
+    /// the same folder reads the same channels with its own.
+    tap: ahp_wire::client::TapId,
 }
 
 impl ChangesWire {
@@ -83,6 +87,7 @@ impl ChangesWire {
             uris,
             session: None,
             folders: rpds::HashTrieMapSync::new_sync(),
+            tap: ahp_wire::client::TapId::mint(),
         }
     }
 
@@ -248,7 +253,7 @@ pub fn refetch(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let changes = row.changes;
+    let (changes, tap) = (row.changes, row.tap);
     let riding: Vec<(
         ResourceLocation,
         ahp_wire::client::Client,
@@ -272,7 +277,14 @@ pub fn refetch(
         Changes::nudge_folder(store, changes, folder);
     }
     for (folder, client, channel) in riding {
-        fx.push(subscribe_set(wire, folder, client, channel, uris.clone()));
+        fx.push(subscribe_set(
+            wire,
+            folder,
+            client,
+            channel,
+            tap,
+            uris.clone(),
+        ));
     }
 }
 
@@ -337,7 +349,7 @@ fn subscribe_fresh(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let (changes, history_wire) = (row.changes, row.history_wire);
+    let (changes, history_wire, tap) = (row.changes, row.history_wire, row.tap);
     let session = home.session.clone();
     let fresh = claim_channels(&row.folders, &session, &entries);
     update(store, wire, |row| {
@@ -355,7 +367,14 @@ fn subscribe_fresh(
         return;
     };
     for (folder, client, channel) in fresh {
-        fx.push(subscribe_set(wire, folder, client, channel, uris.clone()));
+        fx.push(subscribe_set(
+            wire,
+            folder,
+            client,
+            channel,
+            tap,
+            uris.clone(),
+        ));
     }
 }
 
@@ -368,11 +387,13 @@ fn subscribe_set(
     folder: ResourceLocation,
     client: ahp_wire::client::Client,
     channel: ahp_wire::client::ChannelUri,
+    tap: ahp_wire::client::TapId,
     uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
 ) -> imba::effect::AnyEffect<Verb> {
     AnyEffect::new(SubscribeChangesetEffect {
         client: client.changes.clone(),
         channel,
+        tap,
     })
     .map(move |result| {
         Verb::Dynamic(Arc::new(SnapshotLanded {
@@ -399,6 +420,7 @@ fn relaunch_poll(
     let Some(uris) = row.uris.clone() else {
         return;
     };
+    let tap = row.tap;
     let Some(held) = row.folders.get(folder) else {
         return;
     };
@@ -418,6 +440,7 @@ fn relaunch_poll(
         AnyEffect::new(PollChangesetEffect {
             client: client.changes.clone(),
             channel,
+            tap,
         })
         .map(move |actions| {
             Verb::Dynamic(Arc::new(PollDrained {

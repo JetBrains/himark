@@ -239,6 +239,7 @@ pub struct PollChatActionsEffect {
 pub struct SubscribeChangesetEffect {
     pub client: Arc<dyn ChangesClient>,
     pub channel: ChannelUri,
+    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for SubscribeChangesetEffect {
@@ -254,6 +255,7 @@ impl Effect for SubscribeChangesetEffect {
 pub struct SubscribeHistoryEffect {
     pub client: Arc<dyn HistoryClient>,
     pub channel: ChannelUri,
+    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for SubscribeHistoryEffect {
@@ -269,6 +271,7 @@ impl Effect for SubscribeHistoryEffect {
 pub struct PollChangesetEffect {
     pub client: Arc<dyn ChangesClient>,
     pub channel: ChannelUri,
+    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for PollChangesetEffect {

@@ -45,6 +45,10 @@ pub struct HistoryWire {
     changes: imba::store::Id<changesview::hichanges::ChangeSets>,
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
     folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
+
+    /// This driver's tap on the channels it reads: another session on
+    /// the same folder reads the same channels with its own.
+    tap: ahp_wire::client::TapId,
 }
 
 impl HistoryWire {
@@ -58,6 +62,7 @@ impl HistoryWire {
             changes,
             uris,
             folders: rpds::HashTrieMapSync::new_sync(),
+            tap: ahp_wire::client::TapId::mint(),
         }
     }
 
@@ -153,7 +158,7 @@ pub(crate) fn subscribe_fresh(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let changes = row.changes;
+    let (changes, tap) = (row.changes, row.tap);
     let histories: Vec<&CatalogEntry> = entries
         .iter()
         .filter(|entry| entry.kind == history_wire::HISTORY_CHANGE_KIND)
@@ -191,6 +196,7 @@ pub(crate) fn subscribe_fresh(
             AnyEffect::new(SubscribeHistoryEffect {
                 client: client.history.clone(),
                 channel,
+                tap,
             })
             .map(move |result| {
                 Verb::Dynamic(Arc::new(SnapshotLanded {
@@ -373,7 +379,11 @@ fn relaunch_poll(
     folder: &ResourceLocation,
     fx: &mut Fx<'_>,
 ) {
-    let Some(held) = of(store, wire).and_then(|row| row.folders.get(folder)) else {
+    let Some(row) = of(store, wire) else {
+        return;
+    };
+    let tap = row.tap;
+    let Some(held) = row.folders.get(folder) else {
         return;
     };
     let Some(channel) = held.channel.clone() else {
@@ -384,6 +394,7 @@ fn relaunch_poll(
         AnyEffect::new(PollChangesetEffect {
             client: client.changes.clone(),
             channel,
+            tap,
         })
         .map(move |actions| {
             let (deltas, harvest) = digest_deltas(&actions);
@@ -470,7 +481,7 @@ pub(crate) fn fetch_commit_files(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let changes = row.changes;
+    let (changes, tap) = (row.changes, row.tap);
     if Changes::commit_generation(store, changes, folder, commit) > 0 {
         return;
     }
@@ -491,6 +502,7 @@ pub(crate) fn fetch_commit_files(
         AnyEffect::new(SubscribeChangesetEffect {
             client: client.changes.clone(),
             channel,
+            tap,
         })
         .map(move |result| {
             Verb::Dynamic(Arc::new(CommitFilesLanded {
@@ -568,7 +580,7 @@ fn settle_commit_fetch(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let changes = row.changes;
+    let (changes, tap) = (row.changes, row.tap);
     let Some(held) = row.folders.get(folder) else {
         return;
     };
@@ -594,6 +606,7 @@ fn settle_commit_fetch(
                 AnyEffect::new(PollChangesetEffect {
                     client: client.changes.clone(),
                     channel,
+                    tap,
                 })
                 .map(move |actions| {
                     Verb::Dynamic(Arc::new(CommitFilesPolled {
@@ -605,7 +618,7 @@ fn settle_commit_fetch(
                 }),
             );
         }
-        _ => client.changes.unsubscribe_changeset(&channel),
+        _ => client.changes.unsubscribe_changeset(&channel, tap),
     }
 }
 

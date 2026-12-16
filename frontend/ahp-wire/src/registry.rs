@@ -131,7 +131,10 @@ impl EffectHandler<crate::effects::SubscribeChangesetEffect> for HandleSubscribe
         &self,
         effect: crate::effects::SubscribeChangesetEffect,
     ) -> Result<ahp_types::state::ChangesetState, String> {
-        effect.client.subscribe_changeset(effect.channel).await
+        effect
+            .client
+            .subscribe_changeset(effect.channel, effect.tap)
+            .await
     }
 }
 
@@ -172,7 +175,10 @@ impl EffectHandler<crate::effects::SubscribeHistoryEffect> for HandleSubscribeHi
         &self,
         effect: crate::effects::SubscribeHistoryEffect,
     ) -> Result<himark_ahp_ext_types::history::HistoryState, String> {
-        effect.client.subscribe_history(effect.channel).await
+        effect
+            .client
+            .subscribe_history(effect.channel, effect.tap)
+            .await
     }
 }
 
@@ -183,7 +189,10 @@ impl EffectHandler<crate::effects::PollChangesetEffect> for HandlePollChangeset 
         &self,
         effect: crate::effects::PollChangesetEffect,
     ) -> Vec<ahp_types::actions::StateAction> {
-        effect.client.poll_changeset(effect.channel).await
+        effect
+            .client
+            .poll_changeset(effect.channel, effect.tap)
+            .await
     }
 }
 

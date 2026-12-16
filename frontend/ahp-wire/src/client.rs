@@ -361,11 +361,28 @@ pub trait ChangesClient: Send + Sync + 'static {
     fn subscribe_changeset(
         &self,
         channel: ChannelUri,
+        tap: TapId,
     ) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
 
-    fn poll_changeset(&self, channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
+    fn poll_changeset(&self, channel: ChannelUri, tap: TapId) -> ClientFuture<Vec<StateAction>>;
 
-    fn unsubscribe_changeset(&self, channel: &ChannelUri);
+    fn unsubscribe_changeset(&self, channel: &ChannelUri, tap: TapId);
+}
+
+/// One reader of a channel. The channels of a folder (its changes,
+/// its history, the files of a commit) are named by the folder, so
+/// two sessions on one folder read the same channel over the same
+/// connection. Each reader subscribes and polls with its own tap,
+/// and each tap hears every action of the channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TapId(u64);
+
+impl TapId {
+    /// A tap that no other reader holds.
+    pub fn mint() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TapId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 /// The history facet: the commit-history channel (history@1).
@@ -373,8 +390,9 @@ pub trait HistoryClient: Send + Sync + 'static {
     fn subscribe_history(
         &self,
         channel: ChannelUri,
+        tap: TapId,
     ) -> ClientFuture<Result<himark_ahp_ext_types::history::HistoryState, String>> {
-        let _ = channel;
+        let _ = (channel, tap);
         Box::pin(async { Err("history@1 not served".to_owned()) })
     }
 }
@@ -1040,9 +1058,9 @@ pub fn inert() -> Client {
 
     impl ChangesClient for Inert {
         unreached! {
-            subscribe_changeset(channel: ChannelUri) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
-            poll_changeset(channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
-            unsubscribe_changeset(channel: &ChannelUri) -> ();
+            subscribe_changeset(channel: ChannelUri, tap: TapId) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
+            poll_changeset(channel: ChannelUri, tap: TapId) -> ClientFuture<Vec<StateAction>>;
+            unsubscribe_changeset(channel: &ChannelUri, tap: TapId) -> ();
         }
     }
 

@@ -143,16 +143,18 @@ impl ahp_wire::client::ChangesClient for Parked {
     fn subscribe_changeset(
         &self,
         _channel: ChannelUri,
+        _tap: ahp_wire::client::TapId,
     ) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>> {
         Box::pin(std::future::pending())
     }
     fn poll_changeset(
         &self,
         _channel: ChannelUri,
+        _tap: ahp_wire::client::TapId,
     ) -> ClientFuture<Vec<ahp_types::actions::StateAction>> {
         Box::pin(std::future::pending())
     }
-    fn unsubscribe_changeset(&self, _channel: &ChannelUri) {}
+    fn unsubscribe_changeset(&self, _channel: &ChannelUri, _tap: ahp_wire::client::TapId) {}
 }
 
 impl ahp_wire::client::ResourceClient for Parked {

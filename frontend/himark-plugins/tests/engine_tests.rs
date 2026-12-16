@@ -8437,6 +8437,126 @@ fn the_changes_hold_exactly_the_folders_of_the_session() {
     );
 }
 
+/// Two sessions on one folder read the same history channel over one
+/// connection. Each keeps its own history, and each must hear a commit.
+#[test]
+fn two_sessions_on_one_folder_both_follow_a_commit() {
+    let (_host, mut engine, window, _fs) = hosted_engine();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    let sh = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-c")
+            .arg("core.fsmonitor=false")
+            .arg("-C")
+            .arg(&root)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    sh(&["init", "-q", "-b", "main"]);
+    sh(&["config", "user.email", "test@example.com"]);
+    sh(&["config", "user.name", "Test"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "first commit"]);
+    let folder = editor::location::ResourceLocation::new(
+        editor::location::ResourceType::directory(),
+        editor::location::Authority::new("local"),
+        root.to_str()
+            .unwrap()
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<String>>(),
+    );
+    assert!(engine.perform_command_at(Some(window), "file.open"));
+    settle(&mut engine);
+    let request = pick_request(&mut engine, &_host.seat);
+    assert!(engine.host_picked(request, vec![folder.clone()]));
+    settle_into_session(&mut engine);
+
+    let shown = |engine: &HimarkEngine| {
+        let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
+            .expect("the window entity");
+        (
+            workbench_shell::workspace::entity_session(entity),
+            workbench_shell::workspace::entity_state(entity),
+        )
+    };
+    // The History dock asks for the log; a paint lets it.
+    assert!(engine.perform_command_at(Some(window), "history.view"));
+    settle(&mut engine);
+    // The newest commit that `session` holds for its first folder. A
+    // session names a folder with its own authority.
+    let top = |engine: &mut HimarkEngine,
+               session: &ahp_wire::SessionId,
+               state: &ahp_session::session::state::SessionState| {
+        let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
+        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let folder = ahp_session::session::folders::session_folders(engine.store(), session)
+            .into_iter()
+            .next()?;
+        changesview::hihistory::History::folder(engine.store(), state.history(), &folder).and_then(
+            |entry| {
+                entry
+                    .commits
+                    .first()
+                    .map(|commit| commit.info.summary.clone())
+            },
+        )
+    };
+    settle_until(&mut engine, "the first session read the log", |engine| {
+        let (session, state) = shown(engine);
+        top(engine, &session, &state).as_deref() == Some("first commit")
+    });
+    let (first_session, first) = shown(&engine);
+
+    // A second session takes the window, on the same folder.
+    let app_window = engine.sole_window();
+    assert!(engine.perform_registered(app_window, "session.new"));
+    settle_until(
+        &mut engine,
+        "the second session took the window",
+        |engine| {
+            let (session, _) = shown(engine);
+            session.names_session() && session != first_session
+        },
+    );
+    let (second_session, second) = shown(&engine);
+    if ahp_session::session::folders::session_folders(engine.store(), &second_session).is_empty() {
+        assert!(engine.perform_batch(vec![himark::app::AppCommand::Verb(
+            imba::command::Verb::Dynamic(Arc::new(
+                hiahp::higent::folder_grant::ChatFoldersPicked {
+                    server: second_session.host,
+                    session: second_session.session.clone(),
+                    locations: vec![folder.clone()],
+                }
+            ))
+        )]));
+    }
+    settle_until(&mut engine, "the second session read the log", |engine| {
+        top(engine, &second_session, &second).as_deref() == Some("first commit")
+    });
+
+    // Each commit reaches both sessions: an action that one session
+    // takes is not taken from the other.
+    for round in 0..6 {
+        let summary = format!("commit {round}");
+        sh(&["commit", "-q", "--allow-empty", "-m", &summary]);
+        settle_until(
+            &mut engine,
+            "the second session heard the commit",
+            |engine| top(engine, &second_session, &second).as_deref() == Some(summary.as_str()),
+        );
+        settle_until(
+            &mut engine,
+            "the first session heard the commit",
+            |engine| top(engine, &first_session, &first).as_deref() == Some(summary.as_str()),
+        );
+    }
+}
+
 #[test]
 fn implementations_stream_into_the_search_dock_over_the_wire() {
     let ls_dir = tempfile::tempdir().expect("ls dir");
