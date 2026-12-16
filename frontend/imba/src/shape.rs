@@ -595,6 +595,19 @@ impl Shaper {
 
     /// The full road: spans, inline boxes, decorations, wrapping.
     pub fn shape_spec(&self, spec: &ShapeSpec<'_>) -> ParleyLine {
+        // The distance between tab stops: `TAB_SIZE` spaces of the
+        // line's own face. Measured before the state is borrowed.
+        let tab_stop = spec.text.contains('\t').then(|| {
+            let space = self.shape_spec(&ShapeSpec {
+                text: " ",
+                max_width: None,
+                spans: &[],
+                boxes: &[],
+                decorations: &[],
+                ..*spec
+            });
+            space.width() * TAB_SIZE
+        });
         {
             let ctx = &mut *self.inner.borrow_mut();
             ctx.shapes += 1;
@@ -606,7 +619,7 @@ impl Shaper {
                 let mut layout = shaped.clone();
                 layout.break_all_lines(spec.max_width);
                 layout.align(Alignment::Start, AlignmentOptions::default());
-                let blobs = build_blobs(&self.world, ctx, &layout);
+                let blobs = build_blobs(&self.world, ctx, &layout, spec.text);
                 let boxes = collect_boxes(&layout);
                 let ink = build_ink(&layout, spec.decorations);
                 return ParleyLine {
@@ -627,104 +640,127 @@ impl Shaper {
                     resolve_family(&mut ctx.fonts.collection, &names)
                 })
                 .collect();
-            let mut builder = ctx
-                .layouts
-                .ranged_builder(&mut ctx.fonts, spec.text, 1.0, true);
-            builder.set_base_direction(spec.base_direction);
-            if let Some(family) = &family {
-                builder.push_default(parley::StyleProperty::FontFamily(
-                    parley::FontFamily::named(family),
-                ));
-            }
-            builder.push_default(parley::StyleProperty::FontSize(spec.size));
-            if spec.letter_spacing != 0.0 {
-                builder.push_default(parley::StyleProperty::LetterSpacing(spec.letter_spacing));
-            }
-            if spec.overflow_wrap != OverflowWrap::Normal {
-                builder.push_default(parley::StyleProperty::OverflowWrap(spec.overflow_wrap));
-            }
-            if let Some(height) = spec.line_height {
-                builder.push_default(parley::StyleProperty::LineHeight(
-                    parley::LineHeight::FontSizeRelative(height),
-                ));
-            }
-            for (index, span) in spec.spans.iter().enumerate() {
-                let end = spec
-                    .spans
-                    .get(index + 1)
-                    .map(|next| next.start)
-                    .unwrap_or(spec.text.len());
-                if span.start >= end {
-                    continue;
+            // A line with tabs is shaped twice: the first shape says
+            // where each tab stands, the second gives each tab the
+            // room to its next stop.
+            let mut tab_room: Vec<(Range<usize>, f32)> = Vec::new();
+            let shaped: parley::Layout<Brush> = loop {
+                let mut builder = ctx
+                    .layouts
+                    .ranged_builder(&mut ctx.fonts, spec.text, 1.0, true);
+                builder.set_base_direction(spec.base_direction);
+                if let Some(family) = &family {
+                    builder.push_default(parley::StyleProperty::FontFamily(
+                        parley::FontFamily::named(family),
+                    ));
                 }
-                let range = span.start..end;
-                builder.push(
-                    parley::StyleProperty::Brush(brush_of(span.color)),
-                    range.clone(),
-                );
-                if let Some(size) = span.size {
-                    builder.push(parley::StyleProperty::FontSize(size), range.clone());
+                builder.push_default(parley::StyleProperty::FontSize(spec.size));
+                if spec.letter_spacing != 0.0 {
+                    builder.push_default(parley::StyleProperty::LetterSpacing(spec.letter_spacing));
                 }
-                if let Some(family) = &span_families[index] {
+                if spec.overflow_wrap != OverflowWrap::Normal {
+                    builder.push_default(parley::StyleProperty::OverflowWrap(spec.overflow_wrap));
+                }
+                if let Some(height) = spec.line_height {
+                    builder.push_default(parley::StyleProperty::LineHeight(
+                        parley::LineHeight::FontSizeRelative(height),
+                    ));
+                }
+                for (index, span) in spec.spans.iter().enumerate() {
+                    let end = spec
+                        .spans
+                        .get(index + 1)
+                        .map(|next| next.start)
+                        .unwrap_or(spec.text.len());
+                    if span.start >= end {
+                        continue;
+                    }
+                    let range = span.start..end;
                     builder.push(
-                        parley::StyleProperty::FontFamily(parley::FontFamily::named(family)),
+                        parley::StyleProperty::Brush(brush_of(span.color)),
                         range.clone(),
                     );
+                    if let Some(size) = span.size {
+                        builder.push(parley::StyleProperty::FontSize(size), range.clone());
+                    }
+                    if let Some(family) = &span_families[index] {
+                        builder.push(
+                            parley::StyleProperty::FontFamily(parley::FontFamily::named(family)),
+                            range.clone(),
+                        );
+                    }
+                    if let Some(height) = span.line_height {
+                        builder.push(
+                            parley::StyleProperty::LineHeight(
+                                parley::LineHeight::FontSizeRelative(height),
+                            ),
+                            range.clone(),
+                        );
+                    }
+                    match span.weight {
+                        Some(weight) => builder.push(
+                            parley::StyleProperty::FontWeight(parley::FontWeight::new(weight)),
+                            range.clone(),
+                        ),
+                        None if span.bold => builder.push(
+                            parley::StyleProperty::FontWeight(parley::FontWeight::BOLD),
+                            range.clone(),
+                        ),
+                        None => {}
+                    }
+                    if let Some(width) = span.width {
+                        builder.push(
+                            parley::StyleProperty::FontWidth(parley::FontWidth::from_percentage(
+                                width,
+                            )),
+                            range.clone(),
+                        );
+                    }
+                    if span.italic {
+                        builder.push(
+                            parley::StyleProperty::FontStyle(parley::FontStyle::Italic),
+                            range,
+                        );
+                    }
                 }
-                if let Some(height) = span.line_height {
-                    builder.push(
-                        parley::StyleProperty::LineHeight(parley::LineHeight::FontSizeRelative(
-                            height,
-                        )),
-                        range.clone(),
-                    );
-                }
-                match span.weight {
-                    Some(weight) => builder.push(
-                        parley::StyleProperty::FontWeight(parley::FontWeight::new(weight)),
-                        range.clone(),
-                    ),
-                    None if span.bold => builder.push(
-                        parley::StyleProperty::FontWeight(parley::FontWeight::BOLD),
-                        range.clone(),
-                    ),
-                    None => {}
-                }
-                if let Some(width) = span.width {
-                    builder.push(
-                        parley::StyleProperty::FontWidth(parley::FontWidth::from_percentage(width)),
-                        range.clone(),
-                    );
-                }
-                if span.italic {
-                    builder.push(
-                        parley::StyleProperty::FontStyle(parley::FontStyle::Italic),
-                        range,
-                    );
-                }
-            }
-            for (number, inline_box) in spec.boxes.iter().enumerate() {
-                builder.push_inline_box(parley::InlineBox {
-                    id: number as u64,
-                    kind: parley::InlineBoxKind::InFlow,
-                    index: inline_box.index,
-                    width: inline_box.width,
-                    height: inline_box.height,
-                    baseline: None,
-                    vertical_align: match inline_box.align {
-                        BoxAlign::Top => parley::VerticalAlign {
-                            alignment: parley::AlignmentBaseline::TextTop,
-                            ..parley::VerticalAlign::BASELINE
+                for (number, inline_box) in spec.boxes.iter().enumerate() {
+                    builder.push_inline_box(parley::InlineBox {
+                        id: number as u64,
+                        kind: parley::InlineBoxKind::InFlow,
+                        index: inline_box.index,
+                        width: inline_box.width,
+                        height: inline_box.height,
+                        baseline: None,
+                        vertical_align: match inline_box.align {
+                            BoxAlign::Top => parley::VerticalAlign {
+                                alignment: parley::AlignmentBaseline::TextTop,
+                                ..parley::VerticalAlign::BASELINE
+                            },
+                            BoxAlign::Middle => parley::VerticalAlign {
+                                alignment: parley::AlignmentBaseline::Middle,
+                                ..parley::VerticalAlign::BASELINE
+                            },
+                            BoxAlign::Bottom => parley::VerticalAlign::BASELINE,
                         },
-                        BoxAlign::Middle => parley::VerticalAlign {
-                            alignment: parley::AlignmentBaseline::Middle,
-                            ..parley::VerticalAlign::BASELINE
-                        },
-                        BoxAlign::Bottom => parley::VerticalAlign::BASELINE,
-                    },
-                });
-            }
-            let shaped: parley::Layout<Brush> = builder.build(spec.text);
+                    });
+                }
+                for (range, room) in &tab_room {
+                    builder.push(
+                        parley::StyleProperty::LetterSpacing(spec.letter_spacing + room),
+                        range.clone(),
+                    );
+                }
+                let shaped: parley::Layout<Brush> = builder.build(spec.text);
+                match tab_stop {
+                    Some(stop) if tab_room.is_empty() && stop > 0.0 => {
+                        tab_room = tab_rooms(&shaped, spec.text, stop);
+                        if tab_room.is_empty() {
+                            break shaped;
+                        }
+                    }
+                    _ => break shaped,
+                }
+            };
             if ctx.shaped.len() >= SHAPED_MEMO {
                 ctx.shaped.clear();
             }
@@ -732,7 +768,7 @@ impl Shaper {
             ctx.shaped.insert(key, shaped);
             layout.break_all_lines(spec.max_width);
             layout.align(Alignment::Start, AlignmentOptions::default());
-            let blobs = build_blobs(&self.world, ctx, &layout);
+            let blobs = build_blobs(&self.world, ctx, &layout, spec.text);
             let boxes = collect_boxes(&layout);
             let ink = build_ink(&layout, spec.decorations);
             ParleyLine {
@@ -1277,18 +1313,76 @@ fn build_ink(layout: &parley::Layout<Brush>, decorations: &[DecorationSpec]) -> 
 /// whole: faux bold/skew as font flags, and VARIATION coordinates
 /// into the typeface itself, so skia rasterizes the instance
 /// fontique shaped.
+/// A tab stop stands every `TAB_SIZE` spaces.
+const TAB_SIZE: f32 = 4.0;
+
+/// The room each tab of `text` needs after its own glyph to end at
+/// the next tab stop, by the byte range of the tab. `layout` is the
+/// line shaped without that room. A stop is counted from the start of
+/// the line that the tab stands in.
+fn tab_rooms(layout: &parley::Layout<Brush>, text: &str, stop: f32) -> Vec<(Range<usize>, f32)> {
+    let mut unbroken = layout.clone();
+    unbroken.break_all_lines(None);
+    let mut rooms = Vec::new();
+    for line in unbroken.lines() {
+        // How far the tabs before this point moved the line.
+        let mut moved = 0.0;
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(run) = item else {
+                continue;
+            };
+            // A right-to-left run reads against its offsets: its
+            // tabs keep the advance of the glyph.
+            if run.run().is_rtl() {
+                continue;
+            }
+            let mut x = run.offset();
+            for cluster in run.run().clusters() {
+                let range = cluster.text_range();
+                let advance = cluster.advance();
+                if text.get(range.clone()) == Some("\t") {
+                    let at = x + moved;
+                    let next = ((at / stop).floor() + 1.0) * stop;
+                    // Negative when the face's own advance for the
+                    // tab is longer than the way to the stop.
+                    let room = next - at - advance;
+                    moved += room;
+                    rooms.push((range, room));
+                }
+                x += advance;
+            }
+        }
+    }
+    rooms
+}
+
 fn build_blobs(
     world: &FontWorld,
     ctx: &mut ShaperState,
     layout: &parley::Layout<Brush>,
+    text: &str,
 ) -> Vec<(gfx::TextBlob, gfx::Color)> {
+    let has_tabs = text.contains('\t');
     let mut out = Vec::new();
     for line in layout.lines() {
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
                 continue;
             };
-            let glyphs: Vec<parley::Glyph> = run.positioned_glyphs().collect();
+            let mut glyphs: Vec<parley::Glyph> = run.positioned_glyphs().collect();
+            if has_tabs {
+                // A tab is room, not ink: the face has no glyph for it
+                // and would draw its missing-glyph box.
+                let mut tabs = Vec::new();
+                for cluster in run.run().visual_clusters() {
+                    let is_tab = text.get(cluster.text_range()) == Some("\t");
+                    tabs.extend(cluster.glyphs().map(|_| is_tab));
+                }
+                if tabs.len() == glyphs.len() {
+                    let mut tabs = tabs.into_iter();
+                    glyphs.retain(|_| !tabs.next().unwrap_or(false));
+                }
+            }
             if glyphs.is_empty() {
                 continue;
             }
@@ -1508,6 +1602,51 @@ mod tests {
     /// A ctx carries its shaper, and two asks on one ctx get the
     /// same one — the memo and the bridge are per context, not per
     /// call.
+    #[test]
+    fn a_tab_is_room_to_the_next_stop_and_draws_nothing() {
+        let world = world();
+        let shaper = Shaper::in_world(world);
+        let shape = |text: &str| shaper.shape(text, "Noto Sans", 16.0, &plain());
+        let glyphs = |line: &ParleyLine| -> usize {
+            line.layout
+                .lines()
+                .flat_map(|line| line.items())
+                .filter_map(|item| match item {
+                    PositionedLayoutItem::GlyphRun(run) => Some(run.positioned_glyphs().count()),
+                    _ => None,
+                })
+                .sum()
+        };
+        let stop = shape(" ").width() * TAB_SIZE;
+
+        // A leading tab ends at the first stop, a tab after a letter
+        // at the same stop, and a tab at a stop takes a whole one.
+        let after_tab = |text: &str| shape(text).caret_x(text.len());
+        assert!((after_tab("\t") - stop).abs() < 0.01, "{}", after_tab("\t"));
+        assert!(
+            (after_tab("a\t") - stop).abs() < 0.01,
+            "{}",
+            after_tab("a\t")
+        );
+        assert!((after_tab("\t\t") - 2.0 * stop).abs() < 0.01);
+        assert!((after_tab("a\tb\t") - 2.0 * stop).abs() < 0.01);
+
+        // The tab paints no glyph: the line draws its letters only.
+        let line = shape("a\tb");
+        let painted: usize = line
+            .blobs()
+            .iter()
+            .map(|(blob, _)| {
+                blob.runs()
+                    .iter()
+                    .map(|run| run.glyphs.len())
+                    .sum::<usize>()
+            })
+            .sum();
+        assert_eq!(glyphs(&line), 3, "the shaped line keeps the tab's cluster");
+        assert_eq!(painted, 2, "the tab draws a glyph");
+    }
+
     #[test]
     fn a_context_keeps_one_shaper() {
         let ui = crate::ui::UiCtx::dont_use_too_slow();
