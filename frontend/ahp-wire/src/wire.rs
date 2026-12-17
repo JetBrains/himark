@@ -259,29 +259,6 @@ struct Active {
 }
 
 impl Active {
-    /// Open `tap` on the feed of `channel`, creating the feed. Done
-    /// before the subscribe is asked, so that no action comes between
-    /// the snapshot and the tap.
-    fn open_tap(&self, channel: &str, tap: crate::client::TapId) {
-        self.feeds
-            .lock()
-            .expect("wire feeds")
-            .entry(channel.to_owned())
-            .or_default()
-            .open_tap(tap);
-    }
-
-    /// Close `tap` on the feed of `channel`. Answers whether no tap
-    /// is left open on it; such a feed is dropped.
-    fn close_tap(&self, channel: &str, tap: crate::client::TapId) -> bool {
-        let mut feeds = self.feeds.lock().expect("wire feeds");
-        let unread = feeds.get(channel).is_none_or(|feed| feed.close_tap(tap));
-        if unread {
-            feeds.remove(channel);
-        }
-        unread
-    }
-
     fn die(&self) {
         self.dead.store(true, std::sync::atomic::Ordering::Relaxed);
         self.died.notify_waiters();
@@ -1768,7 +1745,6 @@ impl ChangesClient for WireHost {
     fn subscribe_changeset(
         &self,
         channel: crate::client::ChannelUri,
-        tap: crate::client::TapId,
     ) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>> {
         let channel = channel.into_string();
         let last_seen = Arc::clone(&self.last_seen);
@@ -1776,49 +1752,22 @@ impl ChangesClient for WireHost {
         Box::pin(self.run_subscribe(move |active| {
             let (channel, last_seen, tag) = (channel.clone(), Arc::clone(&last_seen), tag.clone());
             async move {
-                active.open_tap(&channel, tap);
-                let result =
-                    WireHost::subscribe_pumped(&active, channel.clone(), last_seen, tag).await;
-                match result.map(|result| result.snapshot.map(|snapshot| snapshot.state)) {
-                    Ok(Some(SnapshotState::Changeset(state))) => Ok(*state),
-                    Ok(_) => {
-                        active.close_tap(&channel, tap);
-                        Err("the subscribe answered no changeset snapshot".to_owned())
-                    }
-                    Err(error) => {
-                        active.close_tap(&channel, tap);
-                        Err(error)
-                    }
+                let result = WireHost::subscribe_pumped(&active, channel, last_seen, tag).await?;
+                match result.snapshot.map(|snapshot| snapshot.state) {
+                    Some(SnapshotState::Changeset(state)) => Ok(*state),
+                    _ => Err("the subscribe answered no changeset snapshot".to_owned()),
                 }
             }
         }))
     }
 
-    fn poll_changeset(
-        &self,
-        channel: crate::client::ChannelUri,
-        tap: crate::client::TapId,
-    ) -> ClientFuture<Vec<StateAction>> {
+    fn poll_changeset(&self, channel: crate::client::ChannelUri) -> ClientFuture<Vec<StateAction>> {
         let channel = channel.into_string();
-        self.poll_feed(channel, Some(tap))
+        self.poll_channel(channel)
     }
 
-    fn unsubscribe_changeset(
-        &self,
-        channel: &crate::client::ChannelUri,
-        tap: crate::client::TapId,
-    ) {
-        // The channel stays subscribed while another reader holds a
-        // tap on it: the host keeps one subscription for the
-        // connection, whatever the number of readers.
-        let read_by_others = self
-            .snapshot()
-            .active
-            .as_ref()
-            .is_some_and(|active| !active.close_tap(channel.as_str(), tap));
-        if !read_by_others {
-            let _ = self.unsubscribe_channel(channel.as_str().to_owned());
-        }
+    fn unsubscribe_changeset(&self, channel: &crate::client::ChannelUri) {
+        let _ = self.unsubscribe_channel(channel.as_str().to_owned());
     }
 }
 
@@ -1826,7 +1775,6 @@ impl HistoryClient for WireHost {
     fn subscribe_history(
         &self,
         channel: crate::client::ChannelUri,
-        tap: crate::client::TapId,
     ) -> ClientFuture<Result<himark_ahp_ext_types::history::HistoryState, String>> {
         let channel = channel.into_string();
         let last_seen = Arc::clone(&self.last_seen);
@@ -1834,17 +1782,9 @@ impl HistoryClient for WireHost {
         Box::pin(self.run_subscribe(move |active| {
             let (channel, last_seen, tag) = (channel.clone(), Arc::clone(&last_seen), tag.clone());
             async move {
-                active.open_tap(&channel, tap);
-                let state = WireHost::subscribe_ext(&active, channel.clone(), last_seen, tag)
-                    .await
-                    .and_then(|result| {
-                        serde_json::from_value(result["snapshot"]["state"].clone())
-                            .map_err(|error| format!("history snapshot: {error}"))
-                    });
-                if state.is_err() {
-                    active.close_tap(&channel, tap);
-                }
-                state
+                let result = WireHost::subscribe_ext(&active, channel, last_seen, tag).await?;
+                serde_json::from_value(result["snapshot"]["state"].clone())
+                    .map_err(|error| format!("history snapshot: {error}"))
             }
         }))
     }
@@ -1898,11 +1838,10 @@ impl AnnotationsClient for WireHost {
 impl DocumentsClient for WireHost {
     fn open_document(
         &self,
-        session: crate::client::SessionUri,
         uri: Option<crate::client::ResourceUri>,
         text: Option<String>,
     ) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let uri = uri.map(crate::client::ResourceUri::into_string);
         Box::pin(self.run_ask(move |active| async move {
             active
@@ -1910,7 +1849,7 @@ impl DocumentsClient for WireHost {
                 .request(
                     "openDocument",
                     himark_ahp_ext_types::documents::OpenDocumentParams {
-                        channel: session,
+                        channel: root,
                         uri,
                         text,
                     },
@@ -2015,17 +1954,16 @@ impl DocumentsClient for WireHost {
 impl LspClient for WireHost {
     fn lsp(
         &self,
-        session: crate::client::SessionUri,
         method: String,
         params: serde_json::Value,
     ) -> ClientFuture<Result<serde_json::Value, String>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         Box::pin(self.run_ask(move |active| async move {
             active
                 .client
                 .request(
                     &format!("lsp/{method}"),
-                    serde_json::json!({ "channel": session, "params": params }),
+                    serde_json::json!({ "channel": root, "params": params }),
                 )
                 .await
                 .map_err(|error| format!("lsp/{method}: {error}"))
@@ -2034,16 +1972,15 @@ impl LspClient for WireHost {
 
     fn lsp_capabilities(
         &self,
-        session: crate::client::SessionUri,
         uri: crate::client::ResourceUri,
     ) -> ClientFuture<Result<Option<serde_json::Value>, String>> {
-        let (session, uri) = (session.into_string(), uri.into_string());
+        let (root, uri) = (ROOT.to_owned(), uri.into_string());
         Box::pin(self.run_ask(move |active| async move {
             let result: serde_json::Value = active
                 .client
                 .request(
                     "lsp/capabilities",
-                    serde_json::json!({ "channel": session, "uri": uri }),
+                    serde_json::json!({ "channel": root, "uri": uri }),
                 )
                 .await
                 .map_err(|error| format!("lsp/capabilities: {error}"))?;
@@ -2058,6 +1995,7 @@ impl LspClient for WireHost {
         &self,
         session: crate::client::SessionUri,
     ) -> ClientFuture<Result<Vec<String>, String>> {
+        // The channel names the session whose workspace is reloaded.
         let session = session.into_string();
         Box::pin(self.run_ask(move |active| async move {
             let result: serde_json::Value = active
@@ -2074,13 +2012,10 @@ impl LspClient for WireHost {
         }))
     }
 
-    fn lsp_diagnostics(
-        &self,
-        session: crate::client::SessionUri,
-    ) -> ClientFuture<Result<crate::client::ChannelUri, String>> {
-        let session = session.into_string();
+    fn lsp_diagnostics(&self) -> ClientFuture<Result<crate::client::ChannelUri, String>> {
+        let root = ROOT.to_owned();
         Box::pin(self.run_ask(move |active| async move {
-            let params = himark_ahp_ext_types::lsp::LspDiagnosticsParams { channel: session };
+            let params = himark_ahp_ext_types::lsp::LspDiagnosticsParams { channel: root };
             let result: himark_ahp_ext_types::lsp::LspDiagnosticsChannelResult = active
                 .client
                 .request("lsp/diagnostics", params)
@@ -2136,18 +2071,14 @@ impl LspClient for WireHost {
 }
 
 impl ResourceClient for WireHost {
-    fn resource_read(
-        &self,
-        session: crate::client::SessionUri,
-        uri: crate::client::ResourceUri,
-    ) -> ClientFuture<Option<String>> {
-        let session = session.into_string();
+    fn resource_read(&self, uri: crate::client::ResourceUri) -> ClientFuture<Option<String>> {
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let result = active
                 .client
                 .resource_read(ResourceReadParams {
                     meta: None,
-                    channel: session,
+                    channel: root,
                     uri: uri.as_str().to_owned(),
                     encoding: None,
                 })
@@ -2168,16 +2099,15 @@ impl ResourceClient for WireHost {
 
     fn resource_read_bytes(
         &self,
-        session: crate::client::SessionUri,
         uri: crate::client::ResourceUri,
     ) -> ClientFuture<Option<Vec<u8>>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let result = active
                 .client
                 .resource_read(ResourceReadParams {
                     meta: None,
-                    channel: session,
+                    channel: root,
                     uri: uri.as_str().to_owned(),
                     encoding: Some(ContentEncoding::Base64),
                 })
@@ -2202,13 +2132,8 @@ impl ResourceClient for WireHost {
         })
     }
 
-    fn resource_write(
-        &self,
-        session: crate::client::SessionUri,
-        uri: crate::client::ResourceUri,
-        text: String,
-    ) -> ClientFuture<bool> {
-        let session = session.into_string();
+    fn resource_write(&self, uri: crate::client::ResourceUri, text: String) -> ClientFuture<bool> {
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let _: serde_json::Value = active
                 .client
@@ -2216,7 +2141,7 @@ impl ResourceClient for WireHost {
                     "resourceWrite",
                     ResourceWriteParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                         data: text,
                         encoding: ContentEncoding::Utf8,
@@ -2239,12 +2164,8 @@ impl ResourceClient for WireHost {
         })
     }
 
-    fn resource_create(
-        &self,
-        session: crate::client::SessionUri,
-        uri: crate::client::ResourceUri,
-    ) -> ClientFuture<bool> {
-        let session = session.into_string();
+    fn resource_create(&self, uri: crate::client::ResourceUri) -> ClientFuture<bool> {
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let _: serde_json::Value = active
                 .client
@@ -2252,7 +2173,7 @@ impl ResourceClient for WireHost {
                     "resourceWrite",
                     ResourceWriteParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                         data: String::new(),
                         encoding: ContentEncoding::Utf8,
@@ -2275,12 +2196,8 @@ impl ResourceClient for WireHost {
         })
     }
 
-    fn resource_mkdir(
-        &self,
-        session: crate::client::SessionUri,
-        uri: crate::client::ResourceUri,
-    ) -> ClientFuture<bool> {
-        let session = session.into_string();
+    fn resource_mkdir(&self, uri: crate::client::ResourceUri) -> ClientFuture<bool> {
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let _: serde_json::Value = active
                 .client
@@ -2288,7 +2205,7 @@ impl ResourceClient for WireHost {
                     "resourceMkdir",
                     ResourceMkdirParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                     },
                 )
@@ -2306,11 +2223,10 @@ impl ResourceClient for WireHost {
 
     fn resource_delete(
         &self,
-        session: crate::client::SessionUri,
         uri: crate::client::ResourceUri,
         recursive: bool,
     ) -> ClientFuture<bool> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let _: serde_json::Value = active
                 .client
@@ -2318,7 +2234,7 @@ impl ResourceClient for WireHost {
                     "resourceDelete",
                     ResourceDeleteParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                         recursive: Some(recursive),
                     },
@@ -2337,11 +2253,10 @@ impl ResourceClient for WireHost {
 
     fn resource_move(
         &self,
-        session: crate::client::SessionUri,
         from: crate::client::ResourceUri,
         to: crate::client::ResourceUri,
     ) -> ClientFuture<bool> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let _: serde_json::Value = active
                 .client
@@ -2349,7 +2264,7 @@ impl ResourceClient for WireHost {
                     "resourceMove",
                     ResourceMoveParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         source: from.as_str().to_owned(),
                         destination: to.as_str().to_owned(),
                         fail_if_exists: Some(true),
@@ -2369,10 +2284,9 @@ impl ResourceClient for WireHost {
 
     fn resource_list(
         &self,
-        session: crate::client::SessionUri,
         uri: crate::client::ResourceUri,
     ) -> ClientFuture<Option<Vec<(String, bool)>>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let result: ResourceListResult = active
                 .client
@@ -2380,7 +2294,7 @@ impl ResourceClient for WireHost {
                     "resourceList",
                     ResourceListParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                     },
                 )
@@ -2407,11 +2321,10 @@ impl ResourceClient for WireHost {
 
     fn resource_watch(
         &self,
-        session: crate::client::SessionUri,
         uri: crate::client::ResourceUri,
         events: Arc<dyn Fn(crate::client::WatchEvent) + Send + Sync>,
     ) -> ClientFuture<Option<crate::client::WatchHandle>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let result: CreateResourceWatchResult = active
                 .client
@@ -2419,7 +2332,7 @@ impl ResourceClient for WireHost {
                     "createResourceWatch",
                     CreateResourceWatchParams {
                         meta: None,
-                        channel: session,
+                        channel: root,
                         uri: uri.as_str().to_owned(),
                         recursive: None,
                         excludes: None,
@@ -2476,13 +2389,12 @@ impl ResourceClient for WireHost {
 
     fn search(
         &self,
-        session: crate::client::SessionUri,
         ask: crate::client::SearchAsk,
     ) -> ClientFuture<Option<himark_ahp_ext_types::search::SearchResult>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         let asked = self.run_ask(move |active| async move {
             let params = himark_ahp_ext_types::search::SearchParams {
-                channel: session,
+                channel: root,
                 folders: Some(ask.folders),
                 query: ask.query,
                 kind: ask.kind,
@@ -2504,13 +2416,12 @@ impl ResourceClient for WireHost {
 impl LocationsClient for WireHost {
     fn search_locations(
         &self,
-        session: crate::client::SessionUri,
         ask: crate::client::LocationsAsk,
     ) -> ClientFuture<Result<crate::client::ChannelUri, String>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         Box::pin(self.run_ask(move |active| async move {
             let params = himark_ahp_ext_types::locations::SearchLocationsParams {
-                channel: session,
+                channel: root,
                 folders: Some(ask.folders),
                 query: ask.query,
                 kind: ask.kind,
@@ -2528,13 +2439,12 @@ impl LocationsClient for WireHost {
 
     fn symbol_locations(
         &self,
-        session: crate::client::SessionUri,
         ask: crate::client::SymbolsAsk,
     ) -> ClientFuture<Result<crate::client::ChannelUri, String>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         Box::pin(self.run_ask(move |active| async move {
             let params = himark_ahp_ext_types::locations::SymbolLocationsParams {
-                channel: session,
+                channel: root,
                 folders: Some(ask.folders),
                 query: ask.query,
                 limit: Some(ask.limit as u64),
@@ -2550,14 +2460,13 @@ impl LocationsClient for WireHost {
 
     fn lsp_locations(
         &self,
-        session: crate::client::SessionUri,
         method: String,
         params: serde_json::Value,
     ) -> ClientFuture<Result<crate::client::ChannelUri, String>> {
-        let session = session.into_string();
+        let root = ROOT.to_owned();
         Box::pin(self.run_ask(move |active| async move {
             let params = himark_ahp_ext_types::locations::LspLocationsParams {
-                channel: session,
+                channel: root,
                 method,
                 params,
             };
@@ -2773,16 +2682,6 @@ impl WireHost {
     /// relaunch does), and a task parked on the feed would go on to
     /// take the next batch for nobody.
     fn poll_channel(&self, channel: Uri) -> ClientFuture<Vec<StateAction>> {
-        self.poll_feed(channel, None)
-    }
-
-    /// The next actions of `channel`: for its one reader, or for the
-    /// reader of `tap`.
-    fn poll_feed(
-        &self,
-        channel: Uri,
-        tap: Option<crate::client::TapId>,
-    ) -> ClientFuture<Vec<StateAction>> {
         let Some(active) = self.try_active() else {
             // The dial is the runtime's; this poll parks on the
             // unconnected road and re-arms when it lands.
@@ -2803,7 +2702,7 @@ impl WireHost {
                         .get(&channel)
                         .cloned();
                     match feed {
-                        Some(feed) => return PollFeed { feed, tap }.await,
+                        Some(feed) => return PollFeed { feed }.await,
                         None => {
                             // The SUBSCRIBE may still be in flight — the
                             // poll loop re-arms only when this future
@@ -2842,14 +2741,7 @@ pub struct Feed {
 
 #[derive(Default)]
 struct FeedState {
-    /// The actions that wait for the one reader of a channel without
-    /// taps.
     actions: VecDeque<StateAction>,
-
-    /// The open taps, each with the actions that wait for its reader.
-    /// While a tap is open, every action goes to every tap and none to
-    /// `actions`.
-    taps: Vec<(crate::client::TapId, VecDeque<StateAction>)>,
 
     /// The highest server seq landed on this connection. The host
     /// keeps ONE ROW PER TAP on a channel and serves each row (a
@@ -2934,39 +2826,10 @@ impl Feed {
                 return;
             }
         }
-        match state.taps.split_last_mut() {
-            None => state.actions.push_back(action),
-            Some((last, rest)) => {
-                for (_, waiting) in rest {
-                    waiting.push_back(action.clone());
-                }
-                last.1.push_back(action);
-            }
-        }
+        state.actions.push_back(action);
         for waker in state.wakers.drain(..) {
             waker.wake();
         }
-    }
-
-    /// Open `tap`: from now on its reader hears every action of the
-    /// channel. Opening an open tap changes nothing.
-    fn open_tap(&self, tap: crate::client::TapId) {
-        let mut state = self.state.lock().expect("feed state");
-        if state.taps.iter().any(|(open, _)| *open == tap) {
-            return;
-        }
-        let waiting = match state.taps.is_empty() {
-            true => std::mem::take(&mut state.actions),
-            false => VecDeque::new(),
-        };
-        state.taps.push((tap, waiting));
-    }
-
-    /// Close `tap`. Answers whether no tap is left open.
-    fn close_tap(&self, tap: crate::client::TapId) -> bool {
-        let mut state = self.state.lock().expect("feed state");
-        state.taps.retain(|(open, _)| *open != tap);
-        state.taps.is_empty()
     }
 
     fn arm_turns_capture(&self) -> OneShot<TurnsPage> {
@@ -2982,10 +2845,6 @@ impl Feed {
 
 pub(crate) struct PollFeed {
     feed: Arc<Feed>,
-
-    /// The tap to read, or `None` for a channel with one reader. A
-    /// tap that is not open has nothing to read.
-    tap: Option<crate::client::TapId>,
 }
 
 impl Future for PollFeed {
@@ -2993,25 +2852,14 @@ impl Future for PollFeed {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Vec<StateAction>> {
         let mut state = self.feed.state.lock().expect("feed state");
-        let state = &mut *state;
-        let waiting = match self.tap {
-            None => Some(&mut state.actions),
-            Some(tap) => state
-                .taps
-                .iter_mut()
-                .find(|(open, _)| *open == tap)
-                .map(|(_, waiting)| waiting),
-        };
-        match waiting {
-            Some(waiting) if !waiting.is_empty() => Poll::Ready(waiting.drain(..).collect()),
-            _ => {
-                let waker = cx.waker();
-                if !state.wakers.iter().any(|held| held.will_wake(waker)) {
-                    state.wakers.push(waker.clone());
-                }
-                Poll::Pending
+        if state.actions.is_empty() {
+            let waker = cx.waker();
+            if !state.wakers.iter().any(|held| held.will_wake(waker)) {
+                state.wakers.push(waker.clone());
             }
+            return Poll::Pending;
         }
+        Poll::Ready(state.actions.drain(..).collect())
     }
 }
 
@@ -3309,38 +3157,6 @@ mod tests {
     }
 
     #[test]
-    fn every_tap_of_a_feed_hears_every_action() {
-        let waker = std::task::Waker::noop();
-        let read = |feed: &Arc<Feed>, tap| {
-            let mut poll = PollFeed {
-                feed: Arc::clone(feed),
-                tap: Some(tap),
-            };
-            match Pin::new(&mut poll).poll(&mut Context::from_waker(waker)) {
-                Poll::Ready(actions) => actions.len(),
-                Poll::Pending => 0,
-            }
-        };
-        let feed = Arc::new(Feed::default());
-        let (first, second) = (crate::client::TapId::mint(), crate::client::TapId::mint());
-        feed.open_tap(first);
-        feed.open_tap(second);
-        feed.push(StateAction::Unknown(serde_json::Value::Null));
-        feed.push(StateAction::Unknown(serde_json::Value::Null));
-        // The first reader takes its actions; the second still has its own.
-        assert_eq!(read(&feed, first), 2);
-        assert_eq!(read(&feed, first), 0);
-        assert_eq!(read(&feed, second), 2);
-
-        // A closed tap hears nothing, and the feed knows its last tap.
-        assert!(!feed.close_tap(first));
-        feed.push(StateAction::Unknown(serde_json::Value::Null));
-        assert_eq!(read(&feed, first), 0);
-        assert_eq!(read(&feed, second), 1);
-        assert!(feed.close_tap(second));
-    }
-
-    #[test]
     fn a_feeds_push_wakes_every_waiter() {
         struct Flag(std::sync::atomic::AtomicBool);
         impl std::task::Wake for Flag {
@@ -3355,11 +3171,9 @@ mod tests {
         let second_waker = std::task::Waker::from(Arc::clone(&second));
         let mut poll_first = PollFeed {
             feed: Arc::clone(&feed),
-            tap: None,
         };
         let mut poll_second = PollFeed {
             feed: Arc::clone(&feed),
-            tap: None,
         };
         assert!(Pin::new(&mut poll_first)
             .poll(&mut Context::from_waker(&first_waker))

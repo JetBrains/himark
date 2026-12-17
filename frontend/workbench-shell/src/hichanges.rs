@@ -55,9 +55,10 @@ impl himark::commands::HimarkCommand for ToggleChangesView {
         let workspace = crate::workspace::entity_session(&entity);
         let changes = crate::workspace::entity_state(&entity).changes();
         let wire = crate::workspace::entity_state(&entity).changes_wire();
+        let list = crate::workspace::entity_state(&entity).folder_list();
         let folders = ahp_session::session::folders::session_folders(store, &workspace);
         fx.scope(crate::app::AppCommand::Verb, |fx| {
-            ahp_changes::changes::sync_folders(store, wire, folders, fx)
+            ahp_changes::changes::sync_folders(store, wire, &workspace.session, list, folders, fx)
         });
         // The canvas-open verb the tree emits — the window rides in
         // the closure; the view never holds one.
@@ -84,6 +85,7 @@ impl himark::commands::HimarkCommand for ToggleChangesView {
                 store,
                 ui,
                 changes,
+                list,
                 changesview::changes_view::ViewSets::WorkingCopies,
                 open_canvas,
             ),

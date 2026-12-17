@@ -3799,25 +3799,24 @@ fn the_wire_serves_a_session_filesystem() {
     .expect("createSession");
     println!("session: {session}");
 
-    let listed = block_on_seat(wire.resource_list(
-        session.clone(),
-        ahp_wire::client::ResourceUri::new(format!("file://{root}")),
-    ))
+    let listed = block_on_seat(
+        wire.resource_list(ahp_wire::client::ResourceUri::new(format!("file://{root}"))),
+    )
     .expect("resourceList answers");
     println!("listed: {listed:?}");
     assert!(listed
         .iter()
         .any(|(name, dir)| name == "seeded.txt" && !dir));
 
-    let read = block_on_seat(wire.resource_read(
-        session.clone(),
-        ahp_wire::client::ResourceUri::new(format!("file://{root}/seeded.txt")),
-    ))
+    let read = block_on_seat(
+        wire.resource_read(ahp_wire::client::ResourceUri::new(format!(
+            "file://{root}/seeded.txt"
+        ))),
+    )
     .expect("resourceRead answers");
     assert_eq!(read, "seeded on disk\n");
 
     assert!(block_on_seat(wire.resource_write(
-        session.clone(),
         ahp_wire::client::ResourceUri::new(format!("file://{root}/written.txt")),
         "written over the wire\n".to_owned(),
     )));
@@ -3830,7 +3829,6 @@ fn the_wire_serves_a_session_filesystem() {
     let fired = std::sync::Arc::new(AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&fired);
     let handle = block_on_seat(wire.resource_watch(
-        session.clone(),
         ahp_wire::client::ResourceUri::new(format!("file://{root}")),
         std::sync::Arc::new(move |_event| {
             counter.fetch_add(1, Ordering::Relaxed);
@@ -4286,10 +4284,8 @@ fn a_document_channel_survives_reconnects() {
         file.canonicalize().expect("canonical").display()
     ));
     let session = ahp_wire::client::SessionUri::new("hihost-fs:/local");
-    let opened_a = drive(alice_seat.open_document(session.clone(), Some(uri.clone()), None))
-        .expect("alice opens");
-    let opened_b =
-        drive(bob_seat.open_document(session.clone(), Some(uri.clone()), None)).expect("bob opens");
+    let opened_a = drive(alice_seat.open_document(Some(uri.clone()), None)).expect("alice opens");
+    let opened_b = drive(bob_seat.open_document(Some(uri.clone()), None)).expect("bob opens");
     assert_eq!(opened_a.document, opened_b.document, "idempotent open");
     let channel = ahp_wire::client::ChannelUri::new(opened_a.document);
     let snapshot_a =
@@ -5654,11 +5650,10 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
     assert_eq!(folders.len(), 1, "the session bound its workspace");
 
     {
-        let (server, session) =
-            ahp_wire::client::parse(folders[0].authority().as_str()).expect("an ahp authority");
+        let server = ahp_wire::client::route(engine.store(), folders[0].authority().as_str())
+            .expect("the folder's host");
         let seat = ahp_wire::client::Servers::client(engine.store(), server).expect("the seat");
         let listed = block_on_seat(seat.resources.resource_list(
-            session,
             ahp_wire::client::ResourceUri::new(format!("file://{}", work.display())),
         ))
         .expect("the seat lists");
@@ -5898,18 +5893,9 @@ fn two_wire_clients_converge_on_one_document() {
         format!("unix:{}", socket.display()),
     ));
 
-    let opened_a = block_on(alice_seat.open_document(
-        ahp_wire::client::SessionUri::new("hihost-fs:/local"),
-        Some(uri.clone()),
-        None,
-    ))
-    .expect("alice opens");
-    let opened_b = block_on(bob_seat.open_document(
-        ahp_wire::client::SessionUri::new("hihost-fs:/local"),
-        Some(uri.clone()),
-        None,
-    ))
-    .expect("bob opens");
+    let opened_a =
+        block_on(alice_seat.open_document(Some(uri.clone()), None)).expect("alice opens");
+    let opened_b = block_on(bob_seat.open_document(Some(uri.clone()), None)).expect("bob opens");
     assert_eq!(opened_a.document, opened_b.document, "idempotent open");
     let channel = ahp_wire::client::ChannelUri::new(opened_a.document);
 
@@ -8403,9 +8389,11 @@ fn the_changes_hold_exactly_the_folders_of_the_session() {
     let changes_names = |engine: &HimarkEngine| {
         let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .expect("the window entity");
+        let state = workbench_shell::workspace::entity_state(&entity);
         names(changesview::hichanges::Changes::folders(
             engine.store(),
-            workbench_shell::workspace::entity_state(&entity).changes(),
+            state.changes(),
+            state.folder_list(),
         ))
     };
     settle_until(&mut engine, "the folder session opened", |engine| {

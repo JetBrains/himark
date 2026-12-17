@@ -42,12 +42,11 @@ pub(crate) fn install_shell_roads(store: &mut Store) {
     )));
     OpenEditedRoad::install(
         store,
-        OpenEditedRoad(Arc::new(|store, server, session, uri| {
+        OpenEditedRoad(Arc::new(|store, server, _session, uri| {
             himark::commands::AppRequests::push(
                 store,
                 Arc::new(OpenEditedFile {
                     server,
-                    session,
                     uri,
                 }),
             );
@@ -60,7 +59,6 @@ pub(crate) fn install_shell_roads(store: &mut Store) {
 /// the same road a search hit or a changes row takes.
 pub(crate) struct OpenEditedFile {
     server: ahp_wire::client::HostId,
-    session: ahp_wire::client::SessionUri,
     uri: String,
 }
 
@@ -88,10 +86,7 @@ impl himark::commands::HimarkCommand for OpenEditedFile {
         let Some(uris) = ahp_session::session::state::Hosts::uris(store, self.server) else {
             return;
         };
-        let authority = editor::location::Authority::new(ahp_wire::client::authority(
-            self.server,
-            &self.session,
-        ));
+        let authority = ahp_wire::client::authority(store, self.server);
         let Some(location) = uris.location_of(
             &ahp_wire::client::ResourceUri::new(self.uri.as_str()),
             editor::location::ResourceType::document(),

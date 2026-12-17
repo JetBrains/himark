@@ -482,10 +482,13 @@ async fn a_reload_restarts_the_server_from_a_new_answer() {
     .expect("the open document reached the new server");
     assert_eq!(replayed["uri"], uri.as_str(), "{replayed}");
 
-    let unknown = client
-        .request("lsp/reload", json!({"channel": "ahp-session:/none"}))
+    // The language servers belong to the host and serve every
+    // session: a reload names the session whose workspace it is
+    // for, and the host does not guess one.
+    let unnamed = client
+        .request("lsp/reload", json!({"channel": "ahp-root://"}))
         .await;
-    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    assert_eq!(unnamed["error"]["code"], -32602, "{unnamed}");
 }
 
 /// A path that no `.idecli` governs keeps the built-in table.

@@ -60,15 +60,17 @@ Forwarded calls wrap their LSP params in a routing envelope:
 
 ```typescript
 interface LspRequestParams {
-  /** The session's channel URI. */
+  /** `ahp-root://` or a session's channel URI. The host reads the
+   *  session only for a call about a whole workspace (one whose
+   *  `params` name no `textDocument.uri`): that session's
+   *  workspace. A client that has a session may always send it. */
   channel: string;
   /** The LSP request's params, verbatim. */
   params: unknown;
 }
 ```
 
-An envelope without `params` answers *Invalid params* (`-32602`); an
-unknown session channel answers `-32602`.
+An envelope without `params` answers *Invalid params* (`-32602`).
 
 The result of a forwarded request is the LSP result, **verbatim** —
 no envelope. An error from the language server passes through as a
@@ -80,10 +82,14 @@ answer never blocks the connection.
 
 The routing target is `params.textDocument.uri` when the forwarded
 params carry one; otherwise the placeholder `<first working
-directory>/_`, so workspace-scoped calls route by the session alone.
+directory>/_` of the session that the channel names. A call that
+names no document on a channel that names no session answers
+*Invalid params* (`-32602`): the host does not guess a workspace.
+The language services belong to the host; a session only says whose
+workspace a call is about.
 The server chooses the language server by matching the target's file
 extension against its language-server configuration, rooted at the
-longest session working directory containing the target (the
+longest working directory, of any session, containing the target (the
 reference server's default configuration runs rust-analyzer for
 `.rs`). When no configuration row matches, no working directory
 contains the target, or the chosen server cannot be started, the
@@ -152,7 +158,8 @@ way an LSP client would after `initialize`.
 
 ```typescript
 interface LspCapabilitiesParams {
-  /** The session's channel URI. */
+  /** `ahp-root://`. A session's channel URI is accepted and means
+   *  the same (docs/ahp/host-and-session.md). */
   channel: string;
   /** The resource whose language server is being asked about. */
   uri: string;
@@ -164,21 +171,23 @@ type LspCapabilitiesResult = {
 } | null;
 ```
 
-An unknown session channel answers `-32602`. `null` means no
+`null` means no
 language server serves the resource (or its handshake has not
-completed). The answer MAY change over a session's lifetime; clients
+completed). The answer MAY change over time; clients
 SHOULD treat it as a hint, and treat `NoLanguageServer` on a later
 call as the authoritative signal.
 
 ### 5.1 `lsp/reload`
 
-Stops the language servers of a session and makes the host decide
-again which servers serve it. A user asks for it after a change of
+Stops the language servers of a session's workspace and makes the
+host decide again which servers serve it. A user asks for it after a
+change of
 the project configuration, or when a server misbehaves.
 
 ``` typescript
 interface LspReloadParams {
-  /** The session's channel URI. */
+  /** The channel URI of the session whose workspace is reloaded.
+   *  The root is refused: the host does not guess a workspace. */
   channel: string;
 }
 
@@ -194,7 +203,8 @@ the configuration of these directories and clears the relaunch limit
 of these servers. It answers at once. The new servers start in the
 background, and the host sends them the open documents again. A
 forwarded request that arrives meanwhile waits for its server, as a
-first request does. An unknown session channel answers `-32602`.
+first request does. A channel that names no session answers
+`-32602`.
 
 A server that several sessions share stops for all of them.
 
@@ -211,19 +221,19 @@ initiates stays server-side (§7.2).
 
 ```typescript
 interface LspDiagnosticsParams {
-  /** The session's channel URI. */
+  /** `ahp-root://`. A session's channel URI is accepted and means
+   *  the same (docs/ahp/host-and-session.md). */
   channel: string;
 }
 
 interface LspDiagnosticsResult {
-  /** The session's diagnostics channel URI. */
+  /** The host's diagnostics channel URI. */
   channel: string; // "ahp-lsp-diagnostics:/<uuid>"
 }
 ```
 
-One diagnostics channel per session; the request is idempotent — a
-repeat call answers the existing channel. An unknown session channel
-answers `-32602`.
+One diagnostics channel for the host; the request is idempotent — a
+repeat call answers the existing channel.
 
 ### 6.2 Subscribe and snapshot
 
@@ -332,7 +342,6 @@ Other conditions:
 
 | condition | answer |
 |---|---|
-| unknown session channel | JSON-RPC error `-32602` (Invalid params) |
 | envelope without `params` | JSON-RPC error `-32602` |
 | language server answered an LSP error | that error, passed through verbatim |
 | forwarded request cancelled | LSP `RequestCancelled` (`-32800`), passed through |

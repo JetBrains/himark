@@ -1935,10 +1935,12 @@ async fn search_serves_the_session_directories() {
         .await;
     assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
 
-    let refused = client
-        .request_any("search", json!({"channel": "hihost:/nope", "query": "x"}))
+    // A search belongs to the host: a channel that names no session
+    // means the root, and the ask is served.
+    let rooted = client
+        .request_any("search", json!({"channel": ROOT, "query": "x"}))
         .await;
-    assert_eq!(refused["error"]["code"], json!(-32001), "{refused}");
+    assert!(rooted["result"]["hits"].is_array(), "{rooted}");
 
     let refused = client
         .request_any(
@@ -2305,13 +2307,10 @@ async fn search_locations_refuses_bad_queries() {
         .await;
     assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
 
-    let refused = client
-        .request_any(
-            "searchLocations",
-            json!({"channel": "ahp-session:/nope", "query": "x"}),
-        )
+    let rooted = client
+        .request_any("searchLocations", json!({"channel": ROOT, "query": "x"}))
         .await;
-    assert_eq!(refused["error"]["code"], json!(-32001), "{refused}");
+    assert!(rooted["result"]["channel"].is_string(), "{rooted}");
 }
 
 #[tokio::test]
@@ -2471,14 +2470,6 @@ async fn lsp_locations_refuses_foreign_methods() {
             "{method}: {refused}"
         );
     }
-
-    let refused = client
-        .request_any(
-            "lsp/locations",
-            json!({"channel": "ahp-session:/nope", "method": "textDocument/references", "params": {}}),
-        )
-        .await;
-    assert_eq!(refused["error"]["code"], json!(-32602), "{refused}");
 }
 
 #[tokio::test]
@@ -3378,6 +3369,47 @@ async fn a_mirrored_document_opens_idempotently_and_disposes() {
         )
         .await;
     assert_ne!(fresh["document"], channel.as_str(), "a fresh document");
+}
+
+/// A document belongs to the host, not to a session: whatever
+/// channel an open names, a file has one mirror
+/// (docs/ahp/host-and-session.md).
+#[tokio::test]
+async fn a_file_has_one_mirror_whoever_opens_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, "# notes\n").unwrap();
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let uri = format!("file://{}", file.display());
+    let mut channels = Vec::new();
+    for channel in [ROOT, "hihost-fs:/local", "ahp-session:/unknown"] {
+        let opened = client
+            .request("openDocument", json!({"channel": channel, "uri": uri}))
+            .await;
+        channels.push(opened["document"].as_str().expect("a channel").to_owned());
+    }
+    assert_eq!(channels[0], channels[1], "the root and a session");
+    assert_eq!(
+        channels[0], channels[2],
+        "a session that the host does not know"
+    );
+
+    // One diagnostics channel for the host, too.
+    let mut diagnostics = Vec::new();
+    for channel in [ROOT, "hihost-fs:/local"] {
+        let answer = client
+            .request("lsp/diagnostics", json!({"channel": channel}))
+            .await;
+        diagnostics.push(answer["channel"].as_str().expect("a channel").to_owned());
+    }
+    assert_eq!(diagnostics[0], diagnostics[1]);
 }
 
 /// A connection that dies without unsubscribing is the last

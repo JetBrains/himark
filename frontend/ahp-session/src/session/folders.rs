@@ -24,7 +24,7 @@ pub fn session_folders(
     };
     mirrored
         .iter()
-        .filter_map(|uri| folder_location(uris.as_ref(), session, uri))
+        .filter_map(|uri| folder_location(store, uris.as_ref(), session, uri))
         .collect()
 }
 
@@ -52,6 +52,7 @@ pub fn all_session_folders(store: &Store) -> Vec<editor::location::ResourceLocat
 }
 
 fn folder_location(
+    store: &Store,
     uris: &dyn ahp_wire::client::ResourceUriMap,
     key: &SessionId,
     uri: &str,
@@ -59,7 +60,7 @@ fn folder_location(
     uris.location_of(
         &ahp_wire::client::ResourceUri::new(uri),
         editor::location::ResourceType::directory(),
-        &editor::location::Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+        &ahp_wire::client::authority(store, key.host),
     )
     .filter(|location| !location.path().is_empty())
 }

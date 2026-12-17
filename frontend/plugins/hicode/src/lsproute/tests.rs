@@ -62,14 +62,7 @@ fn lsp_backend() -> (tempfile::TempDir, Arc<ClientDirectory>, std::path::PathBuf
     .expect("the directory dispatches");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let (server, _) = ahp_wire::client::parse(&ahp_wire::client::authority(
-        {
-            let (server, _) = ahp_wire::client::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    ))
-    .expect("parses");
+    let server = ahp_wire::client::parse("ahp:1").expect("id");
     directory.record(server, ahp_wire::client::Client::of(seat));
     directory.set_local(server);
     (dir, directory, root)

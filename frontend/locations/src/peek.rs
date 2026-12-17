@@ -851,7 +851,7 @@ mod tests {
         let documents = imba::store::Id::mint();
         store.put_entity(documents, documents::OpenDocuments::default());
         let lists = imba::store::Id::mint();
-        store.put_entity(lists, LocationLists::wired(documents));
+        store.put_entity(lists, LocationLists::wired(documents, None));
         let feed = FeedId::mint();
         let mut row = crate::LocationsFeedRow {
             title: "References".to_owned(),
@@ -1237,13 +1237,11 @@ fn peek_markup() -> editor::markup::MarkupId {
 /// owner), how a deliberate open reaches a window, and how the feed
 /// fronts in the dock.
 pub struct GoToReference {
-    /// The documents collection's sibling lists — the session row
-    /// linkage, answered by whoever owns the catalog.
+    /// The location lists of the session that an editor belongs to,
+    /// by the markups that the editor shows — answered by whoever
+    /// owns the catalog.
     pub lists: Arc<
-        dyn Fn(
-                &Store,
-                imba::store::Id<documents::OpenDocuments>,
-            ) -> Option<imba::store::Id<LocationLists>>
+        dyn Fn(&Store, &[editor::markup::MarkupId]) -> Option<imba::store::Id<LocationLists>>
             + Send
             + Sync,
     >,
@@ -1285,7 +1283,7 @@ impl documents::dynamic::DocumentCommand for GoToReference {
     ) {
         let _ = payload;
         // Phase one: mint the feed, mount the card.
-        let Some(lists) = (self.lists)(store, documents) else {
+        let Some(lists) = (self.lists)(store, &document.editor_markups(editor)) else {
             return;
         };
         let caret = document.caret_byte(editor);

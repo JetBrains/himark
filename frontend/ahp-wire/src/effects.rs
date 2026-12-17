@@ -239,7 +239,6 @@ pub struct PollChatActionsEffect {
 pub struct SubscribeChangesetEffect {
     pub client: Arc<dyn ChangesClient>,
     pub channel: ChannelUri,
-    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for SubscribeChangesetEffect {
@@ -255,7 +254,6 @@ impl Effect for SubscribeChangesetEffect {
 pub struct SubscribeHistoryEffect {
     pub client: Arc<dyn HistoryClient>,
     pub channel: ChannelUri,
-    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for SubscribeHistoryEffect {
@@ -271,7 +269,6 @@ impl Effect for SubscribeHistoryEffect {
 pub struct PollChangesetEffect {
     pub client: Arc<dyn ChangesClient>,
     pub channel: ChannelUri,
-    pub tap: crate::client::TapId,
 }
 
 impl std::fmt::Display for PollChangesetEffect {
@@ -341,15 +338,14 @@ impl Effect for UnsubscribeLocationsEffect {
     type Result = ();
 }
 
-/// Mint-or-find the session's diagnostics channel (ahp-lsp.md §6.1).
+/// Mint-or-find the host's diagnostics channel (ahp-lsp.md §6.1).
 pub struct LspDiagnosticsChannelEffect {
     pub client: Arc<dyn LspClient>,
-    pub session: SessionUri,
 }
 
 impl std::fmt::Display for LspDiagnosticsChannelEffect {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "lsp diagnostics channel {}", self.session.as_str())
+        out.write_str("lsp diagnostics channel")
     }
 }
 

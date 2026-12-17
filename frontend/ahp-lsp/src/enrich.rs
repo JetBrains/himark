@@ -13,7 +13,7 @@
 use ::editor::theme::ThemeStyles as _;
 use std::sync::Arc;
 
-use ahp_wire::client::{LspClient, ResourceUri, SessionUri};
+use ahp_wire::client::{LspClient, ResourceUri};
 use documents::text_ext::LineCol;
 use documents::{DocumentId, OpenDocuments};
 use editor::location::ResourceLocation;
@@ -69,7 +69,6 @@ pub struct HintItem {
 /// once per language server and cached by the handler).
 pub struct LspSemanticTokensEffect {
     pub client: Arc<dyn LspClient>,
-    pub session: SessionUri,
     pub uri: ResourceUri,
 }
 
@@ -86,7 +85,6 @@ impl imba::effect::Effect for LspSemanticTokensEffect {
 /// `textDocument/inlayHint` over the whole resource.
 pub struct LspInlayHintsEffect {
     pub client: Arc<dyn LspClient>,
-    pub session: SessionUri,
     pub uri: ResourceUri,
     /// The end of the text at ask time — the hint range's end.
     pub end: LineCol,
@@ -148,13 +146,13 @@ impl HandleSemanticTokens {
             .next()
             .unwrap_or_default()
             .to_owned();
-        let key = format!("{}#{extension}", effect.session.as_str());
+        let key = format!("{:p}#{extension}", Arc::as_ptr(&effect.client));
         if let Some(legend) = self.legends.lock().expect("legends").get(&key) {
             return Some(Arc::clone(legend));
         }
         let capabilities = effect
             .client
-            .lsp_capabilities(effect.session.clone(), effect.uri.clone())
+            .lsp_capabilities(effect.uri.clone())
             .await
             .ok()??;
         let legend = Arc::new(Legend::of_capabilities(&capabilities)?);
@@ -172,11 +170,7 @@ impl EffectHandler<LspSemanticTokensEffect> for HandleSemanticTokens {
         let params = serde_json::json!({ "textDocument": { "uri": effect.uri.as_str() } });
         let result = effect
             .client
-            .lsp(
-                effect.session.clone(),
-                "textDocument/semanticTokens/full".to_owned(),
-                params,
-            )
+            .lsp("textDocument/semanticTokens/full".to_owned(), params)
             .await
             .ok()?;
         Some(decode_semantic_tokens(&result, &legend))
@@ -196,11 +190,7 @@ impl EffectHandler<LspInlayHintsEffect> for HandleInlayHints {
         });
         let result = effect
             .client
-            .lsp(
-                effect.session.clone(),
-                "textDocument/inlayHint".to_owned(),
-                params,
-            )
+            .lsp("textDocument/inlayHint".to_owned(), params)
             .await
             .ok()?;
         Some(parse_inlay_hints(&result))
@@ -526,7 +516,7 @@ pub fn sync(store: &mut Store, wire: imba::store::Id<EnrichWire>, fx: &mut Fx<'_
         let Some(location) = OpenDocuments::location(store, documents, document) else {
             continue;
         };
-        let Some((_, client, session)) =
+        let Some((_, client)) =
             ahp_wire::client::route_client(store, location.authority().as_str())
         else {
             continue;
@@ -558,7 +548,6 @@ pub fn sync(store: &mut Store, wire: imba::store::Id<EnrichWire>, fx: &mut Fx<'_
             .unwrap_or_default();
         let tokens = AnyEffect::new(LspSemanticTokensEffect {
             client: client.lsp.clone(),
-            session: session.clone(),
             uri: uri.clone(),
         })
         .map(move |result| {
@@ -577,7 +566,6 @@ pub fn sync(store: &mut Store, wire: imba::store::Id<EnrichWire>, fx: &mut Fx<'_
         fx.relaunch_erased(&mut asks.tokens, tokens);
         let hints = AnyEffect::new(LspInlayHintsEffect {
             client: client.lsp.clone(),
-            session,
             uri,
             end,
         })

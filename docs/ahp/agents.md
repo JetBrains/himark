@@ -420,6 +420,11 @@ app-side), and the host's uri codec (`ResourceUriMap` — installed at
 registration). One seat is additionally designated `LocalHost` — the
 fallback address for plain file workspaces and folder picks.
 
+Agreed 2026-12-16, not built: the row also carries the change sets
+and histories whose URLs are named by a path on the host. A session
+names them and does not own them (docs/ahp/vcs.md, "The model: a
+change set is a URL").
+
 Rules:
 
 - **Opening a session** (a row pick, a fresh creation, a folder pick

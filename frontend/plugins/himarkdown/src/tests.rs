@@ -1773,6 +1773,7 @@ fn demo_open_pipeline_applies_markup_and_layout() {
         &mut document,
         600.0,
         None,
+        &[],
         &mut batch.effects(),
     );
     let entity_id = EditorIdView::new(test_docs(), document_id, editor_id);

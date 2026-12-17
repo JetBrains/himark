@@ -134,6 +134,10 @@ pub struct ChangesView {
     /// The collection whose sets this view unites — the store road.
     changes: imba::store::Id<ChangeSets>,
 
+    /// The folders that this view shows: the list of the session that
+    /// opened it.
+    folders: crate::hichanges::FolderListId,
+
     /// The canvas-open verb, injected at mount (the shell's window
     /// rides inside the closure, never in the view).
     open_canvas: CanvasOpener,
@@ -153,6 +157,7 @@ impl Clone for ChangesView {
             list: self.list.clone(),
             items: self.items.clone(),
             changes: self.changes,
+            folders: self.folders,
             open_canvas: self.open_canvas.clone(),
             sets: self.sets,
             grown: self.grown.clone(),
@@ -167,6 +172,7 @@ impl ChangesView {
         store: &Store,
         ui: &UiCtx,
         changes: imba::store::Id<ChangeSets>,
+        folders: crate::hichanges::FolderListId,
         sets: ViewSets,
         open_canvas: CanvasOpener,
     ) -> Self {
@@ -196,6 +202,7 @@ impl ChangesView {
             .with_folds(),
             items: rpds::HashTrieMapSync::new_sync(),
             changes,
+            folders,
             open_canvas,
             sets,
             grown: rpds::HashTrieMapSync::new_sync(),
@@ -215,7 +222,7 @@ impl ChangesView {
         let Some(history) = Changes::of(store, self.changes).map(|held| held.history()) else {
             return Vec::new();
         };
-        Changes::folders(store, self.changes)
+        Changes::folders(store, self.changes, self.folders)
             .iter()
             .filter_map(|folder| {
                 let entry = History::folder(store, history, folder)?;
@@ -269,27 +276,28 @@ impl ChangesView {
         let ink = editor::env::Themes::of(store).part(::editor::theme::InkChrome::KEY);
         let counts = (ink.added.0, ink.removed.0);
         let history = Changes::of(store, self.changes).map(|held| held.history());
-        let nodes: Vec<ForestNode<ResourceLocation>> = Changes::folders(store, self.changes)
-            .iter()
-            .map(|folder| match (self.sets, history) {
-                (ViewSets::History, Some(history)) => crate::hihistory::graph_node(
-                    store,
-                    history,
-                    folder,
-                    History::folder(store, history, folder).as_ref(),
-                    &mut items,
-                    counts,
-                    ink.ink_4.0,
-                ),
-                _ => crate::hichanges::folder_node(
-                    folder,
-                    Changes::folder(store, self.changes, folder).as_ref(),
-                    &mut items,
-                    counts,
-                    ink.ink_4.0,
-                ),
-            })
-            .collect();
+        let nodes: Vec<ForestNode<ResourceLocation>> =
+            Changes::folders(store, self.changes, self.folders)
+                .iter()
+                .map(|folder| match (self.sets, history) {
+                    (ViewSets::History, Some(history)) => crate::hihistory::graph_node(
+                        store,
+                        history,
+                        folder,
+                        History::folder(store, history, folder).as_ref(),
+                        &mut items,
+                        counts,
+                        ink.ink_4.0,
+                    ),
+                    _ => crate::hichanges::folder_node(
+                        folder,
+                        Changes::folder(store, self.changes, folder).as_ref(),
+                        &mut items,
+                        counts,
+                        ink.ink_4.0,
+                    ),
+                })
+                .collect();
 
         // A commit row arrives collapsed; only rows the view has
         // never shown are preset, so a user's expansion survives.
@@ -309,7 +317,7 @@ impl ChangesView {
     fn displayed_sets(&self, store: &Store) -> Vec<crate::hichanges::ChangeSetId> {
         let mut sets = Vec::new();
         let history = Changes::of(store, self.changes).map(|held| held.history());
-        for folder in Changes::folders(store, self.changes) {
+        for folder in Changes::folders(store, self.changes, self.folders) {
             sets.extend(Changes::id_for_folder(store, self.changes, &folder));
             if let (ViewSets::History, Some(history)) = (self.sets, history) {
                 if let Some(entry) = History::folder(store, history, &folder) {
@@ -487,7 +495,7 @@ impl View for ChangesView {
                 else {
                     return;
                 };
-                for folder in Changes::folders(store, self.changes) {
+                for folder in Changes::folders(store, self.changes, self.folders) {
                     let Some(entry) = History::folder(store, history, &folder) else {
                         continue;
                     };
@@ -598,13 +606,15 @@ impl<'a> ChangesViewLayout<'a> {
         let history = Changes::of(store, this.changes).map(|held| held.history());
         let pageable = this.sets == ViewSets::History
             && history.is_some_and(|history| {
-                Changes::folders(store, this.changes).iter().any(|folder| {
-                    History::folder(store, history, folder).is_some_and(|entry| {
-                        entry.more.as_deref().is_some_and(|more| {
-                            this.grown.get(folder).map(String::as_str) != Some(more)
+                Changes::folders(store, this.changes, this.folders)
+                    .iter()
+                    .any(|folder| {
+                        History::folder(store, history, folder).is_some_and(|entry| {
+                            entry.more.as_deref().is_some_and(|more| {
+                                this.grown.get(folder).map(String::as_str) != Some(more)
+                            })
                         })
                     })
-                })
             });
         let total_height = content.height;
         section.wrap(move |inner| GrowShell {

@@ -18,10 +18,62 @@ use himark::bridge::ViewBridgeId;
 #[derive(Clone, Default)]
 pub struct MountSessions(pub rpds::HashTrieMapSync<u64, ahp_wire::SessionId>);
 
+/// The mount `id` belongs to `session`. An editor that the mount
+/// shows takes the session's markup: the session's comment cards show
+/// in it, and the editor tells which session it belongs to
+/// (docs/ahp/host-and-session.md).
 pub fn remember_session(store: &mut Store, id: ViewBridgeId, session: ahp_wire::SessionId) {
     let mut map = store.get::<MountSessions>().cloned().unwrap_or_default();
-    map.0.insert_mut(id.raw(), session);
+    map.0.insert_mut(id.raw(), session.clone());
     store.put(map);
+    show_session_markup(store, id, &session);
+}
+
+/// The editor that each mounted bridge shows, for the bridges that
+/// show one.
+#[derive(Clone, Default)]
+struct MountEditors(
+    rpds::HashTrieMapSync<
+        u64,
+        (
+            imba::store::Id<documents::OpenDocuments>,
+            documents::DocumentId,
+            editor::editor::EditorId,
+        ),
+    >,
+);
+
+/// The mount `id` shows `editor`. A mount is bound to its session
+/// after it is minted (`remember_session`), so the editor is kept
+/// here until then.
+pub fn remember_editor(
+    store: &mut Store,
+    id: ViewBridgeId,
+    documents: imba::store::Id<documents::OpenDocuments>,
+    document: documents::DocumentId,
+    editor: editor::editor::EditorId,
+) {
+    let mut map = store.get::<MountEditors>().cloned().unwrap_or_default();
+    map.0.insert_mut(id.raw(), (documents, document, editor));
+    store.put(map);
+    if let Some(session) = session_of(store, id) {
+        show_session_markup(store, id, &session);
+    }
+}
+
+fn show_session_markup(store: &mut Store, id: ViewBridgeId, session: &ahp_wire::SessionId) {
+    let Some((documents, document, editor)) = store
+        .get::<MountEditors>()
+        .and_then(|map| map.0.get(&id.raw()).copied())
+    else {
+        return;
+    };
+    let markup = ahp_session::session::state::Hosts::ensure_state(store, session).markup();
+    let Some(mut held) = documents::OpenDocuments::document(store, documents, document) else {
+        return;
+    };
+    held.show_markup(editor, markup);
+    documents::OpenDocuments::put_document(store, documents, document, held);
 }
 
 pub fn session_of(store: &Store, id: ViewBridgeId) -> Option<ahp_wire::SessionId> {
@@ -117,4 +169,8 @@ pub fn forget_session(store: &mut Store, id: ViewBridgeId) {
     };
     map.0.remove_mut(&id.raw());
     store.put(map);
+    if let Some(mut editors) = store.get::<MountEditors>().cloned() {
+        editors.0.remove_mut(&id.raw());
+        store.put(editors);
+    }
 }

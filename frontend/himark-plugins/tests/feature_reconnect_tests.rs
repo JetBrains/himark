@@ -166,7 +166,7 @@ fn a_document_poll_hears_the_restart_instead_of_freezing() {
     block_on(bench.a.connect()).expect("connected");
     std::fs::write(bench.dir.path().join("shared.md"), "shared\n").expect("the file");
     let uri = bench.file_uri("shared.md");
-    let opened = block_on(bench.a.open_document(bench.local(), Some(uri), None)).expect("opened");
+    let opened = block_on(bench.a.open_document(Some(uri), None)).expect("opened");
     let channel = ChannelUri::new(opened.document);
     block_on(bench.a.subscribe_document(channel.clone())).expect("subscribed");
 
@@ -201,8 +201,7 @@ fn a_document_poll_hears_the_restart_instead_of_freezing() {
     ));
     block_on(b.connect()).expect("b connected");
     let reopened =
-        block_on(b.open_document(bench.local(), Some(bench.file_uri("shared.md")), None))
-            .expect("b reopened");
+        block_on(b.open_document(Some(bench.file_uri("shared.md")), None)).expect("b reopened");
     assert_eq!(
         ChannelUri::new(reopened.document.clone()),
         channel,
@@ -264,19 +263,13 @@ fn a_fresh_open_after_the_restart_mints_a_live_channel() {
     block_on(bench.a.connect()).expect("connected");
     std::fs::write(bench.dir.path().join("shared.md"), "shared\n").expect("the file");
     let uri = bench.file_uri("shared.md");
-    let opened = block_on(
-        bench
-            .a
-            .open_document(bench.local(), Some(uri.clone()), None),
-    )
-    .expect("opened");
+    let opened = block_on(bench.a.open_document(Some(uri.clone()), None)).expect("opened");
     let stale = ChannelUri::new(opened.document);
     block_on(bench.a.subscribe_document(stale.clone())).expect("subscribed");
 
     bench.restart();
 
-    let reopened =
-        block_on(bench.a.open_document(bench.local(), Some(uri), None)).expect("reopened");
+    let reopened = block_on(bench.a.open_document(Some(uri), None)).expect("reopened");
     let fresh = ChannelUri::new(reopened.document);
     let snapshot = block_on(bench.a.subscribe_document(fresh)).expect("resubscribed");
     assert_eq!(
@@ -310,7 +303,7 @@ fn a_watch_says_died_when_its_connection_dies() {
             }
         })
     };
-    let handle = block_on(bench.a.resource_watch(bench.local(), uri, events));
+    let handle = block_on(bench.a.resource_watch(uri, events));
     assert!(handle.is_some(), "the watch stood");
 
     // The connection dies; the HOST STAYS. No restart, no redirect —

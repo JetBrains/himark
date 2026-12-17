@@ -24,7 +24,6 @@ use imba::{
 };
 
 use crate::rows::{CommentFacts, CommentsRow};
-use crate::view::comments_markup;
 use crate::{AnnotationId, CommentRecord, Comments};
 
 const COMMENT_KIND: &str = "comment";
@@ -618,8 +617,9 @@ fn live_range(
     let documents = Comments::documents_of(store, comments)?;
     let doc = documents::OpenDocuments::document_ref(store, documents, document)?;
     let byte_count = doc.text().byte_count().min(u32::MAX as usize) as u32;
-    let markup = doc.feature_markup(comments_markup())?;
-    let extras = [(comments_markup(), markup)];
+    let id = Comments::markup_of(store, comments)?;
+    let markup = doc.feature_markup(id)?;
+    let extras = [(id, markup)];
     let interval = editor::markup::OverlaidMarkup::new(doc.markup(), &extras)
         .all_inlays_in(0..byte_count)
         .into_iter()

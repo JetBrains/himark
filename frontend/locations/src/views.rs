@@ -60,8 +60,9 @@ impl documents::DocumentHook for LocationsWashHook {
 
 /// Install the feed's find-results markup on an opened document:
 /// every occurrence of this feed in the file, washed
-/// `StyleId::Match`, Document-scoped so every editor of the file —
-/// current and future panes — shows it. Ranges resolve against the
+/// `StyleId::Match`, shown on the editors of the session that the
+/// lists belong to (every editor, for lists of no session). Ranges
+/// resolve against the
 /// LIVE text and shift with edits like all markup; the wash leaves
 /// with the feed (`DisposeFeed`).
 #[doc(hidden)]
@@ -122,7 +123,21 @@ impl imba::command::DynamicCommand for WashDocument {
         ranges.dedup();
         let theme = editor::env::Themes::of(store);
         let markup = editor::markup::MarkupId::mint();
-        document.ensure_document_markup(markup);
+        match LocationLists::session_markup_of(store, self.lists) {
+            None => document.ensure_document_markup(markup),
+            Some(session) => {
+                // The search is one session's: only its editors of
+                // the document show the wash.
+                document.ensure_view_markup(markup);
+                let editors: Vec<_> = document
+                    .editor_ids()
+                    .filter(|editor| document.editor_markups(*editor).contains(&session))
+                    .collect();
+                for editor in editors {
+                    document.show_markup(editor, markup);
+                }
+            }
+        }
         let mut tints = editor::markup::Markup::new();
         for range in &ranges {
             tints.push_styled(

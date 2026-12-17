@@ -19,7 +19,7 @@ impl EffectHandler<SearchLocationsEffect> for RouteSearchLocations {
         let Some(first) = effect.folders.first() else {
             return Err("no folders to search".to_owned());
         };
-        let Some((client, session)) = ahp_wire::fs::client_of(&self.directory, first) else {
+        let Some(client) = ahp_wire::fs::client_of(&self.directory, first) else {
             return Err(format!("no client serves {}", first.authority().as_str()));
         };
         // A session's folders live on one client; a stray foreign
@@ -41,7 +41,7 @@ impl EffectHandler<SearchLocationsEffect> for RouteSearchLocations {
             case_sensitive: effect.case_sensitive,
             limit: effect.limit,
         };
-        let channel = client.locations.search_locations(session, ask).await?;
+        let channel = client.locations.search_locations(ask).await?;
         Ok(LocationsChannel {
             client: std::sync::Arc::clone(&client.locations),
             channel,
@@ -62,7 +62,7 @@ impl EffectHandler<crate::SymbolLocationsEffect> for RouteSymbolLocations {
         let Some(first) = effect.folders.first() else {
             return Err("no folders to search".to_owned());
         };
-        let Some((client, session)) = ahp_wire::fs::client_of(&self.directory, first) else {
+        let Some(client) = ahp_wire::fs::client_of(&self.directory, first) else {
             return Err(format!("no client serves {}", first.authority().as_str()));
         };
         // A session's folders live on one client; a stray foreign
@@ -79,7 +79,7 @@ impl EffectHandler<crate::SymbolLocationsEffect> for RouteSymbolLocations {
             query: effect.query,
             limit: effect.limit,
         };
-        let channel = client.locations.symbol_locations(session, ask).await?;
+        let channel = client.locations.symbol_locations(ask).await?;
         Ok(LocationsChannel {
             client: std::sync::Arc::clone(&client.locations),
             channel,
@@ -95,8 +95,7 @@ pub struct RouteLspLocations {
 
 impl EffectHandler<LspLocationsEffect> for RouteLspLocations {
     async fn handle(&self, effect: LspLocationsEffect) -> Result<LocationsChannel, String> {
-        let Some((client, session)) = ahp_wire::fs::client_of(&self.directory, &effect.location)
-        else {
+        let Some(client) = ahp_wire::fs::client_of(&self.directory, &effect.location) else {
             let authority = effect.location.authority().as_str();
             tracing::warn!(target: "ahp_wire", %authority, "lsp/locations: no client serves the asked document");
             return Err(format!("no client serves {authority}"));
@@ -115,7 +114,7 @@ impl EffectHandler<LspLocationsEffect> for RouteLspLocations {
         };
         let channel = match client
             .locations
-            .lsp_locations(session, method.to_owned(), params)
+            .lsp_locations(method.to_owned(), params)
             .await
         {
             Ok(channel) => channel,

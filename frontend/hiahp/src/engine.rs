@@ -165,15 +165,19 @@ pub fn install_residents(app: &mut Himark) {
     app.with_store(|store| {
         store.put(ahp_session::session::state::Hosts::default());
         store.put(ahp_wire::client::Servers::default());
-        ::editor::completion::Mentions::install(store, |store, location| {
-            let state = ahp_session::session::state::Hosts::states(store)
-                .into_iter()
-                .find(|state| {
-                    documents::OpenDocuments::by_location(store, state.documents(), location)
-                        .is_some()
-                })?;
+        ::editor::completion::Mentions::install(store, |store, location, shown| {
+            // The folders and the recent files of the session whose
+            // window the editor stands in. An editor outside a window
+            // takes a session that the document is at home in.
             let (session, state) =
-                ahp_session::session::state::Hosts::home_of_documents(store, state.documents())?;
+                ahp_session::session::state::Hosts::session_of_editor_markups(store, shown)
+                    .or_else(|| {
+                        let session =
+                            ahp_session::session::state::Hosts::home_of_location(store, location);
+                        let state =
+                            ahp_session::session::state::Hosts::state(store, &session)?.clone();
+                        Some((session, state))
+                    })?;
             Some(::editor::completion::MentionContext {
                 folders: Arc::new(ahp_session::session::folders::session_folders(
                     store, &session,

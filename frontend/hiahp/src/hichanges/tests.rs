@@ -126,7 +126,6 @@ fn the_ref_codec_round_trips() {
 #[test]
 fn the_catalog_names_the_folders_channel() {
     use ahp_changes::changes::{claim_channels, FolderWire};
-    let session = ahp_wire::client::SessionUri::new("hihost-fs:/local");
     let entry = |description: Option<&str>, uri: &str| CatalogEntry {
         uri: ahp_wire::client::ChannelUri::new(uri),
         description: description.map(str::to_owned),
@@ -136,15 +135,13 @@ fn the_catalog_names_the_folders_channel() {
     folders.insert_mut(
         folder(),
         FolderWire {
-            client: ahp_wire::client::inert(),
-            session: session.clone(),
             channel: None,
             serial: 0,
         },
     );
     let fresh = claim_channels(
         &folders,
-        &session,
+        &[folder()],
         &[
             entry(Some("/somewhere/else"), "hihost-changes://somewhere/else"),
             entry(Some("/tmp/repo"), "hihost-changes://tmp/repo"),
@@ -152,15 +149,13 @@ fn the_catalog_names_the_folders_channel() {
     );
     assert_eq!(fresh.len(), 1);
     assert_eq!(fresh[0].0, folder());
-    assert_eq!(fresh[0].2.as_str(), "hihost-changes://tmp/repo");
+    assert_eq!(fresh[0].1.as_str(), "hihost-changes://tmp/repo");
 
     // Claimed: the channel stands, a re-announced catalog claims
     // nothing fresh.
     folders.insert_mut(
         folder(),
         FolderWire {
-            client: ahp_wire::client::inert(),
-            session: session.clone(),
             channel: Some(ahp_wire::client::ChannelUri::new(
                 "hihost-changes://tmp/repo",
             )),
@@ -169,7 +164,7 @@ fn the_catalog_names_the_folders_channel() {
     );
     let again = claim_channels(
         &folders,
-        &session,
+        &[folder()],
         &[entry(Some("/tmp/repo"), "hihost-changes://tmp/repo")],
     );
     assert!(again.is_empty());
@@ -178,20 +173,17 @@ fn the_catalog_names_the_folders_channel() {
 #[test]
 fn a_lone_folder_takes_a_lone_foreign_entry() {
     use ahp_changes::changes::{claim_channels, FolderWire};
-    let session = ahp_wire::client::SessionUri::new("hihost-fs:/local");
     let mut folders = rpds::HashTrieMapSync::new_sync();
     folders.insert_mut(
         folder(),
         FolderWire {
-            client: ahp_wire::client::inert(),
-            session: session.clone(),
             channel: None,
             serial: 0,
         },
     );
     let fresh = claim_channels(
         &folders,
-        &session,
+        &[folder()],
         &[CatalogEntry {
             uri: ahp_wire::client::ChannelUri::new("vscode-changes:/session"),
             description: None,
@@ -199,7 +191,7 @@ fn a_lone_folder_takes_a_lone_foreign_entry() {
         }],
     );
     assert_eq!(fresh.len(), 1);
-    assert_eq!(fresh[0].2.as_str(), "vscode-changes:/session");
+    assert_eq!(fresh[0].1.as_str(), "vscode-changes:/session");
 }
 
 #[test]
@@ -585,10 +577,9 @@ fn a_superseded_poll_folds_its_batch_but_never_rearms() {
     ChangesWire::seed_folder_for_tests(
         &mut store,
         wire_id,
+        ahp_wire::client::inert(),
         folder(),
         FolderWire {
-            client: ahp_wire::client::inert(),
-            session: ahp_wire::client::SessionUri::new("hihost-fs:/local"),
             channel: Some(ahp_wire::client::ChannelUri::new(
                 "hihost-changes://tmp/repo",
             )),

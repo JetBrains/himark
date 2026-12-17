@@ -51,18 +51,14 @@ pub struct SessionId {
 }
 
 impl SessionId {
-    /// Which session OWNS a location: the one whose client routes its
-    /// authority, else the local workspace — the address-derived
-    /// owner, never an ambient scope. A plain file's state belongs to
-    /// the local session, not to nothing.
-    pub fn of_location(
+    /// The host that serves a location, else the local host. A
+    /// location names no session (docs/ahp/host-and-session.md).
+    pub fn host_of_location(
         store: &imba::store::Store,
         location: &editor::location::ResourceLocation,
-    ) -> SessionId {
-        if let Some((host, session)) = crate::client::route(store, location.authority().as_str()) {
-            return SessionId { host, session };
-        }
-        Self::local_default(store)
+    ) -> crate::client::HostId {
+        crate::client::route(store, location.authority().as_str())
+            .unwrap_or_else(|| Self::local_default(store).host)
     }
 
     pub fn local_default(store: &imba::store::Store) -> SessionId {

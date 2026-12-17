@@ -196,75 +196,51 @@ pub trait ChatClient: Send + Sync + 'static {
 /// listings, watches, and the quick-open path find.
 #[doc(hidden)]
 pub trait ResourceClient: Send + Sync + 'static {
-    fn resource_read(&self, session: SessionUri, uri: ResourceUri) -> ClientFuture<Option<String>>;
+    fn resource_read(&self, uri: ResourceUri) -> ClientFuture<Option<String>>;
 
-    fn resource_read_bytes(
-        &self,
-        session: SessionUri,
-        uri: ResourceUri,
-    ) -> ClientFuture<Option<Vec<u8>>> {
-        let _ = (session, uri);
+    fn resource_read_bytes(&self, uri: ResourceUri) -> ClientFuture<Option<Vec<u8>>> {
+        let _ = uri;
         Box::pin(std::future::ready(None))
     }
 
-    fn resource_write(
-        &self,
-        session: SessionUri,
-        uri: ResourceUri,
-        text: String,
-    ) -> ClientFuture<bool>;
+    fn resource_write(&self, uri: ResourceUri, text: String) -> ClientFuture<bool>;
 
     /// Creates an empty file; never overwrites — false when the
     /// resource already exists.
-    fn resource_create(&self, session: SessionUri, uri: ResourceUri) -> ClientFuture<bool> {
-        let _ = (session, uri);
+    fn resource_create(&self, uri: ResourceUri) -> ClientFuture<bool> {
+        let _ = uri;
         Box::pin(std::future::ready(false))
     }
 
     /// Creates a directory, parents included; false when a file
     /// stands at the resource.
-    fn resource_mkdir(&self, session: SessionUri, uri: ResourceUri) -> ClientFuture<bool> {
-        let _ = (session, uri);
+    fn resource_mkdir(&self, uri: ResourceUri) -> ClientFuture<bool> {
+        let _ = uri;
         Box::pin(std::future::ready(false))
     }
 
-    fn resource_delete(
-        &self,
-        session: SessionUri,
-        uri: ResourceUri,
-        recursive: bool,
-    ) -> ClientFuture<bool> {
-        let _ = (session, uri, recursive);
+    fn resource_delete(&self, uri: ResourceUri, recursive: bool) -> ClientFuture<bool> {
+        let _ = (uri, recursive);
         Box::pin(std::future::ready(false))
     }
 
     /// A rename: fails when the destination exists.
-    fn resource_move(
-        &self,
-        session: SessionUri,
-        from: ResourceUri,
-        to: ResourceUri,
-    ) -> ClientFuture<bool> {
-        let _ = (session, from, to);
+    fn resource_move(&self, from: ResourceUri, to: ResourceUri) -> ClientFuture<bool> {
+        let _ = (from, to);
         Box::pin(std::future::ready(false))
     }
 
-    fn resource_list(
-        &self,
-        session: SessionUri,
-        uri: ResourceUri,
-    ) -> ClientFuture<Option<Vec<(String, bool)>>>;
+    fn resource_list(&self, uri: ResourceUri) -> ClientFuture<Option<Vec<(String, bool)>>>;
 
     fn resource_watch(
         &self,
-        session: SessionUri,
         uri: ResourceUri,
         events: std::sync::Arc<dyn Fn(WatchEvent) + Send + Sync>,
     ) -> ClientFuture<Option<WatchHandle>>;
 
     fn resource_unwatch(&self, handle: WatchHandle) -> ClientFuture<()>;
 
-    fn search(&self, session: SessionUri, ask: SearchAsk) -> ClientFuture<Option<SearchResult>>;
+    fn search(&self, ask: SearchAsk) -> ClientFuture<Option<SearchResult>>;
 }
 
 /// The locations facet: the streaming `ahp-locations:/…` channels —
@@ -273,12 +249,8 @@ pub trait LocationsClient: Send + Sync + 'static {
     /// locations@1 `searchLocations`: answers the minted
     /// `ahp-locations:/…` channel; results stream as channel actions;
     /// unsubscribing cancels the walk (docs/ahp/ahp-locations.md).
-    fn search_locations(
-        &self,
-        session: SessionUri,
-        ask: LocationsAsk,
-    ) -> ClientFuture<Result<ChannelUri, String>> {
-        let _ = (session, ask);
+    fn search_locations(&self, ask: LocationsAsk) -> ClientFuture<Result<ChannelUri, String>> {
+        let _ = ask;
         Box::pin(std::future::ready(Err(
             "locations@1 searchLocations not served".to_owned(),
         )))
@@ -286,12 +258,8 @@ pub trait LocationsClient: Send + Sync + 'static {
 
     /// locations@1 `symbolLocations`: the declaration search, streamed
     /// the same way (docs/ahp/ahp-locations.md §3.2).
-    fn symbol_locations(
-        &self,
-        session: SessionUri,
-        ask: SymbolsAsk,
-    ) -> ClientFuture<Result<ChannelUri, String>> {
-        let _ = (session, ask);
+    fn symbol_locations(&self, ask: SymbolsAsk) -> ClientFuture<Result<ChannelUri, String>> {
+        let _ = ask;
         Box::pin(std::future::ready(Err(
             "locations@1 symbolLocations not served".to_owned(),
         )))
@@ -301,11 +269,10 @@ pub trait LocationsClient: Send + Sync + 'static {
     /// (references, implementations), streamed the same way.
     fn lsp_locations(
         &self,
-        session: SessionUri,
         method: String,
         params: serde_json::Value,
     ) -> ClientFuture<Result<ChannelUri, String>> {
-        let _ = (session, method, params);
+        let _ = (method, params);
         Box::pin(std::future::ready(Err(
             "locations@1 lsp/locations not served".to_owned(),
         )))
@@ -361,28 +328,11 @@ pub trait ChangesClient: Send + Sync + 'static {
     fn subscribe_changeset(
         &self,
         channel: ChannelUri,
-        tap: TapId,
     ) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
 
-    fn poll_changeset(&self, channel: ChannelUri, tap: TapId) -> ClientFuture<Vec<StateAction>>;
+    fn poll_changeset(&self, channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
 
-    fn unsubscribe_changeset(&self, channel: &ChannelUri, tap: TapId);
-}
-
-/// One reader of a channel. The channels of a folder (its changes,
-/// its history, the files of a commit) are named by the folder, so
-/// two sessions on one folder read the same channel over the same
-/// connection. Each reader subscribes and polls with its own tap,
-/// and each tap hears every action of the channel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TapId(u64);
-
-impl TapId {
-    /// A tap that no other reader holds.
-    pub fn mint() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        TapId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
+    fn unsubscribe_changeset(&self, channel: &ChannelUri);
 }
 
 /// The history facet: the commit-history channel (history@1).
@@ -390,9 +340,8 @@ pub trait HistoryClient: Send + Sync + 'static {
     fn subscribe_history(
         &self,
         channel: ChannelUri,
-        tap: TapId,
     ) -> ClientFuture<Result<himark_ahp_ext_types::history::HistoryState, String>> {
-        let _ = (channel, tap);
+        let _ = channel;
         Box::pin(async { Err("history@1 not served".to_owned()) })
     }
 }
@@ -417,7 +366,6 @@ pub trait AnnotationsClient: Send + Sync + 'static {
 pub trait DocumentsClient: Send + Sync + 'static {
     fn open_document(
         &self,
-        session: SessionUri,
         uri: Option<ResourceUri>,
         text: Option<String>,
     ) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>>;
@@ -464,7 +412,6 @@ pub trait DocumentsClient: Send + Sync + 'static {
 pub trait LspClient: Send + Sync + 'static {
     fn lsp(
         &self,
-        session: SessionUri,
         method: String,
         params: serde_json::Value,
     ) -> ClientFuture<Result<serde_json::Value, String>>;
@@ -473,10 +420,9 @@ pub trait LspClient: Send + Sync + 'static {
     /// language server serving `uri`, `None` while none does.
     fn lsp_capabilities(
         &self,
-        session: SessionUri,
         uri: ResourceUri,
     ) -> ClientFuture<Result<Option<serde_json::Value>, String>> {
-        let _ = (session, uri);
+        let _ = uri;
         Box::pin(std::future::ready(Err(
             "lsp/capabilities not served".to_owned()
         )))
@@ -492,8 +438,7 @@ pub trait LspClient: Send + Sync + 'static {
 
     /// `lsp/diagnostics`: mint-or-find the session's diagnostics
     /// channel (idempotent).
-    fn lsp_diagnostics(&self, session: SessionUri) -> ClientFuture<Result<ChannelUri, String>> {
-        let _ = session;
+    fn lsp_diagnostics(&self) -> ClientFuture<Result<ChannelUri, String>> {
         Box::pin(std::future::ready(Err(
             "lsp/diagnostics not served".to_owned()
         )))
@@ -690,17 +635,32 @@ impl Servers {
 
 const PREFIX: &str = "ahp:";
 
-pub fn authority(server: HostId, session: &SessionUri) -> String {
-    format!("{PREFIX}{}:{}", server.raw(), session)
+const LOCAL: &str = "local";
+
+/// The authority of the locations of `host`: `local` for the local
+/// host, `ahp:<host>` for another. Before a local host is designated
+/// its placeholder `HostId::LOCAL` stands for it, as it does for
+/// `SessionId::local_default`. A location is a host and a path:
+/// it names no session, so two sessions on one folder hold equal
+/// locations (docs/ahp/host-and-session.md).
+pub fn authority(store: &Store, host: HostId) -> editor::location::Authority {
+    let local = store
+        .get::<LocalHost>()
+        .and_then(|local| local.0)
+        .unwrap_or(HostId::LOCAL);
+    match local == host {
+        true => editor::location::Authority::new(LOCAL),
+        false => editor::location::Authority::new(format!("{PREFIX}{}", host.raw())),
+    }
 }
 
-pub fn parse(authority: &str) -> Option<(HostId, SessionUri)> {
+/// The host that an authority names. An authority of an older build
+/// carried a session after the host (`ahp:<host>:<session>`): the
+/// session is ignored.
+pub fn parse(authority: &str) -> Option<HostId> {
     let rest = authority.strip_prefix(PREFIX)?;
-    let (server, session) = rest.split_once(':')?;
-    Some((
-        HostId::from_raw(server.parse().ok()?),
-        SessionUri::new(session),
-    ))
+    let host = rest.split_once(':').map_or(rest, |(host, _)| host);
+    Some(HostId::from_raw(host.parse().ok()?))
 }
 
 pub fn scoped(authority: &str) -> bool {
@@ -710,13 +670,14 @@ pub fn scoped(authority: &str) -> bool {
 #[derive(Clone, Copy, Default)]
 pub struct LocalHost(pub Option<HostId>);
 
-pub fn route(store: &Store, authority: &str) -> Option<(HostId, SessionUri)> {
+/// The host that serves an authority: the one it names, or the local
+/// host for `local`.
+pub fn route(store: &Store, authority: &str) -> Option<HostId> {
     if scoped(authority) {
         return parse(authority);
     }
-    if authority == "local" {
-        let host = store.get::<LocalHost>()?.0?;
-        return Some((host, SessionUri::new(crate::LOCAL_FS_SESSION)));
+    if authority == LOCAL {
+        return store.get::<LocalHost>()?.0;
     }
     None
 }
@@ -729,7 +690,7 @@ pub fn local_path(
 ) -> Option<std::path::PathBuf> {
     let local = store.get::<LocalHost>()?.0?;
     route(store, location.authority().as_str())
-        .filter(|(host, _)| *host == local)
+        .filter(|host| *host == local)
         .map(|_| {
             location
                 .path()
@@ -740,18 +701,10 @@ pub fn local_path(
         })
 }
 
-pub fn route_client(store: &Store, authority: &str) -> Option<(HostId, Client, SessionUri)> {
-    let (host, session) = route(store, authority)?;
+pub fn route_client(store: &Store, authority: &str) -> Option<(HostId, Client)> {
+    let host = route(store, authority)?;
     let client = Servers::client(store, host)?;
-    Some((host, client, session))
-}
-
-pub fn route_authority(host: HostId, session: &SessionUri) -> editor::location::Authority {
-    if session.as_str() == crate::LOCAL_FS_SESSION {
-        editor::location::Authority::new("local")
-    } else {
-        editor::location::Authority::new(authority(host, session))
-    }
+    Some((host, client))
 }
 
 #[derive(Clone, Debug)]
@@ -1025,12 +978,12 @@ pub fn inert() -> Client {
 
     impl ResourceClient for Inert {
         unreached! {
-            resource_read(session: SessionUri, uri: ResourceUri) -> ClientFuture<Option<String>>;
-            resource_write(session: SessionUri, uri: ResourceUri, text: String) -> ClientFuture<bool>;
-            resource_list(session: SessionUri, uri: ResourceUri) -> ClientFuture<Option<Vec<(String, bool)>>>;
-            resource_watch(session: SessionUri, uri: ResourceUri, events: Arc<dyn Fn(WatchEvent) + Send + Sync>) -> ClientFuture<Option<WatchHandle>>;
+            resource_read(uri: ResourceUri) -> ClientFuture<Option<String>>;
+            resource_write(uri: ResourceUri, text: String) -> ClientFuture<bool>;
+            resource_list(uri: ResourceUri) -> ClientFuture<Option<Vec<(String, bool)>>>;
+            resource_watch(uri: ResourceUri, events: Arc<dyn Fn(WatchEvent) + Send + Sync>) -> ClientFuture<Option<WatchHandle>>;
             resource_unwatch(handle: WatchHandle) -> ClientFuture<()>;
-            search(session: SessionUri, ask: SearchAsk) -> ClientFuture<Option<SearchResult>>;
+            search(ask: SearchAsk) -> ClientFuture<Option<SearchResult>>;
         }
     }
 
@@ -1058,9 +1011,9 @@ pub fn inert() -> Client {
 
     impl ChangesClient for Inert {
         unreached! {
-            subscribe_changeset(channel: ChannelUri, tap: TapId) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
-            poll_changeset(channel: ChannelUri, tap: TapId) -> ClientFuture<Vec<StateAction>>;
-            unsubscribe_changeset(channel: &ChannelUri, tap: TapId) -> ();
+            subscribe_changeset(channel: ChannelUri) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
+            poll_changeset(channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
+            unsubscribe_changeset(channel: &ChannelUri) -> ();
         }
     }
 
@@ -1077,7 +1030,7 @@ pub fn inert() -> Client {
 
     impl DocumentsClient for Inert {
         unreached! {
-            open_document(session: SessionUri, uri: Option<ResourceUri>, text: Option<String>) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>>;
+            open_document(uri: Option<ResourceUri>, text: Option<String>) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>>;
             subscribe_document(channel: ChannelUri) -> ClientFuture<Result<himark_ahp_ext_types::documents::DocumentState, String>>;
             poll_document(channel: ChannelUri) -> ClientFuture<Vec<himark_ahp_ext_types::documents::DocumentApplied>>;
             dispatch_document(channel: &ChannelUri, action: himark_ahp_ext_types::documents::DocumentApplied) -> ();
@@ -1087,7 +1040,7 @@ pub fn inert() -> Client {
 
     impl LspClient for Inert {
         unreached! {
-            lsp(session: SessionUri, method: String, params: serde_json::Value) -> ClientFuture<Result<serde_json::Value, String>>;
+            lsp(method: String, params: serde_json::Value) -> ClientFuture<Result<serde_json::Value, String>>;
         }
     }
 
@@ -1112,13 +1065,15 @@ mod tests {
         };
         let path = Some(std::path::PathBuf::from("/work/a.md"));
         assert_eq!(local_path(&store, &at("local")), path);
-        let session = SessionUri::new("session-1");
         assert_eq!(
-            local_path(&store, &at(&authority(HostId::from_raw(7), &session))),
-            path
+            authority(&store, HostId::from_raw(7)).as_str(),
+            "local",
+            "the local host has one authority"
         );
+        // A place that an older build saved under the host's id.
+        assert_eq!(local_path(&store, &at("ahp:7")), path);
         assert_eq!(
-            local_path(&store, &at(&authority(HostId::from_raw(8), &session))),
+            local_path(&store, &at(authority(&store, HostId::from_raw(8)).as_str())),
             None,
             "a file of another host is not on this machine"
         );
@@ -1126,18 +1081,14 @@ mod tests {
 
     #[test]
     fn authorities_round_trip_and_gate() {
-        let session = SessionUri::new("claude:/abc-123");
-        let server = HostId(7);
-        let encoded = authority(server, &session);
-        assert!(scoped(&encoded));
+        let host = HostId(7);
+        let encoded = authority(&Store::new(), host);
+        assert!(scoped(encoded.as_str()));
         assert!(!scoped("local"));
         assert!(!scoped("scratch"));
-        let (parsed_server, parsed_session) = parse(&encoded).expect("parses");
-        assert_eq!(parsed_server, server);
-        assert_eq!(
-            parsed_session, session,
-            "the session uri's own colons survive"
-        );
-        assert!(parse("local").is_none());
+        assert_eq!(parse(encoded.as_str()), Some(host));
+        // An authority of an older build named a session after the
+        // host: the host still parses, the session is ignored.
+        assert_eq!(parse("ahp:7:claude:/abc-123"), Some(host));
     }
 }

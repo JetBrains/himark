@@ -239,6 +239,20 @@ impl ChangesViewId {
     }
 }
 
+/// The list of the folders that one reader of the collection names:
+/// the working folders of a session. The collection belongs to the
+/// host and holds the sets of every folder; a view shows the folders
+/// of the list it was opened over (docs/ahp/vcs.md).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct FolderListId(u64);
+
+impl FolderListId {
+    pub fn mint() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChangeSetId(u64);
 
@@ -383,11 +397,11 @@ pub struct ChangeSets {
     /// answer to "do the sets read the same".
     revision: u64,
 
-    /// The session folders this collection serves, in attach order —
-    /// stamped by the wire driver as the catalog grants them. The
-    /// views derive their root rows from HERE, never from a session
-    /// consult.
-    folders: rpds::VectorSync<ResourceLocation>,
+    /// The folders that each reader names, in its own order —
+    /// stamped by the wire driver as a session's folders change. A
+    /// view derives its root rows from the list it was opened over,
+    /// never from a session consult.
+    folders: rpds::HashTrieMapSync<FolderListId, rpds::VectorSync<ResourceLocation>>,
 
     /// Source → set: the reuse lookup for BOTH flavors.
     pub by_source: rpds::HashTrieMapSync<ChangeSetSource, ChangeSetId>,
@@ -473,7 +487,7 @@ impl Changes {
             sets: rpds::HashTrieMapSync::new_sync(),
             order: rpds::VectorSync::new_sync(),
             revision: 0,
-            folders: rpds::VectorSync::new_sync(),
+            folders: rpds::HashTrieMapSync::new_sync(),
             by_source: rpds::HashTrieMapSync::new_sync(),
             rearms: Vec::new(),
             refetch_asks: Vec::new(),
@@ -487,31 +501,70 @@ impl Changes {
         self.documents
     }
 
-    /// The session folders this collection serves — the views' root
-    /// rows. Attach order; append-only (a session's folders only
-    /// grow).
-    pub fn folders(store: &Store, changes: imba::store::Id<ChangeSets>) -> Vec<ResourceLocation> {
+    /// The folders of one list, in the reader's order — the root rows
+    /// of the views opened over it.
+    pub fn folders(
+        store: &Store,
+        changes: imba::store::Id<ChangeSets>,
+        list: FolderListId,
+    ) -> Vec<ResourceLocation> {
         Self::of(store, changes)
-            .map(|held| held.folders.iter().cloned().collect())
+            .and_then(|held| held.folders.get(&list))
+            .map(|folders| folders.iter().cloned().collect())
             .unwrap_or_default()
     }
 
-    /// The stamp of the driver: the folders become exactly `folders`,
-    /// in that order. A change nudges every view, because root rows
-    /// appear or leave.
+    /// The stamp of the driver: the folders of `list` become exactly
+    /// `folders`, in that order. A change nudges every view, because
+    /// root rows appear or leave.
     pub fn set_folders(
         store: &mut Store,
         changes: imba::store::Id<ChangeSets>,
+        list: FolderListId,
         folders: &[ResourceLocation],
     ) {
-        let same =
-            Self::of(store, changes).is_none_or(|held| held.folders.iter().eq(folders.iter()));
+        let same = Self::of(store, changes).is_none_or(|held| {
+            held.folders
+                .get(&list)
+                .map_or(folders.is_empty(), |held| held.iter().eq(folders.iter()))
+        });
         if !same {
             Self::update(store, changes, |held| {
-                held.folders = folders.iter().cloned().collect();
+                held.folders
+                    .insert_mut(list, folders.iter().cloned().collect());
                 held.nudge_all();
             });
         }
+    }
+
+    /// The folders of every list, each once.
+    pub fn all_folders(
+        store: &Store,
+        changes: imba::store::Id<ChangeSets>,
+    ) -> Vec<ResourceLocation> {
+        let mut all: Vec<ResourceLocation> = Vec::new();
+        let Some(held) = Self::of(store, changes) else {
+            return all;
+        };
+        for folders in held.folders.values() {
+            for folder in folders.iter() {
+                if !all.contains(folder) {
+                    all.push(folder.clone());
+                }
+            }
+        }
+        all
+    }
+
+    /// The reader is gone: its list leaves.
+    pub fn drop_folders(
+        store: &mut Store,
+        changes: imba::store::Id<ChangeSets>,
+        list: FolderListId,
+    ) {
+        Self::update(store, changes, |held| {
+            held.folders.remove_mut(&list);
+        });
     }
 
     pub fn history(&self) -> imba::store::Id<crate::hihistory::History> {

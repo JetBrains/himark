@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `lsp/reload` (docs/ahp/ahp-lsp.md §5.1): the host stops the
-//! language servers of a session and decides again which servers
-//! serve it.
+//! language servers of a session's workspace and decides again
+//! which servers serve it.
 
 use std::sync::Arc;
 
-use ahp_wire::client::{LspClient, SessionUri};
+use ahp_wire::client::LspClient;
 use imba::command::{Fx, Verb};
 use imba::effect::{AnyEffect, EffectHandler};
 use imba::store::Store;
@@ -16,12 +16,14 @@ use crate::enrich::EnrichWire;
 
 pub struct LspReloadEffect {
     pub client: Arc<dyn LspClient>,
-    pub session: SessionUri,
+
+    /// The session whose workspace is reloaded.
+    pub session: ahp_wire::client::SessionUri,
 }
 
 impl std::fmt::Display for LspReloadEffect {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "lsp reload {}", self.session.as_str())
+        out.write_str("lsp reload")
     }
 }
 
@@ -38,11 +40,12 @@ impl EffectHandler<LspReloadEffect> for HandleLspReload {
     }
 }
 
-/// Ask the host to restart the language servers of the session. The
-/// landing makes the open documents of `enrich` ask the new servers.
+/// Ask the host to restart the language servers of the workspace of
+/// `session`. The landing makes the open documents of `enrich` ask
+/// the new servers.
 pub fn reload(
     client: Arc<dyn LspClient>,
-    session: SessionUri,
+    session: ahp_wire::client::SessionUri,
     enrich: imba::store::Id<EnrichWire>,
     fx: &mut Fx<'_>,
 ) {

@@ -36,26 +36,11 @@ pub fn host_is_local(store: &Store, server: HostId) -> bool {
         == Some(server)
 }
 
-/// The session host's filesystem as locations: the authority that
-/// routes `resourceList` to the host's whole-fs world ("local" for
-/// the designated local host, the scoped `ahp:<host>:hihost-fs:/local`
-/// otherwise).
-fn host_fs_authority(store: &Store, server: HostId) -> editor::location::Authority {
-    if host_is_local(store, server) {
-        editor::location::Authority::new("local")
-    } else {
-        editor::location::Authority::new(ahp_wire::client::authority(
-            server,
-            &SessionUri::new(ahp_wire::LOCAL_FS_SESSION),
-        ))
-    }
-}
-
 /// The picker's roots on a host: home (the connect's
 /// `defaultDirectory`) when the host offered one, else the
 /// filesystem root.
 fn host_roots(store: &Store, server: HostId) -> Vec<editor::location::ResourceLocation> {
-    let authority = host_fs_authority(store, server);
+    let authority = ahp_wire::client::authority(store, server);
     let home = Hosts::host(store, server)
         .and_then(|host| host.home)
         .and_then(|home| {

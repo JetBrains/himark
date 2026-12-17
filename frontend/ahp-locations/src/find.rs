@@ -47,7 +47,7 @@ impl EffectHandler<FindEffect> for NativeFindHandler {
                     .map(|seat| (folder.authority().clone(), seat))
             });
         match served {
-            Some((authority, (client, session))) => {
+            Some((authority, client)) => {
                 let folders: Vec<(&ResourceLocation, String)> = effect
                     .folders
                     .iter()
@@ -64,7 +64,7 @@ impl EffectHandler<FindEffect> for NativeFindHandler {
                 };
                 client
                     .resources
-                    .search(session, ask)
+                    .search(ask)
                     .await
                     .map(|answer| {
                         answer

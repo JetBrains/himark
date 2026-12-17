@@ -102,7 +102,7 @@ pub fn location_string(store: &Store, location: &ResourceLocation) -> String {
             location.authority().as_str(),
             location.path().join("/")
         ),
-        false => uris(store, SessionId::of_location(store, location).host)
+        false => uris(store, SessionId::host_of_location(store, location))
             .uri_of(location)
             .into_string(),
     }
@@ -137,7 +137,7 @@ pub fn location_of(
             .location_of(
                 &ahp_wire::client::ResourceUri::new(spelled),
                 kind,
-                &ahp_wire::client::route_authority(home.host, &home.session),
+                &ahp_wire::client::authority(store, home.host),
             )
             .ok_or_else(|| format!("not a location: {spelled}")),
         (None, false) => ahp_session::session::folders::session_folders(store, home)

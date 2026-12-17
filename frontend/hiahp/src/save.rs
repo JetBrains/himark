@@ -13,13 +13,10 @@ pub fn save_document(save_as: bool) -> documents::save::SaveDocument {
         save_as,
         std::sync::Arc::new(changesview::hichanges::scoped),
         std::sync::Arc::new(|store, documents, from, to| {
-            // The RECENTS next to the documents the save ran in — the
-            // sibling of the collection the command closes over.
-            if let Some(recents) =
-                ahp_session::session::state::Hosts::owner_of_documents(store, documents)
-                    .map(|state| state.recents())
-            {
-                recents::RecentLocations::replace(store, recents, from, to);
+            // The file has a new name: the recent files of every
+            // session of the host follow it.
+            for state in ahp_session::session::state::Hosts::states_of_documents(store, documents) {
+                recents::RecentLocations::replace(store, state.recents(), from, to);
             }
             himark::commands::AppRequests::push(store, std::sync::Arc::new(SyncWatches));
         }),

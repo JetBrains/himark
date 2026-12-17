@@ -25,14 +25,12 @@ use himark_ahp_ext_types::history as history_wire;
 use imba::command::{Fx, Verb};
 use imba::{effect::AnyEffect, store::Store};
 
-/// One folder's wire: the client and AHP session its history rides,
-/// the claimed channel once the catalog answers, and the commit →
+/// One folder's wire: the claimed channel once a catalogue answers,
+/// and the commit →
 /// changeset-channel map harvested from the landed commits (the
 /// model's rows never carry wire uris).
 #[derive(Clone)]
 struct FolderWire {
-    client: ahp_wire::client::Client,
-    session: ahp_wire::client::SessionUri,
     channel: Option<ahp_wire::client::ChannelUri>,
     commit_channels: rpds::HashTrieMapSync<String, ahp_wire::client::ChannelUri>,
 }
@@ -44,11 +42,11 @@ pub struct HistoryWire {
     history: imba::store::Id<History>,
     changes: imba::store::Id<changesview::hichanges::ChangeSets>,
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
-    folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
 
-    /// This driver's tap on the channels it reads: another session on
-    /// the same folder reads the same channels with its own.
-    tap: ahp_wire::client::TapId,
+    /// The client of the host, known from the first folder attached:
+    /// every channel of this driver rides it.
+    client: Option<ahp_wire::client::Client>,
+    folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
 }
 
 impl HistoryWire {
@@ -61,8 +59,8 @@ impl HistoryWire {
             history,
             changes,
             uris,
+            client: None,
             folders: rpds::HashTrieMapSync::new_sync(),
-            tap: ahp_wire::client::TapId::mint(),
         }
     }
 
@@ -97,12 +95,11 @@ fn update(
     store.put_entity(wire, row);
 }
 
-/// Attach a folder: the AHP session is the folder's WIRE, carried
-/// from the changes driver's route; the model gets an empty row.
+/// Attach a folder: the client is carried from the changes driver's
+/// route; the model gets an empty row.
 pub(crate) fn ensure_folder(
     store: &mut Store,
     wire: imba::store::Id<HistoryWire>,
-    scope: &ahp_wire::SessionId,
     folder: &ResourceLocation,
     client: &ahp_wire::client::Client,
 ) {
@@ -113,13 +110,12 @@ pub(crate) fn ensure_folder(
         return;
     }
     let (history, changes) = (row.history, row.changes);
-    let (client, session) = (client.clone(), scope.session.clone());
+    let client = client.clone();
     update(store, wire, |row| {
+        row.client = Some(client);
         row.folders.insert_mut(
             folder.clone(),
             FolderWire {
-                client,
-                session,
                 channel: None,
                 commit_channels: rpds::HashTrieMapSync::new_sync(),
             },
@@ -146,19 +142,19 @@ pub(crate) fn keep_folders(
     });
 }
 
-/// Claim history channels off the session catalog, then subscribe
-/// each fresh claim.
+/// Claim history channels off a session's catalogue for the folders
+/// of that session, then subscribe each fresh claim.
 pub(crate) fn subscribe_fresh(
     store: &mut Store,
-    home: &ahp_wire::SessionId,
     wire: imba::store::Id<HistoryWire>,
+    session_folders: &[ResourceLocation],
     entries: &[CatalogEntry],
     fx: &mut Fx<'_>,
 ) {
     let Some(row) = of(store, wire) else {
         return;
     };
-    let (changes, tap) = (row.changes, row.tap);
+    let changes = row.changes;
     let histories: Vec<&CatalogEntry> = entries
         .iter()
         .filter(|entry| entry.kind == history_wire::HISTORY_CHANGE_KIND)
@@ -166,23 +162,22 @@ pub(crate) fn subscribe_fresh(
     if histories.is_empty() {
         return;
     }
-    let fresh: Vec<(
-        ResourceLocation,
-        ahp_wire::client::Client,
-        ahp_wire::client::ChannelUri,
-    )> = row
+    let Some(client) = row.client.clone() else {
+        return;
+    };
+    let fresh: Vec<(ResourceLocation, ahp_wire::client::ChannelUri)> = row
         .folders
         .iter()
-        .filter(|(_, held)| held.session == home.session && held.channel.is_none())
-        .filter_map(|(folder, held)| {
+        .filter(|(folder, held)| session_folders.contains(folder) && held.channel.is_none())
+        .filter_map(|(folder, _)| {
             histories
                 .iter()
                 .find(|candidate| entry_serves(folder, candidate))
-                .map(|matched| (folder.clone(), held.client.clone(), matched.uri.clone()))
+                .map(|matched| (folder.clone(), matched.uri.clone()))
         })
         .collect();
     update(store, wire, |row| {
-        for (folder, _, channel) in &fresh {
+        for (folder, channel) in &fresh {
             if let Some(mut held) = row.folders.get(folder).cloned() {
                 held.channel = Some(channel.clone());
                 row.folders.insert_mut(folder.clone(), held);
@@ -190,13 +185,12 @@ pub(crate) fn subscribe_fresh(
         }
     });
     Changes::nudge_all_in(store, changes);
-    for (folder, client, channel) in fresh {
+    for (folder, channel) in fresh {
         let landing = folder.clone();
         fx.push(
             AnyEffect::new(SubscribeHistoryEffect {
                 client: client.history.clone(),
                 channel,
-                tap,
             })
             .map(move |result| {
                 Verb::Dynamic(Arc::new(SnapshotLanded {
@@ -209,26 +203,28 @@ pub(crate) fn subscribe_fresh(
     }
 }
 
-/// The session channel failed: every folder riding that wire
-/// reports it.
+/// A session channel failed: the folders that waited for its
+/// catalogue (`riding`) report it.
 pub(crate) fn session_failed(
     store: &mut Store,
     wire: imba::store::Id<HistoryWire>,
-    session: &ahp_wire::client::SessionUri,
+    riding: &[ResourceLocation],
     error: &str,
 ) {
     let Some(row) = of(store, wire) else {
         return;
     };
     let (history, changes) = (row.history, row.changes);
-    let riding: Vec<ResourceLocation> = row
-        .folders
+    let waiting: Vec<&ResourceLocation> = riding
         .iter()
-        .filter(|(_, held)| held.session == *session)
-        .map(|(folder, _)| folder.clone())
+        .filter(|folder| {
+            row.folders
+                .get(folder)
+                .is_some_and(|held| held.channel.is_none())
+        })
         .collect();
-    for folder in riding {
-        History::fold_error(store, history, &folder, error);
+    for folder in waiting {
+        History::fold_error(store, history, folder, error);
     }
     Changes::nudge_all_in(store, changes);
 }
@@ -382,19 +378,20 @@ fn relaunch_poll(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let tap = row.tap;
     let Some(held) = row.folders.get(folder) else {
         return;
     };
     let Some(channel) = held.channel.clone() else {
         return;
     };
-    let (client, landing) = (held.client.clone(), folder.clone());
+    let Some(client) = row.client.clone() else {
+        return;
+    };
+    let landing = folder.clone();
     fx.push(
         AnyEffect::new(PollChangesetEffect {
             client: client.changes.clone(),
             channel,
-            tap,
         })
         .map(move |actions| {
             let (deltas, harvest) = digest_deltas(&actions);
@@ -481,7 +478,7 @@ pub(crate) fn fetch_commit_files(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let (changes, tap) = (row.changes, row.tap);
+    let changes = row.changes;
     if Changes::commit_generation(store, changes, folder, commit) > 0 {
         return;
     }
@@ -494,7 +491,9 @@ pub(crate) fn fetch_commit_files(
     let Some(uris) = of(store, wire).and_then(|row| row.uris.clone()) else {
         return;
     };
-    let client = held.client.clone();
+    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
+        return;
+    };
     // Mark the SET computing (it exists from the row's birth).
     Changes::mark_commit_computing(store, changes, folder, commit);
     let (landing, commit_id) = (folder.clone(), commit.to_owned());
@@ -502,7 +501,6 @@ pub(crate) fn fetch_commit_files(
         AnyEffect::new(SubscribeChangesetEffect {
             client: client.changes.clone(),
             channel,
-            tap,
         })
         .map(move |result| {
             Verb::Dynamic(Arc::new(CommitFilesLanded {
@@ -580,7 +578,7 @@ fn settle_commit_fetch(
     let Some(row) = of(store, wire) else {
         return;
     };
-    let (changes, tap) = (row.changes, row.tap);
+    let changes = row.changes;
     let Some(held) = row.folders.get(folder) else {
         return;
     };
@@ -593,10 +591,7 @@ fn settle_commit_fetch(
     let Some(uris) = of(store, wire).and_then(|row| row.uris.clone()) else {
         return;
     };
-    let client = of(store, wire)
-        .and_then(|row| row.folders.get(folder))
-        .map(|held| held.client.clone());
-    let Some(client) = client else {
+    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
         return;
     };
     match set.status {
@@ -606,7 +601,6 @@ fn settle_commit_fetch(
                 AnyEffect::new(PollChangesetEffect {
                     client: client.changes.clone(),
                     channel,
-                    tap,
                 })
                 .map(move |actions| {
                     Verb::Dynamic(Arc::new(CommitFilesPolled {
@@ -618,7 +612,7 @@ fn settle_commit_fetch(
                 }),
             );
         }
-        _ => client.changes.unsubscribe_changeset(&channel, tap),
+        _ => client.changes.unsubscribe_changeset(&channel),
     }
 }
 
@@ -642,9 +636,12 @@ pub(crate) fn grow(
     let Some(channel) = held.channel.clone() else {
         return;
     };
+    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
+        return;
+    };
     fx.push(
         AnyEffect::new(DispatchChatActionEffect {
-            client: held.client.session.clone(),
+            client: client.session.clone(),
             channel,
             action: StateAction::Unknown(history_wire::action_value(
                 history_wire::HISTORY_GROW,
@@ -672,9 +669,12 @@ pub(crate) fn commit(
     let Some(channel) = held.channel.clone() else {
         return;
     };
+    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
+        return;
+    };
     fx.push(
         AnyEffect::new(DispatchChatActionEffect {
-            client: held.client.session.clone(),
+            client: client.session.clone(),
             channel,
             action: StateAction::Unknown(history_wire::action_value(
                 history_wire::HISTORY_COMMIT,

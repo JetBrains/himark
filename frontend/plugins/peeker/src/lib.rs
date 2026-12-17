@@ -1414,7 +1414,7 @@ impl Peeker {
         }
         let editor = fx.scope(
             |command| PeekerCommand::Preview(PaneCommand::Content(command)),
-            |fx| documents::lifecycle::mount_editor(store, ui, &mut document, width, None, fx),
+            |fx| documents::lifecycle::mount_editor(store, ui, &mut document, width, None, &[], fx),
         );
         documents::OpenDocuments::put_document(store, documents, document_id, document);
         if let Some(previous) = previous.filter(|previous| previous.document() != document_id) {

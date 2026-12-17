@@ -27,7 +27,7 @@ pub struct CompletionRoute {
 
 impl EffectHandler<CompletionEffect> for CompletionRoute {
     async fn handle(&self, effect: CompletionEffect) -> Option<Completion> {
-        let (client, session) = ahp_wire::fs::client_of(&self.directory, &effect.location)?;
+        let client = ahp_wire::fs::client_of(&self.directory, &effect.location)?;
         let uri = self.uris.uri_of(&effect.location).into_string();
         let params = json!({
             "textDocument": { "uri": uri },
@@ -35,7 +35,7 @@ impl EffectHandler<CompletionEffect> for CompletionRoute {
         });
         let result = client
             .lsp
-            .lsp(session, "textDocument/completion".to_owned(), params)
+            .lsp("textDocument/completion".to_owned(), params)
             .await
             .ok()?;
         Some(parse_completion(&result))
@@ -104,7 +104,7 @@ pub struct HoverRoute {
 
 impl EffectHandler<HoverEffect> for HoverRoute {
     async fn handle(&self, effect: HoverEffect) -> Option<HoverInfo> {
-        let (client, session) = ahp_wire::fs::client_of(&self.directory, &effect.location)?;
+        let client = ahp_wire::fs::client_of(&self.directory, &effect.location)?;
         let uri = self.uris.uri_of(&effect.location).into_string();
         let params = json!({
             "textDocument": { "uri": uri },
@@ -112,7 +112,7 @@ impl EffectHandler<HoverEffect> for HoverRoute {
         });
         let result = client
             .lsp
-            .lsp(session, "textDocument/hover".to_owned(), params)
+            .lsp("textDocument/hover".to_owned(), params)
             .await
             .ok()?;
         let info = parse_hover(&result);

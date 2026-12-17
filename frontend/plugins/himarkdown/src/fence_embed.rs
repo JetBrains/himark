@@ -317,7 +317,7 @@ fn install(
     for (key, range, embed) in pending {
         // The embed's temp documents file under the location's owner
         // (synthetic embed locations fall to the local session).
-        let home = ahp_wire::SessionId::of_location(store, &embed.location);
+        let home = ahp_session::session::state::Hosts::home_of_location(store, &embed.location);
         let documents = ahp_session::session::state::Hosts::ensure_state(store, &home).documents();
         let (id, prebuilt, carried_window) =
             match OpenDocuments::by_location(store, documents, &embed.location) {

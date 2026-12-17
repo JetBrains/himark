@@ -75,17 +75,11 @@ fn session_folders_ask_their_seat() {
     std::fs::write(dir.path().join("loose.md"), "conflation outside\n").expect("write");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let encoded = ahp::authority(
-        {
-            let (server, _) = ahp::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    );
-    let (server, _) = ahp::parse(&encoded).expect("round-trips");
+    let encoded = ahp::authority(&imba::store::Store::new(), ahp::parse("ahp:1").expect("id"));
+    let server = ahp::parse(encoded.as_str()).expect("round-trips");
     directory.record(server, seat.clone());
 
-    let base = located(&encoded, &files);
+    let base = located(encoded.as_str(), &files);
     let hits = find(&directory, vec![base.clone()], "readme");
     assert_eq!(hits.len(), 1, "only the in-folder hit: {hits:?}");
     assert_eq!(hits[0].authority(), base.authority(), "authority inherited");
@@ -106,14 +100,7 @@ fn a_full_first_folder_leaves_room_for_the_second_folder() {
     std::fs::write(small.join("note.md"), "x\n").expect("write");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let (server, _) = ahp::parse(&ahp::authority(
-        {
-            let (server, _) = ahp::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    ))
-    .expect("parses");
+    let server = ahp::parse("ahp:1").expect("id");
     directory.record(server, seat.clone());
     directory.set_local(server);
 
@@ -138,14 +125,7 @@ fn local_folders_ask_the_designated_backend() {
     std::fs::write(files.join("a.md"), "conflation is delivery\n").expect("write");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let (server, _) = ahp::parse(&ahp::authority(
-        {
-            let (server, _) = ahp::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    ))
-    .expect("parses");
+    let server = ahp::parse("ahp:1").expect("id");
     directory.record(server, seat.clone());
     directory.set_local(server);
 
@@ -166,14 +146,7 @@ fn symbol_locations_route_answers_and_resolves_honestly() {
     let files = dir.path().join("notes").canonicalize().expect("canonical");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let (server, _) = ahp::parse(&ahp::authority(
-        {
-            let (server, _) = ahp::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    ))
-    .expect("parses");
+    let server = ahp::parse("ahp:1").expect("id");
     directory.record(server, seat.clone());
     directory.set_local(server);
 
@@ -220,14 +193,7 @@ fn search_locations_route_streams_and_cancels_over_the_wire() {
     std::fs::write(files.join("b.md"), "conflation twice, conflation\n").expect("write");
 
     let directory = Arc::new(ClientDirectory::new(Arc::new(|_| {}), Arc::new(|_| {})));
-    let (server, _) = ahp::parse(&ahp::authority(
-        {
-            let (server, _) = ahp::parse("ahp:1:x").expect("id");
-            server
-        },
-        &ahp_wire::client::SessionUri::new(host_discovery::LOCAL_FS_SESSION),
-    ))
-    .expect("parses");
+    let server = ahp::parse("ahp:1").expect("id");
     directory.record(server, seat.clone());
     directory.set_local(server);
 

@@ -81,10 +81,12 @@ fn switching_workspaces_stashes_and_restores_the_workbench() {
         second
     );
     assert_eq!(app.pane_count(), 1, "a fresh workbench for B");
+    // The documents belong to the host: A's document stays open
+    // there, and B's workbench shows none of them.
     assert_eq!(
         app.document_count(),
-        0,
-        "B starts with nothing open — a fresh session's workbench is vacant"
+        documents_before,
+        "a fresh session opens nothing"
     );
     assert!(
         app.focused_document_text().is_none(),
@@ -100,14 +102,18 @@ fn switching_workspaces_stashes_and_restores_the_workbench() {
     let _ = switch(&mut app, Some(second.clone()));
     assert_eq!(
         app.document_count(),
-        0,
+        documents_before,
         "toggling back mints nothing — B stays as it was left"
+    );
+    assert!(
+        app.focused_document_text().is_none(),
+        "B still shows no document"
     );
     let _ = switch(&mut app, Some(first.clone()));
     assert_eq!(
         app.document_count(),
         documents_before,
-        "A's world is its own again"
+        "A's documents are as they were"
     );
 
     let _ = switch(&mut app, Some(first.clone()));

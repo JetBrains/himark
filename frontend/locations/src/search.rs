@@ -710,7 +710,7 @@ mod tests {
         let documents = imba::store::Id::mint();
         store.put_entity(documents, documents::OpenDocuments::default());
         let lists = imba::store::Id::mint();
-        store.put_entity(lists, LocationLists::wired(documents));
+        store.put_entity(lists, LocationLists::wired(documents, None));
         lists
     }
 

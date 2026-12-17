@@ -415,35 +415,61 @@ fn dispose_unsubscribed(state: &mut State, channel: &Uri) -> Vec<(Vec<String>, U
         state.subscribers.remove_mut(channel);
     }
 
-    let owners: Vec<Uri> = state
-        .sessions
-        .iter()
-        .filter(|(_, session)| session.documents.contains_key(channel))
-        .map(|(uri, _)| uri.clone())
-        .collect();
     state.mirror_watches.remove_mut(channel);
-    for uri in owners {
-        let mut session = state.sessions[&uri].clone();
-        session.documents.remove_mut(channel);
-        session.disk_texts.remove_mut(channel);
-        let mirrors: Vec<Uri> = session
-            .mirrors
-            .iter()
-            .filter(|(_, held)| *held == channel)
-            .map(|(resource, _)| resource.clone())
-            .collect();
-        let dirs = session
-            .state
-            .working_directories
-            .clone()
-            .unwrap_or_default();
-        for resource in mirrors {
-            session.mirrors.remove_mut(&resource);
-            closed.push((dirs.clone(), resource));
+    if let Some(entry) = state.documents.get(channel).cloned() {
+        state.documents.remove_mut(channel);
+        if let Some(resource) = entry.uri {
+            state.mirrors.remove_mut(&resource);
+            closed.push((working_directories(state), resource));
         }
-        state.sessions.insert_mut(uri, session);
     }
     closed
+}
+
+/// The working directories of every session, without repeats: where
+/// the language services of a file are looked for
+/// (docs/ahp/host-and-session.md).
+/// The diagnostics channel of the host, minted when nobody asked
+/// for it yet (docs/ahp/ahp-lsp.md §6.1).
+fn diagnostics_channel(state: &mut State) -> Uri {
+    if let Some((channel, _)) = state.lsp_diagnostics.iter().next() {
+        return channel.clone();
+    }
+    let channel = format!("{}{}", LSP_DIAGNOSTICS_PREFIX, crate::uuid_v4());
+    state.lsp_diagnostics.insert_mut(
+        channel.clone(),
+        LspDiagnostics {
+            items: rpds::HashTrieMapSync::new_sync(),
+        },
+    );
+    channel
+}
+
+fn working_directories(state: &State) -> Vec<String> {
+    let mut dirs: Vec<String> = Vec::new();
+    for session in state.sessions.values() {
+        for dir in session.state.working_directories.iter().flatten() {
+            if !dirs.contains(dir) {
+                dirs.push(dir.clone());
+            }
+        }
+    }
+    dirs
+}
+
+/// One document of the host (docs/ahp/ahp-documents.md).
+#[derive(Clone)]
+struct DocumentEntry {
+    document: crate::documents::Document,
+
+    /// The file that the document mirrors. A document opened from a
+    /// text has none.
+    uri: Option<Uri>,
+
+    /// The disk text that the mirror last reconciled with: the
+    /// three-way base when the file changes under unflushed client
+    /// edits (documents/reload.rs).
+    disk_text: Option<String>,
 }
 
 fn drop_subscriber(
@@ -463,15 +489,6 @@ fn drop_subscriber(
 struct SessionEntry {
     state: SessionState,
     manifest: Manifest,
-
-    documents: rpds::HashTrieMapSync<Uri, crate::documents::Document>,
-
-    mirrors: rpds::HashTrieMapSync<Uri, Uri>,
-
-    /// The disk text each mirrored channel last reconciled with —
-    /// the three-way base when the file changes under unflushed
-    /// client edits (documents/reload.rs).
-    disk_texts: rpds::HashTrieMapSync<Uri, String>,
 
     annotations: AnnotationsState,
 }
@@ -575,7 +592,6 @@ struct PtyHalves {
 
 #[derive(Clone)]
 struct LspDiagnostics {
-    session: Uri,
     items: rpds::HashTrieMapSync<String, (Option<String>, Value)>,
 }
 
@@ -637,6 +653,14 @@ struct State {
     histories: rpds::HashTrieMapSync<Uri, HistoryEntry>,
 
     document_seq: u64,
+
+    /// The documents of the host, by channel. A document belongs to
+    /// no session: it lives while a client is subscribed to it.
+    documents: rpds::HashTrieMapSync<Uri, DocumentEntry>,
+
+    /// A mirrored file → the channel of its document. A file has one
+    /// mirror, whoever opened it.
+    mirrors: rpds::HashTrieMapSync<Uri, Uri>,
 
     lsp_diagnostics: rpds::HashTrieMapSync<Uri, LspDiagnostics>,
 
@@ -907,9 +931,6 @@ impl Host {
                         annotations: manifest.annotations.clone(),
                     },
                     manifest,
-                    documents: rpds::HashTrieMapSync::new_sync(),
-                    mirrors: rpds::HashTrieMapSync::new_sync(),
-                    disk_texts: rpds::HashTrieMapSync::new_sync(),
                 },
             );
         }
@@ -945,9 +966,6 @@ impl Host {
                     annotations: local.annotations.clone(),
                 },
                 manifest: local,
-                documents: rpds::HashTrieMapSync::new_sync(),
-                mirrors: rpds::HashTrieMapSync::new_sync(),
-                disk_texts: rpds::HashTrieMapSync::new_sync(),
             },
         );
         let (doc_feed, doc_feed_rx) = std::sync::mpsc::channel::<DocumentFeed>();
@@ -1059,6 +1077,8 @@ impl Host {
                     changesets: rpds::HashTrieMapSync::new_sync(),
                     histories: rpds::HashTrieMapSync::new_sync(),
                     document_seq: 0,
+                    documents: rpds::HashTrieMapSync::new_sync(),
+                    mirrors: rpds::HashTrieMapSync::new_sync(),
                     lsp_diagnostics: rpds::HashTrieMapSync::new_sync(),
                     locations: rpds::HashTrieMapSync::new_sync(),
                     watches: rpds::HashTrieMapSync::new_sync(),
@@ -1126,17 +1146,15 @@ impl Host {
         let state = self.snapshot();
         let mut seen = std::collections::HashSet::new();
         let mut overlays = Vec::new();
-        for (_, session) in state.sessions.iter() {
-            for (uri, channel) in session.mirrors.iter() {
-                if !seen.insert(uri.clone()) {
-                    continue;
-                }
-                if let Some(document) = session.documents.get(channel) {
-                    overlays.push((
-                        uri.clone(),
-                        himark_ahp_ext_types::text::materialize(document.text()),
-                    ));
-                }
+        for (uri, channel) in state.mirrors.iter() {
+            if !seen.insert(uri.clone()) {
+                continue;
+            }
+            if let Some(entry) = state.documents.get(channel) {
+                overlays.push((
+                    uri.clone(),
+                    himark_ahp_ext_types::text::materialize(entry.document.text()),
+                ));
             }
         }
         overlays
@@ -1691,10 +1709,7 @@ impl Host {
                         || state.lsp_diagnostics.contains_key(channel)
                         || state.locations.contains_key(channel)
                         || state.watches.contains_key(channel)
-                        || state
-                            .sessions
-                            .values()
-                            .any(|session| session.documents.contains_key(channel))
+                        || state.documents.contains_key(channel)
                         || annotations_session(channel)
                             .is_some_and(|session| state.sessions.contains_key(&session));
                     if !known {
@@ -1943,9 +1958,6 @@ impl Host {
                 SessionEntry {
                     state: session_state(&manifest),
                     manifest,
-                    documents: rpds::HashTrieMapSync::new_sync(),
-                    mirrors: rpds::HashTrieMapSync::new_sync(),
-                    disk_texts: rpds::HashTrieMapSync::new_sync(),
                     annotations: AnnotationsState {
                         annotations: Vec::new(),
                     },
@@ -2204,9 +2216,6 @@ impl Host {
                 SessionEntry {
                     state: session_state(&manifest),
                     manifest: manifest.clone(),
-                    documents: rpds::HashTrieMapSync::new_sync(),
-                    mirrors: rpds::HashTrieMapSync::new_sync(),
-                    disk_texts: rpds::HashTrieMapSync::new_sync(),
                     annotations: AnnotationsState {
                         annotations: Vec::new(),
                     },
@@ -2302,12 +2311,6 @@ impl Host {
             return rpc::failure(id, NO_SUCH_CHANNEL, format!("no session {session}"));
         };
         let _ = self.store.remove_session(&removed.manifest.native_id);
-        if let Some(engine) = self.fsp_engine() {
-            // The session's overlays die with it: disk is truth again.
-            for (uri, _) in removed.mirrors.iter() {
-                engine.feed_close(uri);
-            }
-        }
         self.fsp_sync_folders();
         self.notify_root(
             "root/sessionRemoved",
@@ -3130,33 +3133,36 @@ impl Host {
         rpc::success(id, serde_json::json!({ "channel": channel }))
     }
 
-    /// Resolve a search's folders against the session's roots — the
-    /// scope rules shared by `search` and `searchLocations`
-    /// (docs/ahp/ahp-search.md §2.2): every folder a `file:` URI
-    /// under a working directory; no folders means all of them.
+    /// Resolve the folders of a search (docs/ahp/ahp-search.md §2.2).
+    /// A search belongs to the host: the channel of the request is
+    /// the root, the ask names its folders, and any folder of the
+    /// machine may be named (docs/ahp/host-and-session.md). An ask
+    /// without folders means the working directories of the session
+    /// that the channel names, or of every session for the root.
     fn search_folders(
         &self,
         id: u64,
         channel: &str,
         folders: Option<&Vec<Uri>>,
     ) -> Result<Vec<PathBuf>, JsonRpcMessage> {
-        let roots: Vec<PathBuf> = if channel == host_discovery::LOCAL_FS_SESSION {
-            vec![PathBuf::from("/")]
-        } else {
-            let state = self.snapshot();
-            let Some(entry) = state.sessions.get(channel) else {
-                return Err(rpc::failure(
-                    id,
-                    NO_SUCH_CHANNEL,
-                    format!("no session {channel}"),
-                ));
-            };
-            entry
-                .manifest
-                .working_directories
-                .iter()
-                .map(local_path)
-                .collect()
+        let state = self.snapshot();
+        let (roots, unnamed): (Vec<PathBuf>, Vec<PathBuf>) = match state.sessions.get(channel) {
+            Some(entry) if channel != host_discovery::LOCAL_FS_SESSION => {
+                let dirs: Vec<PathBuf> = entry
+                    .manifest
+                    .working_directories
+                    .iter()
+                    .map(local_path)
+                    .collect();
+                (dirs.clone(), dirs)
+            }
+            _ => (
+                vec![PathBuf::from("/")],
+                working_directories(&state)
+                    .iter()
+                    .filter_map(|dir| crate::uris::file_path(dir))
+                    .collect(),
+            ),
         };
         let folders: Vec<PathBuf> = match folders {
             Some(entries) => {
@@ -3173,7 +3179,7 @@ impl Host {
                 }
                 resolved
             }
-            None => roots.clone(),
+            None => unnamed,
         };
         for folder in &folders {
             if !roots.iter().any(|root| folder.starts_with(root)) {
@@ -3872,12 +3878,6 @@ impl Host {
             return rpc::failure(id, INVALID_PARAMS, "uri and text are mutually exclusive");
         }
 
-        {
-            let state = self.snapshot();
-            if state.sessions.get(&params.channel).is_none() {
-                return rpc::failure(id, INVALID_PARAMS, format!("no session {}", params.channel));
-            }
-        }
         let text = match &params.uri {
             Some(uri) => {
                 let Some(path) = crate::uris::file_path(uri) else {
@@ -3892,11 +3892,13 @@ impl Host {
             }
             None => params.text.clone().unwrap_or_default(),
         };
+        // The channel of the request is the root. A session channel
+        // is accepted and means the same: a document belongs to the
+        // host (docs/ahp/host-and-session.md).
         let opened = self.update(|state| {
-            let mut session = state.sessions.get(&params.channel)?.clone();
             if let Some(uri) = &params.uri {
-                if let Some(channel) = session.mirrors.get(uri) {
-                    let version = session.documents[channel].version();
+                if let Some(channel) = state.mirrors.get(uri) {
+                    let version = state.documents[channel].document.version();
                     return Some((channel.clone(), version, None));
                 }
             }
@@ -3904,23 +3906,22 @@ impl Host {
             let channel = format!("{}{}", crate::documents::CHANNEL_PREFIX, seq);
             let document = crate::documents::Document::open(&text, crate::documents::mint(seq));
             let version = document.version();
-            session.documents.insert_mut(channel.clone(), document);
-            let feed = params.uri.as_ref().map(|uri| {
-                (
-                    session
-                        .state
-                        .working_directories
-                        .clone()
-                        .unwrap_or_default(),
-                    uri.clone(),
-                )
-            });
+            state.documents.insert_mut(
+                channel.clone(),
+                DocumentEntry {
+                    document,
+                    uri: params.uri.clone(),
+                    disk_text: params.uri.as_ref().map(|_| text.clone()),
+                },
+            );
+            let feed = params
+                .uri
+                .as_ref()
+                .map(|uri| (working_directories(state), uri.clone()));
             if let Some(uri) = &params.uri {
-                session.mirrors.insert_mut(uri.clone(), channel.clone());
-                session.disk_texts.insert_mut(channel.clone(), text.clone());
+                state.mirrors.insert_mut(uri.clone(), channel.clone());
             }
             state.document_seq = seq;
-            state.sessions.insert_mut(params.channel.clone(), session);
             // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
             if let Some((dirs, uri)) = &feed {
                 let _ = self.doc_feed.send(DocumentFeed::Open {
@@ -3933,7 +3934,7 @@ impl Host {
             Some((channel, version, feed))
         });
         let Some((channel, version, feed)) = opened else {
-            return rpc::failure(id, INVALID_PARAMS, format!("no session {}", params.channel));
+            return rpc::failure(id, INTERNAL, "the host state is gone");
         };
 
         if let Some((_dirs, uri)) = feed {
@@ -4003,19 +4004,10 @@ impl Host {
             );
         }
         let feed = self.update(|state| {
-            let (owner, session) = state
-                .sessions
-                .iter()
-                .find(|(_, session)| session.documents.contains_key(channel))
-                .map(|(uri, session)| (uri.clone(), session.clone()))?;
-            let mut session = session;
-            let mut document = session.documents[channel].clone();
+            let mut entry = state.documents.get(channel)?.clone();
+            let mut document = entry.document.clone();
             let current = himark_ahp_ext_types::text::materialize(document.text());
-            let base = session
-                .disk_texts
-                .get(channel)
-                .cloned()
-                .unwrap_or_else(|| current.clone());
+            let base = entry.disk_text.clone().unwrap_or_else(|| current.clone());
             if fetched == base {
                 return None;
             }
@@ -4024,11 +4016,9 @@ impl Host {
                 false => crate::documents::reload::merged(&base, &current, &fetched),
             };
             let spans = crate::documents::reload::spans(&current, &target);
-            session
-                .disk_texts
-                .insert_mut(channel.clone(), fetched.clone());
+            entry.disk_text = Some(fetched.clone());
             if spans.is_empty() {
-                state.sessions.insert_mut(owner, session);
+                state.documents.insert_mut(channel.clone(), entry);
                 return None;
             }
             let seq = state.document_seq + 1;
@@ -4049,14 +4039,10 @@ impl Host {
             if !document.dispatch(&action) {
                 return None;
             }
-            let uri = session
-                .mirrors
-                .iter()
-                .find(|(_, held)| *held == channel)
-                .map(|(uri, _)| uri.clone());
-            let dirs = session.state.working_directories.clone();
-            session.documents.insert_mut(channel.clone(), document);
-            state.sessions.insert_mut(owner, session);
+            let uri = entry.uri.clone();
+            let dirs = Some(working_directories(state));
+            entry.document = document;
+            state.documents.insert_mut(channel.clone(), entry);
 
             state.server_seq += 1;
             let mut value = serde_json::to_value(&action).expect("a wire action");
@@ -4101,18 +4087,10 @@ impl Host {
         channel: &Uri,
     ) -> JsonRpcMessage {
         let snapshot = self.update(|state| {
-            let (session, document) = state
-                .sessions
-                .values()
-                .find_map(|session| session.documents.get(channel).map(|held| (session, held)))?;
-            let uri = session
-                .mirrors
-                .iter()
-                .find(|(_, held)| *held == channel)
-                .map(|(uri, _)| uri.clone());
+            let entry = state.documents.get(channel)?;
             let snapshot = serde_json::json!({
                 "resource": channel,
-                "state": document.snapshot(uri.as_deref()),
+                "state": entry.document.snapshot(entry.uri.as_deref()),
                 "fromSeq": state.server_seq,
             });
             subscribe_outbox(state, channel, connection, outbox);
@@ -4142,14 +4120,12 @@ impl Host {
         };
         let found = {
             let state = self.snapshot();
-            let found = state.sessions.values().find_map(|session| {
-                let document = session.documents.get(&params.channel)?;
-                Some((
-                    himark_ahp_ext_types::text::materialize(document.text()),
-                    document.version(),
-                ))
-            });
-            found
+            state.documents.get(&params.channel).map(|entry| {
+                (
+                    himark_ahp_ext_types::text::materialize(entry.document.text()),
+                    entry.document.version(),
+                )
+            })
         };
         let Some((text, version)) = found else {
             return rpc::failure(
@@ -4165,22 +4141,13 @@ impl Host {
             return rpc::failure(id, INTERNAL, format!("{}: {error}", path.display()));
         }
         let dirs = self.update(|state| {
-            let mirrored = state.sessions.iter().find_map(|(uri, session)| {
-                (session.mirrors.get(&params.uri) == Some(&params.channel))
-                    .then(|| (uri.clone(), session.clone()))
-            });
-            let Some((owner, mut session)) = mirrored else {
+            if state.mirrors.get(&params.uri) != Some(&params.channel) {
                 return None;
-            };
-            session
-                .disk_texts
-                .insert_mut(params.channel.clone(), text.clone());
-            let dirs = session
-                .state
-                .working_directories
-                .clone()
-                .unwrap_or_default();
-            state.sessions.insert_mut(owner, session);
+            }
+            let mut entry = state.documents.get(&params.channel)?.clone();
+            entry.disk_text = Some(text.clone());
+            state.documents.insert_mut(params.channel.clone(), entry);
+            let dirs = working_directories(state);
             // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
             let _ = self.doc_feed.send(DocumentFeed::Save {
                 dirs,
@@ -4206,24 +4173,15 @@ impl Host {
             return;
         };
         let feed = self.update(|state| {
-            let (owner, session) = state
-                .sessions
-                .iter()
-                .find(|(_, session)| session.documents.contains_key(channel))
-                .map(|(uri, session)| (uri.clone(), session.clone()))?;
-            let mut session = session;
-            let mut document = session.documents[channel].clone();
+            let mut entry = state.documents.get(channel)?.clone();
+            let mut document = entry.document.clone();
             if !document.dispatch(&action) {
                 return None;
             }
-            let uri = session
-                .mirrors
-                .iter()
-                .find(|(_, held)| *held == channel)
-                .map(|(uri, _)| uri.clone());
-            let dirs = session.state.working_directories.clone();
-            session.documents.insert_mut(channel.clone(), document);
-            state.sessions.insert_mut(owner, session);
+            let uri = entry.uri.clone();
+            let dirs = Some(working_directories(state));
+            entry.document = document;
+            state.documents.insert_mut(channel.clone(), entry);
 
             state.server_seq += 1;
             let envelope = ahp_types::actions::ActionEnvelope {
@@ -4293,13 +4251,25 @@ impl Host {
             return rpc::failure(id, INVALID_PARAMS, format!("no session {channel}"));
         };
 
+        // The call says which language server it is for: by the
+        // document it names, or, for a call about a whole workspace,
+        // by the session whose channel the envelope names. The host
+        // does not guess a workspace.
         let target = forwarded
             .pointer("/textDocument/uri")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .or_else(|| dirs.first().map(|dir| format!("{dir}/_")));
+            .or_else(|| {
+                self.working_directories_of(&channel)?
+                    .first()
+                    .map(|dir| format!("{dir}/_"))
+            });
         let Some(target) = target else {
-            return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, "no routable target");
+            return rpc::failure(
+                id,
+                INVALID_PARAMS,
+                "the call names no document and its channel names no session",
+            );
         };
         let server = match self.lsp_resolve(&dirs, &target).await {
             Ok(server) => server,
@@ -4385,13 +4355,14 @@ impl Host {
             return rpc::failure(id, INVALID_PARAMS, format!("no session {}", params.channel));
         };
         let forwarded = params.params;
-        let target = forwarded
+        // Both location methods are about a document: the call names
+        // it, and the document says which language server serves it.
+        let Some(target) = forwarded
             .pointer("/textDocument/uri")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .or_else(|| dirs.first().map(|dir| format!("{dir}/_")));
-        let Some(target) = target else {
-            return rpc::failure(id, LSP_NO_LANGUAGE_SERVER, "no routable target");
+        else {
+            return rpc::failure(id, INVALID_PARAMS, "the call names no document");
         };
         // A definite refusal answers here; a server that the Code
         // Engine Host still prepares resolves inside the task.
@@ -4490,14 +4461,10 @@ impl Host {
     /// back to the stored file.
     fn mirrored_text(&self, uri: &str) -> Option<String> {
         let state = self.snapshot();
-        for (_, session) in state.sessions.iter() {
-            if let Some(channel) = session.mirrors.get(uri) {
-                if let Some(document) = session.documents.get(channel) {
-                    return Some(himark_ahp_ext_types::text::materialize(document.text()));
-                }
-            }
-        }
-        None
+        let entry = state.documents.get(state.mirrors.get(uri)?)?;
+        Some(himark_ahp_ext_types::text::materialize(
+            entry.document.text(),
+        ))
     }
 
     fn lsp_capabilities(self: &Arc<Self>, id: u64, params: Value) -> JsonRpcMessage {
@@ -4526,14 +4493,18 @@ impl Host {
     /// The answer does not wait for the new servers: the load runs in
     /// the background and ends with a replay of the open documents.
     fn lsp_reload(self: &Arc<Self>, id: u64, params: Value) -> JsonRpcMessage {
+        // The channel names the session whose workspace is reloaded.
+        // The language servers serve every session, and the host
+        // does not guess a workspace: the root is refused.
         let channel = params["channel"].as_str().unwrap_or_default().to_owned();
-        match self.session_dirs(&channel) {
+        let named: Option<Vec<PathBuf>> = self.working_directories_of(&channel).map(|dirs| {
+            dirs.iter()
+                .filter_map(|dir| crate::uris::file_path(dir))
+                .collect()
+        });
+        match named {
             None => rpc::failure(id, INVALID_PARAMS, format!("no session {channel}")),
-            Some(dirs) => {
-                let directories: Vec<PathBuf> = dirs
-                    .iter()
-                    .filter_map(|dir| crate::uris::file_path(dir))
-                    .collect();
+            Some(directories) => {
                 if let Some(sets) = &self.ceh {
                     sets.forget(&directories);
                 }
@@ -4567,31 +4538,14 @@ impl Host {
     }
 
     fn lsp_diagnostics_channel(&self, id: u64, params: Value) -> JsonRpcMessage {
-        let session = params["channel"].as_str().unwrap_or_default().to_owned();
-        let minted = self.update(|state| {
-            if !state.sessions.contains_key(&session) {
-                return None;
-            }
-            if let Some((channel, _)) = state
-                .lsp_diagnostics
-                .iter()
-                .find(|(_, held)| held.session == session)
-            {
-                return Some(channel.clone());
-            }
-            let channel = format!("{}{}", LSP_DIAGNOSTICS_PREFIX, crate::uuid_v4());
-            state.lsp_diagnostics.insert_mut(
-                channel.clone(),
-                LspDiagnostics {
-                    session: session.clone(),
-                    items: rpds::HashTrieMapSync::new_sync(),
-                },
-            );
-            Some(channel)
-        });
+        // The host has one diagnostics channel. The channel of the
+        // request is the root; a session channel means the same
+        // (docs/ahp/host-and-session.md).
+        let _ = params;
+        let minted = self.update(|state| Some(diagnostics_channel(state)));
         match minted {
             Some(channel) => rpc::success(id, serde_json::json!({ "channel": channel })),
-            None => rpc::failure(id, INVALID_PARAMS, format!("no session {session}")),
+            None => rpc::failure(id, INTERNAL, "the host state is gone"),
         }
     }
 
@@ -4759,10 +4713,20 @@ impl Host {
         }
     }
 
-    fn session_dirs(&self, session: &str) -> Option<Vec<String>> {
+    /// The working directories of the session that `channel` names:
+    /// the workspace of a call that is about no document.
+    fn working_directories_of(&self, channel: &str) -> Option<Vec<String>> {
         let state = self.snapshot();
-        let entry = state.sessions.get(session)?;
+        let entry = state.sessions.get(channel)?;
         Some(entry.state.working_directories.clone().unwrap_or_default())
+    }
+
+    /// The directories that the language services of a request are
+    /// looked for in: the working directories of every session. The
+    /// channel of the request is the root; a session channel is
+    /// accepted and means the same (docs/ahp/host-and-session.md).
+    fn session_dirs(&self, _channel: &str) -> Option<Vec<String>> {
+        Some(working_directories(&self.snapshot()))
     }
 
     /// Where the language services of `uri` come from. Never blocks
@@ -4969,24 +4933,18 @@ impl Host {
     /// in mirror order (see `DocumentFeed`).
     fn lsp_replay(&self) {
         self.update(|state| {
+            let dirs = working_directories(state);
             let documents = state
-                .sessions
+                .mirrors
                 .iter()
-                .flat_map(|(_, session)| {
-                    let dirs = session
-                        .state
-                        .working_directories
-                        .clone()
-                        .unwrap_or_default();
-                    session.mirrors.iter().filter_map(move |(uri, channel)| {
-                        session.documents.get(channel).map(|document| {
-                            (
-                                dirs.clone(),
-                                uri.clone(),
-                                himark_ahp_ext_types::text::materialize(document.text()),
-                                document.version(),
-                            )
-                        })
+                .filter_map(|(uri, channel)| {
+                    state.documents.get(channel).map(|entry| {
+                        (
+                            dirs.clone(),
+                            uri.clone(),
+                            himark_ahp_ext_types::text::materialize(entry.document.text()),
+                            entry.document.version(),
+                        )
                     })
                 })
                 .collect();
@@ -5032,7 +4990,13 @@ impl Host {
                 self.fsp_feed_change(&uri, &operation);
             }
             DocumentFeed::Save { dirs, uri } => self.lsp_feed_save(&dirs, &uri),
-            DocumentFeed::Close { dirs, uri } => self.lsp_feed_close(&dirs, &uri),
+            DocumentFeed::Close { dirs, uri } => {
+                self.lsp_feed_close(&dirs, &uri);
+                // The overlay dies with the mirror: disk is truth again.
+                if let Some(engine) = self.fsp_engine() {
+                    engine.feed_close(&uri);
+                }
+            }
             DocumentFeed::Replay { documents } => {
                 for (dirs, uri, text, uid) in documents {
                     self.lsp_feed_open(&dirs, &uri, &text, uid);
@@ -5178,50 +5142,14 @@ impl Host {
                 diagnostics,
             } => {
                 let uid = server.uid_of(&uri, version).map(|uid| uid.to_string());
-                let path = crate::uris::file_path(&uri).unwrap_or_else(|| PathBuf::from(&uri));
                 self.update(|state| {
                     let empty = diagnostics.as_array().is_some_and(Vec::is_empty);
-                    // Every session whose working directories hold the
-                    // resource RETAINS the publish, subscribed or not:
-                    // the row minted here is the same one
-                    // `lsp/diagnostics` answers later, so a client
-                    // dialing after the language server's initial
-                    // burst still snapshots the standing diagnostics.
-                    let sessions: Vec<Uri> = state
-                        .sessions
-                        .iter()
-                        .filter(|(_, session)| {
-                            session
-                                .state
-                                .working_directories
-                                .iter()
-                                .flatten()
-                                .filter_map(|dir| crate::uris::file_path(dir))
-                                .any(|dir| path.starts_with(&dir))
-                        })
-                        .map(|(session, _)| session.clone())
-                        .collect();
-                    for session in sessions {
-                        let standing = state
-                            .lsp_diagnostics
-                            .iter()
-                            .find(|(_, held)| held.session == session)
-                            .map(|(channel, _)| channel.clone());
-                        let channel = match standing {
-                            Some(channel) => channel,
-                            None => {
-                                let channel =
-                                    format!("{}{}", LSP_DIAGNOSTICS_PREFIX, crate::uuid_v4());
-                                state.lsp_diagnostics.insert_mut(
-                                    channel.clone(),
-                                    LspDiagnostics {
-                                        session: session.clone(),
-                                        items: rpds::HashTrieMapSync::new_sync(),
-                                    },
-                                );
-                                channel
-                            }
-                        };
+                    // The channel RETAINS the publish, subscribed or
+                    // not: a client that dials after the first burst
+                    // of the language server still gets the standing
+                    // diagnostics in its snapshot.
+                    {
+                        let channel = diagnostics_channel(state);
                         if let Some(entry) = state.lsp_diagnostics.get(&channel) {
                             let mut entry = entry.clone();
                             if empty {

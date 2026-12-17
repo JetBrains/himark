@@ -879,6 +879,15 @@ pub trait Workspace: Send + Sync {
     /// The documents collection this workspace reads through.
     fn documents(&self) -> imba::store::Id<documents::OpenDocuments>;
 
+    /// The markups that this workspace adds to a document for its own
+    /// editors (its comment cards). The documents belong to the host;
+    /// another workspace that reads the same document does not show
+    /// them.
+    fn session_markups(&self, store: &Store) -> Vec<::editor::markup::MarkupId> {
+        let _ = store;
+        Vec::new()
+    }
+
     /// Note a visited location in the workspace's own bookkeeping.
     fn touched(&self, store: &mut Store, target: &hikit::navigation::NavigationLocation);
 
@@ -1605,6 +1614,7 @@ impl Window {
             return;
         };
         let theme = ::editor::env::Themes::of(store);
+        let shown = self.workspace.session_markups(store);
         let new_editor = fx.scope(
             move |command| {
                 imba::command::Verb::at(
@@ -1617,7 +1627,7 @@ impl Window {
                     width,
                     None,
                     ::editor::document::EditorBuild::Bounded,
-                    &[],
+                    &shown,
                     store,
                     ui,
                     &theme,
@@ -2016,6 +2026,7 @@ impl Window {
         let width = panel_width(store, self.workbench().root.focused_pane())
             .unwrap_or_else(|| crate::workbench::fallback_pane_editor_width(store));
         let documents = self.workspace.documents();
+        let shown = self.workspace.session_markups(store);
         let editor_id = fx.scope(
             move |command| {
                 imba::command::Verb::at(
@@ -2023,7 +2034,17 @@ impl Window {
                     documents::DocumentsCommand::Editor(document_id, command),
                 )
             },
-            |fx| documents::lifecycle::mount_editor(store, ui, &mut document, width, target, fx),
+            |fx| {
+                documents::lifecycle::mount_editor(
+                    store,
+                    ui,
+                    &mut document,
+                    width,
+                    target,
+                    &shown,
+                    fx,
+                )
+            },
         );
         documents::scroll_stripes::enable_scroll_stripes(
             store,

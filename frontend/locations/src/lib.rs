@@ -146,6 +146,14 @@ pub struct LocationLists {
     /// re-deriving scope from a window that may have moved on.
     documents: imba::store::Id<documents::OpenDocuments>,
 
+    /// The markup of the session that the lists belong to. The
+    /// documents belong to the host and several sessions read them:
+    /// a wash shows on the editors that show this markup, the ones of
+    /// the session's windows (docs/ahp/host-and-session.md). `None`
+    /// for lists that belong to no session: every editor of the
+    /// document shows their washes.
+    session_markup: Option<editor::markup::MarkupId>,
+
     feeds: rpds::HashTrieMapSync<FeedId, LocationsFeedRow>,
 
     /// Which feed fronts the Search dock tab.
@@ -167,9 +175,13 @@ pub struct LocationLists {
 impl LocationLists {
     /// A collection wired to the documents its washes land in —
     /// minted by the session ceremony.
-    pub fn wired(documents: imba::store::Id<documents::OpenDocuments>) -> Self {
+    pub fn wired(
+        documents: imba::store::Id<documents::OpenDocuments>,
+        session_markup: Option<editor::markup::MarkupId>,
+    ) -> Self {
         Self {
             documents,
+            session_markup,
             feeds: rpds::HashTrieMapSync::new_sync(),
             search: None,
             pending_washes: rpds::HashTrieMapSync::new_sync(),
@@ -326,6 +338,13 @@ impl LocationLists {
     }
 
     /// The documents collection this one's washes land in.
+    pub fn session_markup_of(
+        store: &Store,
+        lists: imba::store::Id<LocationLists>,
+    ) -> Option<editor::markup::MarkupId> {
+        store.entity::<LocationLists>(lists)?.session_markup
+    }
+
     pub fn documents_of(
         store: &Store,
         lists: imba::store::Id<LocationLists>,

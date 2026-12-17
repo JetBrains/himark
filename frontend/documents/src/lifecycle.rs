@@ -14,14 +14,17 @@ pub fn mount_editor(
     document: &mut Document,
     width: f32,
     target: Option<std::ops::Range<crate::text_ext::LineCol>>,
+    shown: &[editor::markup::MarkupId],
     fx: &mut EditorEffects<'_>,
 ) -> EditorId {
     let theme = editor::env::Themes::of(store);
+    // `shown` is what the mounting side adds to the document for this
+    // editor alone: the markups of the session whose window it is.
     let editor = document.add_editor(
         width,
         None,
         ::editor::document::EditorBuild::Bounded,
-        &[],
+        shown,
         store,
         ui,
         &theme,

@@ -127,11 +127,33 @@ pub enum Announce {
     Removed(AnnotationId),
 }
 
+/// A card's identity in its collection.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CardId(u64);
+
+impl CardId {
+    pub(crate) fn mint() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// The comments collections by their markup (`Comments::install`).
+#[derive(Clone, Default)]
+struct CommentsByMarkup(rpds::HashTrieMapSync<editor::markup::MarkupId, imba::store::Id<Comments>>);
+
 #[derive(Clone)]
 pub struct Comments {
     /// The documents the cards live in — wired at the session mint
     /// (docs/entities.md law 4).
     documents: imba::store::Id<OpenDocuments>,
+
+    /// The markup of this collection's session in a document: the
+    /// anchors of its cards go there. The documents belong to the
+    /// host and several sessions read them; the markup is
+    /// View-scoped, so only the editors of this session's windows
+    /// show it (docs/ahp/host-and-session.md).
+    markup: editor::markup::MarkupId,
 
     records: rpds::HashTrieMapSync<AnnotationId, CommentRecord>,
 
@@ -153,6 +175,12 @@ pub struct Comments {
     send_asks: Vec<Vec<AnnotationId>>,
 
     cards: rpds::HashTrieMapSync<AnnotationId, (DocumentId, InlayKey)>,
+
+    /// The card views. A card is a view of this collection, so it
+    /// lives here; the document holds its anchor and a reference
+    /// (`view::CommentCard`). A landing here updates the cards in the
+    /// same place, and a card cannot outlive the collection.
+    card_views: rpds::HashTrieMapSync<CardId, view::CommentView>,
 
     /// A landing's pending card work (inlay mint and removal) — the
     /// collection's own note to the wire driver's lane, drained the
@@ -192,15 +220,22 @@ impl Comments {
 
     /// A collection wired to the documents its cards live in — minted
     /// by the session ceremony.
-    pub fn wired(documents: imba::store::Id<OpenDocuments>) -> Self {
+    /// `markup` is the markup of the session that the collection
+    /// belongs to: the one that the editors of its windows show.
+    pub fn wired(
+        documents: imba::store::Id<OpenDocuments>,
+        markup: editor::markup::MarkupId,
+    ) -> Self {
         Self {
             documents,
+            markup,
             records: rpds::HashTrieMapSync::new_sync(),
             order: rpds::VectorSync::new_sync(),
             slots: rpds::HashTrieMapSync::new_sync(),
             folders: rpds::VectorSync::new_sync(),
             send_asks: Vec::new(),
             cards: rpds::HashTrieMapSync::new_sync(),
+            card_views: rpds::HashTrieMapSync::new_sync(),
             work: CardWork::default(),
             announce: Vec::new(),
             generation: 0,
@@ -210,6 +245,87 @@ impl Comments {
 
     pub fn documents(&self) -> imba::store::Id<OpenDocuments> {
         self.documents
+    }
+
+    /// The view of a card.
+    pub fn card_view(
+        store: &Store,
+        comments: imba::store::Id<Comments>,
+        card: CardId,
+    ) -> Option<&view::CommentView> {
+        Self::of(store, comments)?.card_views.get(&card)
+    }
+
+    /// Keep the view of a card, new or changed.
+    pub(crate) fn put_card_view(
+        store: &mut Store,
+        comments: imba::store::Id<Comments>,
+        card: CardId,
+        view: view::CommentView,
+    ) {
+        Self::update(store, comments, |held| {
+            held.card_views.insert_mut(card, view);
+        });
+    }
+
+    /// The card left its document: its view leaves the collection.
+    pub(crate) fn drop_card_view(
+        store: &mut Store,
+        comments: imba::store::Id<Comments>,
+        card: CardId,
+    ) {
+        Self::update(store, comments, |held| {
+            held.card_views.remove_mut(&card);
+        });
+    }
+
+    /// The markup that holds this collection's cards in a document.
+    pub fn markup(&self) -> editor::markup::MarkupId {
+        self.markup
+    }
+
+    pub fn markup_of(
+        store: &Store,
+        comments: imba::store::Id<Comments>,
+    ) -> Option<editor::markup::MarkupId> {
+        Self::of(store, comments).map(|held| held.markup)
+    }
+
+    /// Put a wired collection in the store and make it findable by
+    /// its markup: the gesture of an editor reads the markups that the
+    /// editor shows and finds the session's comments here.
+    pub fn install(store: &mut Store, id: imba::store::Id<Comments>, comments: Comments) {
+        let markup = comments.markup;
+        store.put_entity(id, comments);
+        let mut index = store.get::<CommentsByMarkup>().cloned().unwrap_or_default();
+        index.0.insert_mut(markup, id);
+        store.put(index);
+    }
+
+    /// The other half of `install`, before the collection is
+    /// retracted.
+    pub fn uninstall(store: &mut Store, id: imba::store::Id<Comments>) {
+        let Some(markup) = Self::markup_of(store, id) else {
+            return;
+        };
+        if let Some(mut index) = store.get::<CommentsByMarkup>().cloned() {
+            index.0.remove_mut(&markup);
+            store.put(index);
+        }
+    }
+
+    /// The comments of the session whose window `editor` stands in:
+    /// the collection whose markup the editor shows.
+    pub fn of_editor(
+        store: &Store,
+        document: &editor::document::Document,
+        editor: editor::editor::EditorId,
+    ) -> Option<imba::store::Id<Comments>> {
+        let index = store.get::<CommentsByMarkup>()?;
+        document
+            .editor_markups(editor)
+            .iter()
+            .find_map(|markup| index.0.get(markup).copied())
     }
 
     /// The collection by its id — `None` is gone.

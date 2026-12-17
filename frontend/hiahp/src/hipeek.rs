@@ -25,9 +25,10 @@ impl himark::plugin::Plugin for PeekPlugin {
 
 pub fn go_to_reference() -> Arc<locations::peek::GoToReference> {
     Arc::new(locations::peek::GoToReference {
-        lists: Arc::new(|store, documents| {
-            ahp_session::session::state::Hosts::owner_of_documents(store, documents)
-                .map(|state| state.lists())
+        // The lists of the session whose window the editor stands in.
+        lists: Arc::new(|store, shown| {
+            ahp_session::session::state::Hosts::session_of_editor_markups(store, shown)
+                .map(|(_, state)| state.lists())
         }),
         open: Arc::new(|store, location, target| {
             himark::commands::AppRequests::push(

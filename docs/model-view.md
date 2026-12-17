@@ -7,7 +7,10 @@ where we follow it and where we don't, and lays out the migration plan.
 ## The law
 
 1. **A MODEL is a store collection of truth**, keyed by minted ids,
-   owned by its session where it is session state.
+   owned by its session where it is session state. A model whose
+   wire channel is named by the host (a folder's change sets and
+   history) is host state, not session state: see
+   docs/ahp/vcs.md, "The model: a change set is a URL".
 2. **A VIEW STATE is a record living NEXT TO its model** — in the same
    store collection, keyed by its own minted id. One model, many views
    (two windows on one document), exactly like `Document.editors`.
@@ -41,7 +44,7 @@ mutates the document and every editor's state in one place.
 |---|---|---|---|
 | `OpenDocuments` documents | editors | `Document.editors` | done — the exemplar |
 | `Diffs` records (documents/diffs.rs:80) | diff views | `Diffs.diff_views: Map<DiffViewId, DiffView>` with `DiffViewState` inside — ALREADY adjacent | done structurally; the update-locality dividend is uncollected (step 1) |
-| ChangeSets — today split as `Changes` (hichanges) + `History` (hihistory), session | tree views AND canvases | trees live on the Window dock as `Box<dyn ModalView>`; canvases live in hidiff's own per-session value | steps 2–4 |
+| ChangeSets — today split as `Changes` (hichanges) + `History` (hihistory), session | tree views AND canvases | trees live on the Window dock as `Box<dyn ModalView>`; canvases live in hidiff's own per-session value | steps 2–4; then keyed by URL and owned by the URL's scope (docs/ahp/vcs.md) |
 | `Chats` (per-session) | chat view | `ChatPanel` owns `model::Conversation` + one `ChatView` per mount; `ChatPane` is a `(session, chat)` reference | LANDED (step 5, then the model rewrite) |
 
 ## The plan

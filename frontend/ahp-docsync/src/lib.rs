@@ -56,7 +56,6 @@ struct Client {
 #[derive(Clone)]
 struct Reopen {
     client: Arc<dyn DocumentsClient>,
-    session: String,
 }
 
 #[derive(Clone)]
@@ -359,14 +358,12 @@ impl DocumentChannels {
         documents: imba::store::Id<documents::OpenDocuments>,
         location: ResourceLocation,
         client: Arc<dyn DocumentsClient>,
-        session: String,
     ) {
         self.post(EnsureSync {
             channels: Arc::clone(self),
             documents,
             location,
             client,
-            session,
         });
     }
 
@@ -384,7 +381,6 @@ fn connect(
     documents: imba::store::Id<documents::OpenDocuments>,
     location: &ResourceLocation,
     client: &Arc<dyn DocumentsClient>,
-    session: &str,
 ) {
     channels.store_connecting(location);
     let since = Some(documents)
@@ -400,7 +396,6 @@ fn connect(
         documents,
         location.clone(),
         Arc::clone(client),
-        session.to_owned(),
         stopped,
     ));
     SyncClients::put(
@@ -417,18 +412,9 @@ async fn channel_life(
     documents: imba::store::Id<documents::OpenDocuments>,
     location: ResourceLocation,
     server: Arc<dyn DocumentsClient>,
-    session: String,
     mut stopped: mpsc::UnboundedReceiver<()>,
 ) {
-    life(
-        &channels,
-        documents,
-        &location,
-        server,
-        session,
-        &mut stopped,
-    )
-    .await;
+    life(&channels, documents, &location, server, &mut stopped).await;
     // The last word, ALWAYS: whatever road ended the life, the
     // subscription is gone by now, so a queued reopen may connect.
     channels.post(Drained {
@@ -443,7 +429,6 @@ async fn life(
     documents: imba::store::Id<documents::OpenDocuments>,
     location: &ResourceLocation,
     server: Arc<dyn DocumentsClient>,
-    session: String,
     stopped: &mut mpsc::UnboundedReceiver<()>,
 ) {
     let uri = channels.uris.uri_of(location);
@@ -452,7 +437,7 @@ async fn life(
         // Stopped before the subscribe was ever sent: nothing to
         // release — an open at most mints (or re-finds) the channel.
         _ = stopped.recv() => return,
-        opened = server.open_document(ahp_wire::client::SessionUri::new(session), Some(uri), None) => match opened {
+        opened = server.open_document(Some(uri), None) => match opened {
             Ok(opened) => opened,
             Err(error) => {
                 tracing::warn!(%error, "docsync: could not reach the channel");
@@ -604,7 +589,6 @@ struct EnsureSync {
     documents: imba::store::Id<documents::OpenDocuments>,
     location: ResourceLocation,
     client: Arc<dyn DocumentsClient>,
-    session: String,
 }
 
 impl imba::command::DynamicCommand for EnsureSync {
@@ -621,7 +605,6 @@ impl imba::command::DynamicCommand for EnsureSync {
                 &self.location,
                 Reopen {
                     client: Arc::clone(&self.client),
-                    session: self.session.clone(),
                 },
             );
             return;
@@ -635,7 +618,6 @@ impl imba::command::DynamicCommand for EnsureSync {
             self.documents,
             &self.location,
             &self.client,
-            &self.session,
         );
     }
 }
@@ -667,7 +649,6 @@ impl imba::command::DynamicCommand for Drained {
                     self.documents,
                     &self.location,
                     &reopen.client,
-                    &reopen.session,
                 );
             }
             Some(ClientState::Live(_)) => {
@@ -976,7 +957,7 @@ impl documents::DocumentHook for DocsyncHook {
         if documents::is_synthetic(location) || !location.kind().is_document() {
             return;
         }
-        let Some((client, session)) = ahp_wire::fs::client_of(&self.directory, location) else {
+        let Some(client) = ahp_wire::fs::client_of(&self.directory, location) else {
             return;
         };
         DocumentChannels::ensure(
@@ -984,7 +965,6 @@ impl documents::DocumentHook for DocsyncHook {
             documents,
             location.clone(),
             client.documents,
-            session.into_string(),
         );
     }
 

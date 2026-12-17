@@ -918,6 +918,15 @@ pub struct InlayKey {
 }
 
 impl InlayKey {
+    /// The feature markup that holds the inlay, if it is not in the
+    /// document's own markup.
+    pub fn markup(&self) -> Option<MarkupId> {
+        match self.layer {
+            MarkupLayer::Markup(markup) => Some(markup),
+            _ => None,
+        }
+    }
+
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
     pub fn in_markup(markup: MarkupId, key: u32) -> Self {

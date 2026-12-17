@@ -82,23 +82,37 @@ pub struct MentionContext {
     pub recents: Vec<ResourceLocation>,
 }
 
-/// The host's answer to "what does `@` mean in this document" — a
-/// markdown note's workspace, say. An editor whose owner set a
+/// The host's answer to "what does `@` mean in this editor" — the
+/// workspace of the window it stands in, say. The asker gives the
+/// document's location and the markups that the editor shows: a
+/// document may be open in several workspaces, and the markups tell
+/// which one this editor belongs to. An editor whose owner set a
 /// context of its own (a chat composer) never asks.
 #[derive(Clone)]
-pub struct Mentions(Arc<dyn Fn(&Store, &ResourceLocation) -> Option<MentionContext> + Send + Sync>);
+pub struct Mentions(Arc<MentionResolver>);
+
+type MentionResolver = dyn Fn(&Store, &ResourceLocation, &[crate::markup::MarkupId]) -> Option<MentionContext>
+    + Send
+    + Sync;
 
 impl Mentions {
     pub fn install(
         store: &mut Store,
-        resolve: impl Fn(&Store, &ResourceLocation) -> Option<MentionContext> + Send + Sync + 'static,
+        resolve: impl Fn(&Store, &ResourceLocation, &[crate::markup::MarkupId]) -> Option<MentionContext>
+            + Send
+            + Sync
+            + 'static,
     ) {
         store.put(Mentions(Arc::new(resolve)));
     }
 
-    fn resolve(store: &Store, location: &ResourceLocation) -> Option<MentionContext> {
+    fn resolve(
+        store: &Store,
+        location: &ResourceLocation,
+        shown: &[crate::markup::MarkupId],
+    ) -> Option<MentionContext> {
         let resolver = store.get::<Mentions>()?.0.clone();
-        resolver(store, location)
+        resolver(store, location, shown)
     }
 }
 
@@ -997,9 +1011,10 @@ impl Document {
             _ if mentions && !explicit => {
                 let typed_at =
                     (typed == Some("@")).then(|| self.caret_byte(editor).saturating_sub(1));
+                let shown = self.editor_markups(editor);
                 let context = || match (own, location) {
                     (Some(context), _) => Some(context.as_ref().clone()),
-                    (None, Some(location)) => Mentions::resolve(store, location),
+                    (None, Some(location)) => Mentions::resolve(store, location, &shown),
                     (None, None) => None,
                 };
                 completer.sync_path(store, ui, self, editor, typed_at, context, fx);

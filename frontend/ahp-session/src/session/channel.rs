@@ -143,10 +143,16 @@ pub fn apply_channel_actions(
 
     if folders_grew || folders_shrank {
         // The change sets hold exactly the folders of the session.
-        if let Some(wire) = super::state::Hosts::state(store, key).map(|state| state.changes_wire())
-        {
+        if let Some(state) = super::state::Hosts::state(store, key).cloned() {
             let folders = super::folders::session_folders(store, key);
-            ahp_changes::changes::sync_folders(store, wire, folders, fx);
+            ahp_changes::changes::sync_folders(
+                store,
+                state.changes_wire(),
+                &key.session,
+                state.folder_list(),
+                folders,
+                fx,
+            );
         }
     }
     if folders_grew {

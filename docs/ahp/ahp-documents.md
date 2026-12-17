@@ -40,9 +40,10 @@ ahp-document:/<seq>
 
 where `<seq>` is a server-assigned sequence number. The scheme is
 server-defined and opaque; clients never mint document URIs. A
-document's state is a text and a version. A document is
-session-scoped: it is created within a session and lives no longer
-than that session.
+document's state is a text and a version. A document belongs to
+the host, not to a session (docs/ahp/host-and-session.md): a file
+has one mirror, whoever opened it, and a document lives while a
+client is subscribed to it (§4.4).
 
 ### 2.2 Version
 
@@ -165,11 +166,12 @@ travel as channel snapshots and edits as dispatched actions.
 
 ### 3.1 `openDocument`
 
-Opens a document within a session.
+Opens a document on the host.
 
 ```typescript
 interface OpenDocumentParams {
-  /** The session's channel URI. */
+  /** `ahp-root://`. A session's channel URI is accepted and means
+   *  the same. */
   channel: string;
   /** Resource to mirror. Mutually exclusive with `text`. */
   uri?: string;
@@ -185,14 +187,13 @@ interface OpenDocumentResult {
 }
 ```
 
-- The session MUST exist; an unknown session channel answers
-  *Invalid params* (`-32602`).
 - Supplying both `uri` and `text` answers `-32602`.
 - With `uri`: the server resolves the URI through its URI codec — an
   unservable URI answers `-32602` (`"unservable uri …"`) — and seeds
   the document from the resource's current content; a resource that
-  cannot be read answers `-32602`. Opening the same `(session, uri)`
-  pair again while the document lives is **idempotent**: the server
+  cannot be read answers `-32602`. Opening the same `uri` again
+  while the document lives is **idempotent**, from any session and
+  any connection: the server
   answers the existing document's channel URI and its current
   version, not a second document.
 - Without `uri`: the server creates a new standalone document seeded
@@ -203,7 +204,7 @@ Opening a mirrored document also makes the server the mirror's reload
 authority (§6): it arms a file watch on the mirrored file — one that
 also sees writes made while the writer keeps the file open — and
 announces the document to the
-session's language services (`textDocument/didOpen`, see the LSP
+host's language services (`textDocument/didOpen`, see the LSP
 extension).
 
 Opening does not subscribe. To receive state and updates, the client
@@ -485,7 +486,6 @@ defined as silent discards (§3.3).
 
 | condition | outcome |
 |---|---|
-| unknown session channel (`openDocument`) | JSON-RPC error `-32602` (Invalid params) |
 | both `uri` and `text` in `openDocument` | JSON-RPC error `-32602` |
 | unservable or unreadable `uri` (`openDocument`) | JSON-RPC error `-32602` |
 | unservable `uri` (`storeDocument`) | JSON-RPC error `-32602` |

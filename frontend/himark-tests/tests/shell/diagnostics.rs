@@ -93,7 +93,6 @@ struct Lsp {
 impl LspClient for Lsp {
     fn lsp(
         &self,
-        _session: SessionUri,
         method: String,
         _params: serde_json::Value,
     ) -> ClientFuture<Result<serde_json::Value, String>> {
@@ -101,8 +100,7 @@ impl LspClient for Lsp {
         Box::pin(std::future::ready(Err(format!("{method} not served"))))
     }
 
-    fn lsp_diagnostics(&self, session: SessionUri) -> ClientFuture<Result<ChannelUri, String>> {
-        assert_eq!(session.as_str(), SESSION);
+    fn lsp_diagnostics(&self) -> ClientFuture<Result<ChannelUri, String>> {
         Box::pin(std::future::ready(Ok(ChannelUri::new(CHANNEL))))
     }
 
@@ -209,7 +207,7 @@ fn the_snapshot_squiggles_the_open_document() {
     };
     let state = ahp_session::session::state::Hosts::ensure_state(&mut app.store_mut(), &key);
 
-    let authority = Authority::new(ahp_wire::client::authority(host, &key.session));
+    let authority = ahp_wire::client::authority(&app.store_mut(), host);
     let folder = ResourceLocation::new(
         ResourceType::directory(),
         authority.clone(),

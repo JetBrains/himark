@@ -1200,6 +1200,24 @@ impl Document {
         self.repair_damaged_viewports(store, ui, theme, fx)
     }
 
+    /// A markup that only the editors it is shown on see
+    /// (`show_markup`, or the `shown` list of `add_editor`): what one
+    /// reader of the document adds to it, such as the comment cards of
+    /// one session. An editor may list the markup before it exists.
+    pub fn ensure_view_markup(&mut self, id: MarkupId) {
+        if !self.markups.contains_key(&id) {
+            std::sync::Arc::make_mut(&mut self.markups).insert(id, Markup::new());
+        }
+    }
+
+    /// The markups that `editor` shows beside the document's own.
+    pub fn editor_markups(&self, editor: EditorId) -> Vec<MarkupId> {
+        self.editors
+            .get(&editor)
+            .map(|state| state.markups.clone())
+            .unwrap_or_default()
+    }
+
     pub fn ensure_document_markup(&mut self, id: MarkupId) {
         let mut markup = self.markups.get(&id).cloned().unwrap_or_else(Markup::new);
         markup.set_scope(crate::markup::MarkupScope::Document);

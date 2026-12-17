@@ -592,7 +592,7 @@ pub fn mount_scrolling_editor(
                     ::documents::DocumentsCommand::Editor(document, command),
                 ))
             },
-            |fx| ::documents::lifecycle::mount_editor(store, ui, &mut held, width, None, fx),
+            |fx| ::documents::lifecycle::mount_editor(store, ui, &mut held, width, None, &[], fx),
         );
         ::documents::OpenDocuments::put_document(store, documents, document, held);
         ::documents::OpenDocuments::touch(store, documents, document);

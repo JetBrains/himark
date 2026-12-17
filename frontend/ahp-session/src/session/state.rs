@@ -78,6 +78,9 @@ pub struct Host {
     filled: rpds::HashTrieSetSync<SessionUri>,
 
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
+
+    /// The collections of the host's own things, minted with the row.
+    collections: HostCollections,
 }
 
 /// A session's session row: the IDS of the collections it owns
@@ -122,6 +125,68 @@ pub struct SessionState {
     pub locations_wire: Id<ahp_locations::driver::LocationsWire>,
 
     pub scratch_names: Id<documents::ScratchMint>,
+
+    /// The list of this session's folders in the host's change sets:
+    /// what its Changes and History views show.
+    pub folder_list: changesview::hichanges::FolderListId,
+
+    /// The markup of this session in a document of the host. The
+    /// editors of the session's windows show it, and no other editor
+    /// does: it holds what the session adds to the document (the
+    /// anchors of its comment cards), and it tells which session an
+    /// editor belongs to (`Hosts::session_of_editor_markups`).
+    pub markup: editor::markup::MarkupId,
+}
+
+/// The ids of the collections that belong to the HOST
+/// (docs/ahp/host-and-session.md): its open documents and the drivers
+/// of its language services. The host row mints them once; each
+/// session of the host holds the same ids and owns none of them.
+#[derive(Clone)]
+pub struct HostCollections {
+    pub documents: Id<documents::OpenDocuments>,
+    pub diagnostics_wire: Id<ahp_lsp::diagnostics::DiagnosticsWire>,
+    pub enrich_wire: Id<ahp_lsp::enrich::EnrichWire>,
+
+    /// The change sets and the histories of the host's folders, with
+    /// their drivers and the canvases over them (docs/ahp/vcs.md).
+    pub changes: Id<changesview::hichanges::Changes>,
+    pub changes_wire: Id<ahp_changes::changes::ChangesWire>,
+    pub history: Id<changesview::hihistory::History>,
+    pub history_wire: Id<ahp_changes::history::HistoryWire>,
+    pub canvas_router: Id<canvas::canvases::CanvasRouter>,
+}
+
+impl HostCollections {
+    fn mint() -> Self {
+        Self {
+            documents: Id::mint(),
+            diagnostics_wire: Id::mint(),
+            enrich_wire: Id::mint(),
+            changes: Id::mint(),
+            changes_wire: Id::mint(),
+            history: Id::mint(),
+            history_wire: Id::mint(),
+            canvas_router: Id::mint(),
+        }
+    }
+
+    /// The host is gone: retract what it owned.
+    fn retract_all(&self, store: &mut Store) {
+        store.retract(self.changes);
+        store.retract(self.changes_wire);
+        store.retract(self.canvas_router);
+        store.retract(self.history_wire);
+        store.retract(self.history);
+        // The diagnostics channel's poll chain dies with the wire row
+        // (the locations-wire precedent).
+        store.retract(self.diagnostics_wire);
+        store.retract(self.enrich_wire);
+        // The ceremony installed the scoped hooks and commands; the
+        // ceremony retires them (law 6 symmetry).
+        documents::OpenDocuments::retire_scope(store, self.documents);
+        store.dispose(self.documents);
+    }
 }
 
 impl SessionState {
@@ -193,25 +258,35 @@ impl SessionState {
         self.scratch_names
     }
 
-    fn mint() -> Self {
+    pub fn folder_list(&self) -> changesview::hichanges::FolderListId {
+        self.folder_list
+    }
+
+    pub fn markup(&self) -> editor::markup::MarkupId {
+        self.markup
+    }
+
+    fn mint(collections: &HostCollections) -> Self {
         Self {
             chats: Id::mint(),
             trees: Id::mint(),
             recents: Id::mint(),
-            changes: Id::mint(),
-            changes_wire: Id::mint(),
-            canvas_router: Id::mint(),
-            history_wire: Id::mint(),
+            changes: collections.changes,
+            changes_wire: collections.changes_wire,
+            canvas_router: collections.canvas_router,
+            history_wire: collections.history_wire,
             comments_wire: Id::mint(),
-            diagnostics_wire: Id::mint(),
-            enrich_wire: Id::mint(),
-            history: Id::mint(),
+            diagnostics_wire: collections.diagnostics_wire,
+            enrich_wire: collections.enrich_wire,
+            history: collections.history,
             comments: Id::mint(),
             terminals: Id::mint(),
-            documents: Id::mint(),
+            documents: collections.documents,
             lists: Id::mint(),
             locations_wire: Id::mint(),
             scratch_names: Id::mint(),
+            folder_list: changesview::hichanges::FolderListId::mint(),
+            markup: editor::markup::MarkupId::mint(),
         }
     }
 
@@ -224,19 +299,11 @@ impl SessionState {
             store.entity(id).is_none_or(is_empty)
         }
         empty(store, self.chats, |it| it.is_empty())
-            && empty(store, self.changes_wire, |it| it.is_empty())
-            && empty(store, self.canvas_router, |it| it.is_empty())
-            && empty(store, self.history_wire, |it| it.is_empty())
             && empty(store, self.comments_wire, |it| it.is_empty())
-            && empty(store, self.diagnostics_wire, |it| it.is_empty())
-            && empty(store, self.enrich_wire, |it| it.is_empty())
             && empty(store, self.trees, |it| it.is_empty())
             && empty(store, self.recents, |it| it.is_empty())
-            && empty(store, self.changes, |it| it.is_empty())
-            && empty(store, self.history, |it| it.is_empty())
             && empty(store, self.comments, |it| it.is_empty())
             && empty(store, self.terminals, |it| it.is_empty())
-            && empty(store, self.documents, |it| it.is_empty())
             && empty(store, self.lists, |it| it.is_empty())
             && empty(store, self.locations_wire, |it| it.is_empty())
             && empty(store, self.scratch_names, |it| it.is_empty())
@@ -244,29 +311,19 @@ impl SessionState {
 
     /// Manual lifecycle (docs/entities.md): the owner retracts what
     /// its ids name when the row goes.
-    fn retract_all(&self, store: &mut Store) {
+    fn retract_all(&self, store: &mut Store, session: &SessionUri) {
         store.dispose(self.chats);
         store.retract(self.trees);
         store.retract(self.recents);
-        store.retract(self.changes);
-        store.retract(self.changes_wire);
-        store.retract(self.canvas_router);
-        store.retract(self.history_wire);
+        // The change sets are the host's: the session only stops
+        // naming its folders.
+        ahp_changes::changes::remove_session(store, self.changes_wire, session);
         store.retract(self.comments_wire);
-        // The diagnostics channel's poll chain dies with the wire row
-        // (the locations-wire precedent).
-        store.retract(self.diagnostics_wire);
-        store.retract(self.enrich_wire);
-        // The ceremony installed the scoped hooks and commands; the
-        // ceremony retires them (law 6 symmetry).
-        documents::OpenDocuments::retire_scope(store, self.documents);
-        store.retract(self.history);
+        // The documents and the drivers of the language services are
+        // the host's: they stay (`HostCollections::retract_all`).
+        comments::Comments::uninstall(store, self.comments);
         store.retract(self.comments);
         store.retract(self.terminals);
-        // Converted collections leave through `dispose`: the row goes,
-        // then its `destroy` retracts what it owns (law 6). The others
-        // follow as they convert.
-        store.dispose(self.documents);
         store.retract(self.lists);
         // The lists' live streams die with the WIRE row: the poll
         // tokens and channel ends drop with it (the Terminals
@@ -295,6 +352,7 @@ impl Host {
             rows: rpds::HashTrieMapSync::new_sync(),
             filled: rpds::HashTrieSetSync::new_sync(),
             uris: None,
+            collections: HostCollections::mint(),
         }
     }
 
@@ -604,6 +662,9 @@ impl Hosts {
         for session in sessions {
             Self::dispose_state(store, &session);
         }
+        if let Some(collections) = Self::host_ref(store, id).map(|host| host.collections.clone()) {
+            collections.retract_all(store);
+        }
         store.update::<Hosts>(|hosts| {
             if hosts.entries.remove_mut(&id) {
                 hosts.order = hosts
@@ -708,7 +769,7 @@ impl Hosts {
                 Verdict::Spared => {}
                 Verdict::Filled => hosts.latch(&scope),
                 Verdict::Collect => {
-                    row.retract_all(store);
+                    row.retract_all(store, &scope.session);
                     hosts.drop_row(&scope);
                 }
             }
@@ -814,6 +875,65 @@ impl Hosts {
             .get(&session.session)
     }
 
+    /// The session whose window an editor stands in: the one whose
+    /// markup is among the markups that the editor shows.
+    pub fn session_of_editor_markups(
+        store: &Store,
+        shown: &[editor::markup::MarkupId],
+    ) -> Option<(ahp_wire::SessionId, SessionState)> {
+        let hosts = store.get::<Hosts>()?;
+        hosts.entries.iter().find_map(|(host, row)| {
+            row.rows.iter().find_map(|(session, state)| {
+                shown.contains(&state.markup).then(|| {
+                    (
+                        ahp_wire::SessionId {
+                            host: *host,
+                            session: session.clone(),
+                        },
+                        state.clone(),
+                    )
+                })
+            })
+        })
+    }
+
+    /// A session that a location is at home in: one of its host whose
+    /// folders hold it, else the local file workspace. A location
+    /// names a host and no session, and the documents belong to the
+    /// host (docs/ahp/host-and-session.md), so two sessions with the
+    /// same folder both qualify; the first is answered.
+    pub fn home_of_location(
+        store: &Store,
+        location: &editor::location::ResourceLocation,
+    ) -> ahp_wire::SessionId {
+        let fallback = ahp_wire::SessionId::local_default(store);
+        let Some(host) = ahp_wire::client::route(store, location.authority().as_str()) else {
+            return fallback;
+        };
+        let Some(record) = store
+            .get::<Hosts>()
+            .and_then(|hosts| hosts.entries.get(&host))
+        else {
+            return fallback;
+        };
+        record
+            .rows
+            .keys()
+            .map(|uri| ahp_wire::SessionId {
+                host,
+                session: uri.clone(),
+            })
+            .find(|key| {
+                crate::session::folders::session_folders(store, key)
+                    .iter()
+                    .any(|folder| {
+                        folder.authority() == location.authority()
+                            && location.path().starts_with(folder.path())
+                    })
+            })
+            .unwrap_or(fallback)
+    }
+
     /// The session's session row, minted into `Hosts` on first touch.
     /// Minting is STRUCTURAL (a new row in the catalog's map), so it
     /// bumps the generation; content writes land in the entity table
@@ -827,42 +947,22 @@ impl Hosts {
         {
             return state.clone();
         }
-        let state = SessionState::mint();
+        let collections = Self::ensure_host_collections(store, session.host);
+        let state = SessionState::mint(&collections);
         let minted = state.clone();
         // The collections that hold SIBLING ids are put wired, here,
         // the one place that knows the whole wiring (law 4) — the
         // host's uri map rides in with them (a placeholder host has
         // none yet; the designate/rekey heal stamps it after).
         let uris = Self::uris(store, session.host);
-        store.put_entity(
-            state.changes,
-            changesview::hichanges::ChangeSets::wired(state.documents, state.history),
+        comments::Comments::install(
+            store,
+            state.comments,
+            comments::Comments::wired(state.documents, state.markup),
         );
-        store.put_entity(
-            state.canvas_router,
-            canvas::canvases::CanvasRouter::wired(state.changes),
-        );
-        store.put_entity(
-            state.changes_wire,
-            ahp_changes::changes::ChangesWire::wired(
-                state.changes,
-                state.history_wire,
-                uris.clone(),
-            ),
-        );
-        store.put_entity(
-            state.history_wire,
-            ahp_changes::history::HistoryWire::wired(state.history, state.changes, uris.clone()),
-        );
-        store.put_entity(
-            state.history,
-            changesview::hihistory::History::wired(state.changes),
-        );
-        store.put_entity(state.comments, comments::Comments::wired(state.documents));
         // The driver's catalog consults, closed over HERE — the
         // ceremony is the one place that knows the catalog and the
         // sibling ids (law 4); the driver below holds only the roads.
-        let documents = state.documents;
         let roads = ahp_comments::CatalogRoads {
             default_chat: std::sync::Arc::new(move |store, host, session| {
                 let key = ahp_wire::SessionId {
@@ -874,12 +974,10 @@ impl Hosts {
                 {
                     return Some(chat);
                 }
-                // The fallback workspace is the comments' own session —
-                // the catalog names it; no window consulted.
-                let bound = Hosts::home_of_documents(store, documents)
-                    .map(|(workspace, _)| workspace)
-                    .and_then(|workspace| Agents::live_session(store, &workspace))
-                    .filter(|bound| bound.host == host)?;
+                // The fallback is the live session of the comments'
+                // own session — the catalog names it; no window
+                // consulted.
+                let bound = Agents::live_session(store, &key).filter(|bound| bound.host == host)?;
                 Agents::channel(store, &bound).and_then(|channel| channel.default_chat)
             }),
             latest_turn: std::sync::Arc::new(|store, host, session| {
@@ -893,61 +991,19 @@ impl Hosts {
             }),
         };
         store.put_entity(
-            state.diagnostics_wire,
-            ahp_lsp::diagnostics::DiagnosticsWire::wired(state.documents, uris.clone()),
-        );
-        documents::OpenDocuments::install_scoped_hook(
-            store,
-            state.documents,
-            std::sync::Arc::new(ahp_lsp::diagnostics::DiagnosticsHook {
-                wire: state.diagnostics_wire,
-            }),
-        );
-        store.put_entity(
-            state.enrich_wire,
-            ahp_lsp::enrich::EnrichWire::wired(state.documents, uris.clone()),
-        );
-        documents::OpenDocuments::install_scoped_hook(
-            store,
-            state.documents,
-            std::sync::Arc::new(ahp_lsp::enrich::EnrichHook {
-                wire: state.enrich_wire,
-            }),
-        );
-        store.put_entity(
             state.comments_wire,
-            ahp_comments::CommentsWire::wired(state.comments, uris, roads),
+            ahp_comments::CommentsWire::wired(state.comments, uris, roads, &session.session),
         );
-        // The documents→comments borders (the document hooks, the
-        // comment gesture) get INSTANCES wired with the sibling id,
-        // scoped to this session's documents — retired by the
-        // collection's `destroy`.
-        documents::OpenDocuments::install_scoped_hook(
-            store,
-            state.documents,
-            std::sync::Arc::new(comments::cards::CommentsHook {
-                comments: state.comments,
-            }),
-        );
-        documents::dynamic::DocumentCommands::register_scoped(
-            store,
-            state.documents,
-            std::sync::Arc::new(comments::view::AddComment {
-                comments: state.comments,
-            }),
-        );
+        // The comment cards and the search washes of this session
+        // reach the host's documents through the host's one hook
+        // (`SessionDocumentHook`), which reads the sessions off the catalog.
         store.put_entity(
             state.lists,
-            locations::LocationLists::wired(state.documents),
+            locations::LocationLists::wired(state.documents, Some(state.markup)),
         );
         store.put_entity(
             state.locations_wire,
             ahp_locations::driver::LocationsWire::wired(state.lists),
-        );
-        documents::OpenDocuments::install_scoped_hook(
-            store,
-            state.documents,
-            std::sync::Arc::new(locations::views::LocationsWashHook { lists: state.lists }),
         );
         store.put_entity(
             state.chats,
@@ -998,6 +1054,110 @@ impl Hosts {
         minted
     }
 
+    /// The host's own collections, wired on first touch: the
+    /// documents and the drivers of the language services
+    /// (docs/ahp/host-and-session.md). One of each for a host,
+    /// whatever the number of its sessions.
+    fn ensure_host_collections(store: &mut Store, host: HostId) -> HostCollections {
+        if store
+            .get::<Hosts>()
+            .is_none_or(|hosts| !hosts.entries.contains_key(&host))
+        {
+            store.update::<Hosts>(|hosts| {
+                let born = hosts.born(host, "Local".to_owned());
+                hosts.entries.insert_mut(host, born);
+            });
+        }
+        let collections = store
+            .get::<Hosts>()
+            .and_then(|hosts| hosts.entries.get(&host))
+            .map(|row| row.collections.clone())
+            .expect("the host row was just born");
+        if store.entity(collections.diagnostics_wire).is_some() {
+            return collections;
+        }
+        let uris = Self::uris(store, host);
+        store.put_entity(
+            collections.changes,
+            changesview::hichanges::ChangeSets::wired(collections.documents, collections.history),
+        );
+        store.put_entity(
+            collections.canvas_router,
+            canvas::canvases::CanvasRouter::wired(collections.changes),
+        );
+        store.put_entity(
+            collections.changes_wire,
+            ahp_changes::changes::ChangesWire::wired(
+                collections.changes,
+                collections.history_wire,
+                uris.clone(),
+            ),
+        );
+        store.put_entity(
+            collections.history_wire,
+            ahp_changes::history::HistoryWire::wired(
+                collections.history,
+                collections.changes,
+                uris.clone(),
+            ),
+        );
+        store.put_entity(
+            collections.history,
+            changesview::hihistory::History::wired(collections.changes),
+        );
+        store.put_entity(
+            collections.diagnostics_wire,
+            ahp_lsp::diagnostics::DiagnosticsWire::wired(collections.documents, uris.clone()),
+        );
+        documents::OpenDocuments::install_scoped_hook(
+            store,
+            collections.documents,
+            std::sync::Arc::new(ahp_lsp::diagnostics::DiagnosticsHook {
+                wire: collections.diagnostics_wire,
+            }),
+        );
+        store.put_entity(
+            collections.enrich_wire,
+            ahp_lsp::enrich::EnrichWire::wired(collections.documents, uris),
+        );
+        documents::OpenDocuments::install_scoped_hook(
+            store,
+            collections.documents,
+            std::sync::Arc::new(ahp_lsp::enrich::EnrichHook {
+                wire: collections.enrich_wire,
+            }),
+        );
+        documents::OpenDocuments::install_scoped_hook(
+            store,
+            collections.documents,
+            std::sync::Arc::new(SessionDocumentHook),
+        );
+        documents::dynamic::DocumentCommands::register_scoped(
+            store,
+            collections.documents,
+            std::sync::Arc::new(comments::view::AddComment),
+        );
+        collections
+    }
+
+    /// The session siblings of a documents collection: the comments
+    /// and the location lists of every session that reads it.
+    fn comments_and_lists_of_sessions(
+        store: &Store,
+        documents: Id<documents::OpenDocuments>,
+    ) -> Vec<(Id<comments::Comments>, Id<locations::LocationLists>)> {
+        let Some(hosts) = store.get::<Hosts>() else {
+            return Vec::new();
+        };
+        hosts
+            .entries
+            .values()
+            .flat_map(|host| host.rows.values())
+            .filter(|state| state.documents == documents)
+            .map(|state| (state.comments, state.lists))
+            .collect()
+    }
+
     /// The other half of the ceremony (docs/entities.md step 2,
     /// law 6): the session is the LIFETIME of everything its session
     /// row names. Removing the row RETRACTS every entity it minted —
@@ -1025,7 +1185,7 @@ impl Hosts {
             hosts.entries.insert_mut(session.host, host);
             hosts.generation += 1;
         });
-        state.retract_all(store);
+        state.retract_all(store, &session.session);
     }
 
     /// A session RENAMED (the composer's placeholder uri becomes the
@@ -1059,6 +1219,11 @@ impl Hosts {
             hosts.entries.insert_mut(to.host, target);
             hosts.generation += 1;
         });
+        // The driver that reads the session's own channel follows it
+        // to its new id, and the session stops naming its folders
+        // under the old one: the next folder sync names them again.
+        ahp_changes::changes::remove_session(store, state.changes_wire, &from.session);
+        ahp_comments::CommentsWire::stamp_session(store, state.comments_wire, &to.session);
         if from.host != to.host {
             // Crossed hosts: the session's stamped uri map is the old
             // host's — re-stamp with the new one's.
@@ -1079,36 +1244,36 @@ impl Hosts {
     /// exists. The per-collection compares live with the collections
     /// (retired with AppEntity); this is their one iteration.
 
-    /// The session whose documents collection this is — the sibling
-    /// road for an edge that holds a documents id and needs the
-    /// collection next to it (the stripe-base resolver).
-    /// The owning session's KEY — what a mounted view remembers
-    /// itself under.
-    pub fn owner_key_of_documents(
+    /// The collections of the host whose documents these are: the
+    /// siblings of a documents collection (its change sets, for the
+    /// stripe bases).
+    pub fn collections_of_documents(
         store: &Store,
         documents: Id<documents::OpenDocuments>,
-    ) -> Option<ahp_wire::SessionId> {
-        let hosts = store.get::<Hosts>()?;
-        hosts.entries.iter().find_map(|(host, entry)| {
-            entry.rows.iter().find_map(|(uri, state)| {
-                (state.documents == documents).then(|| ahp_wire::SessionId {
-                    host: *host,
-                    session: uri.clone(),
-                })
-            })
-        })
+    ) -> Option<&HostCollections> {
+        store
+            .get::<Hosts>()?
+            .entries
+            .values()
+            .map(|host| &host.collections)
+            .find(|collections| collections.documents == documents)
     }
 
-    pub fn owner_of_documents(
+    /// The sessions of the host whose documents these are. A
+    /// documents collection belongs to a host, not to one of them.
+    pub fn states_of_documents(
         store: &Store,
         documents: Id<documents::OpenDocuments>,
-    ) -> Option<&SessionState> {
-        let hosts = store.get::<Hosts>()?;
-        hosts.entries.values().find_map(|host| {
-            host.rows
-                .values()
-                .find(|states| states.documents == documents)
-        })
+    ) -> Vec<SessionState> {
+        let Some(hosts) = store.get::<Hosts>() else {
+            return Vec::new();
+        };
+        hosts
+            .entries
+            .values()
+            .filter(|host| host.collections.documents == documents)
+            .flat_map(|host| host.rows.values().cloned())
+            .collect()
     }
 
     /// Which documents collection holds a document — the cold road
@@ -1155,30 +1320,6 @@ impl Hosts {
         })
     }
 
-    /// The session and session a documents collection belongs to — for
-    /// a pane that holds the collection's id and needs the catalog's
-    /// name for its folders beside the sibling ids.
-    pub fn home_of_documents(
-        store: &Store,
-        documents: Id<documents::OpenDocuments>,
-    ) -> Option<(ahp_wire::SessionId, SessionState)> {
-        let hosts = store.get::<Hosts>()?;
-        for (host, row) in hosts.entries.iter() {
-            for (session, states) in row.rows.iter() {
-                if states.documents == documents {
-                    return Some((
-                        ahp_wire::SessionId {
-                            host: *host,
-                            session: session.clone(),
-                        },
-                        states.clone(),
-                    ));
-                }
-            }
-        }
-        None
-    }
-
     pub fn rekey_local_sessions(&mut self, previous: Option<HostId>, target: HostId) {
         let fs = SessionUri::new(ahp_wire::LOCAL_FS_SESSION);
         let mut sources = vec![HostId::LOCAL];
@@ -1195,6 +1336,7 @@ impl Hosts {
             let Some(states) = row.rows.get(&fs).cloned() else {
                 continue;
             };
+            let collections = row.collections.clone();
             let mut row = row.clone();
             row.rows.remove_mut(&fs);
             self.entries.insert_mut(source, row);
@@ -1205,10 +1347,53 @@ impl Hosts {
                     Host::new("Local".to_owned())
                 }
             };
+            if host.rows.is_empty() {
+                // The session keeps the documents it opened under the
+                // placeholder: the host that takes it takes them too.
+                host.collections = collections;
+            }
             if !host.rows.contains_key(&fs) {
                 host.rows.insert_mut(fs.clone(), states);
             }
             self.entries.insert_mut(target, host);
+        }
+    }
+}
+
+/// The session halves of a host document's opening and closing: the
+/// comment cards and the search washes of every session of the host.
+/// One hook for the host's documents; it reads the sessions off the
+/// catalog, so a session that comes or goes installs nothing.
+struct SessionDocumentHook;
+
+impl documents::DocumentHook for SessionDocumentHook {
+    fn opened(
+        &self,
+        store: &mut Store,
+        documents: Id<documents::OpenDocuments>,
+        document: documents::DocumentId,
+        location: Option<&editor::location::ResourceLocation>,
+    ) {
+        for (comments, lists) in Hosts::comments_and_lists_of_sessions(store, documents) {
+            comments::cards::CommentsHook { comments }.opened(store, documents, document, location);
+            locations::views::LocationsWashHook { lists }
+                .opened(store, documents, document, location);
+        }
+    }
+
+    fn closing(
+        &self,
+        store: &mut Store,
+        documents: Id<documents::OpenDocuments>,
+        document: documents::DocumentId,
+        location: Option<&editor::location::ResourceLocation>,
+        doc: &editor::document::Document,
+    ) {
+        for (comments, lists) in Hosts::comments_and_lists_of_sessions(store, documents) {
+            comments::cards::CommentsHook { comments }
+                .closing(store, documents, document, location, doc);
+            locations::views::LocationsWashHook { lists }
+                .closing(store, documents, document, location, doc);
         }
     }
 }

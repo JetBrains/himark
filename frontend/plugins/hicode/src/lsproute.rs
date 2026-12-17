@@ -35,17 +35,13 @@ async fn locate(
     position: LineCol,
     method: &str,
 ) -> Option<Vec<CodeTarget>> {
-    let (client, session) = ahp_wire::fs::client_of(directory, location)?;
+    let client = ahp_wire::fs::client_of(directory, location)?;
     let uri = uris.uri_of(location).into_string();
     let params = json!({
         "textDocument": { "uri": uri },
         "position": { "line": position.line, "character": position.col },
     });
-    let result = client
-        .lsp
-        .lsp(session, method.to_owned(), params)
-        .await
-        .ok()?;
+    let result = client.lsp.lsp(method.to_owned(), params).await.ok()?;
     Some(parse_targets(&result, uris, location))
 }
 

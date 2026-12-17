@@ -788,8 +788,8 @@ fn a_document_channel_across_a_cut_replays_every_edit_once() {
     let (a, probe) = (&bench.a, &bench.probe);
     let b = bench.other();
     let session = own_session(&bench);
-    let opened = block_on(a.open_document(session.clone(), None, Some(String::new())))
-        .expect("an untitled document");
+    let opened =
+        block_on(a.open_document(None, Some(String::new()))).expect("an untitled document");
     let channel = ChannelUri::new(opened.document);
     block_on(a.subscribe_document(channel.clone())).expect("a's document feed");
     let state = block_on(b.subscribe_document(channel.clone())).expect("b's document feed");

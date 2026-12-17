@@ -79,12 +79,12 @@
   opens the login URL with `window.open` outside a user gesture, which a browser blocks.
   Needed: the browser console and the iOS log after a wake.
 - [x] git log is yet again stale after commit and does not seem to update
-  The host was right: it sent the new commit 90 ms after the commit (app log). Each session keeps its own
-  history, and two sessions on one folder read one channel over one connection. The wire kept one queue for
-  the channel, so each update reached one session only; the Changes dock had the same fault. A session that
-  closed a commit's files also closed the channel for the others. Each reader now has its own tap on the
-  channel (`TapId`), and the channel closes with its last tap.
-  Tests: `two_sessions_on_one_folder_both_follow_a_commit`, `every_tap_of_a_feed_hears_every_action`.
+  The host was right: it sent the new commit 90 ms after the commit (app log). Each session kept its own
+  history, and two sessions on one folder read one channel over one connection. The wire keeps one queue
+  for a channel, so each update reached one session only; the Changes dock had the same fault.
+  The change sets and the history now belong to the host: one model and one reader for a channel, whatever
+  the number of sessions (docs/ahp/host-and-session.md).
+  Test: `two_sessions_on_one_folder_both_follow_a_commit`.
 - [x] font in terminal on linux is off
   None of the families of the theme is a system font on Linux, and the generic name "monospace" was not
   understood, so the grid got the proportional default of the platform. A generic name now resolves to the
@@ -93,3 +93,5 @@
 - [x] push notifications design. agent questions and turns should ping user whenever they are. I have no idea how to do that yet. 
   Written: `docs/push-notifications.md`. Nothing is built.
 - [ ] tab symbol is rendered as box
+- [ ] enter in terminal inserts enter in chat composer WTF
+- [ ] timebomb for questions

@@ -367,6 +367,7 @@ fn repairs_for_a_repointed_entity_discard_themselves() {
         &mut document_b,
         200.0,
         None,
+        &[],
         &mut fresh.effects(),
     );
     pane.view = EditorIdView::new(test_docs(), document_b_id, new_editor);
@@ -730,6 +731,7 @@ fn opening_a_document_lays_out_the_viewport_and_repairs_the_rest() {
         &mut document,
         200.0,
         None,
+        &[],
         &mut open_batch.effects(),
     );
     documents::OpenDocuments::put_document(&mut store, test_docs(), document_id, document.clone());

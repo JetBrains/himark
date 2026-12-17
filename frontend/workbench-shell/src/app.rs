@@ -60,9 +60,10 @@ pub(crate) fn fresh_workbench_root(
     let scratch_id =
         OpenDocuments::register(store, documents, scratch.clone(), Some(location), name, 0);
     let width = ::workbench::workbench::fallback_pane_editor_width(store);
+    let shown = [state.markup()];
     let editor_id = fx.scope(
         move |command| AppCommand::at(documents, DocumentsCommand::Editor(scratch_id, command)),
-        |fx| mount_editor(store, ui, &mut scratch, width, None, fx),
+        |fx| mount_editor(store, ui, &mut scratch, width, None, &shown, fx),
     );
     documents::scroll_stripes::enable_scroll_stripes(
         store,

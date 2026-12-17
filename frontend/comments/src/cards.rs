@@ -15,7 +15,7 @@ use editor::markup::InlayKey;
 use imba::command::{Fx, Verb};
 use imba::store::Store;
 
-use crate::view::{comments_markup, CommentView};
+use crate::view::{CommentCard, CommentView};
 
 pub fn run_card_work(
     store: &mut Store,
@@ -166,9 +166,10 @@ impl imba::command::DynamicCommand for MaterializeFor {
 /// is handed the document; a store read here would be lease
 /// reentrancy (docs/entities.md law 5).
 fn live_card_range(doc: &editor::document::Document, key: InlayKey) -> Option<Range<LineCol>> {
-    let markup = doc.feature_markup(comments_markup())?;
+    let id = key.markup()?;
+    let markup = doc.feature_markup(id)?;
 
-    let (range, _) = markup.inlay_at_key(comments_markup(), key)?;
+    let (range, _) = markup.inlay_at_key(id, key)?;
     let mut view = doc.text().view();
     Some(
         documents::text_ext::line_col_at(&mut view, range.start as usize)
@@ -216,8 +217,13 @@ fn materialize(
         record.foreign_texts(),
         record.thread_stamp,
     );
-    let markup = comments_markup();
-    doc.ensure_document_markup(markup);
+    let Some(markup) = Comments::markup_of(store, comments) else {
+        return;
+    };
+    // The card lives in its collection; the document gets the anchor
+    // and a reference.
+    let card = CommentCard::keep(store, view);
+    doc.ensure_view_markup(markup);
     let mut minted = None;
     fx.scope(
         move |command| {
@@ -230,25 +236,21 @@ fn materialize(
             let key = doc.push_inlay(
                 markup,
                 range.clone(),
-                editor::markup::Inlay::new(editor::markup::InlayMode::Under, view.clone()),
+                editor::markup::Inlay::new(editor::markup::InlayMode::Under, card.clone()),
                 store,
                 ui,
                 &theme,
                 fx,
-            );
-            doc.swap_inlay(
-                key,
-                range.clone(),
-                editor::markup::Inlay::new(
-                    editor::markup::InlayMode::Under,
-                    view.clone().keyed(key),
-                ),
             );
             minted = Some(key);
         },
     );
     documents::OpenDocuments::put_document(store, documents, document, doc);
     if let Some(key) = minted {
+        // The card learns the key of its anchor.
+        if let Some(view) = card.view(store).cloned() {
+            CommentCard::keep(store, view.keyed(key));
+        }
         Comments::card_born(store, comments, id, document, key);
     }
 }
@@ -269,14 +271,20 @@ fn refresh_card(
     let Some(doc) = documents::OpenDocuments::document_ref(store, documents, document) else {
         return;
     };
-    let Some(markup) = doc.feature_markup(comments_markup()) else {
+    let Some(held) = key.markup() else {
+        return;
+    };
+    let Some(markup) = doc.feature_markup(held) else {
         return;
     };
 
-    let Some((range, inlay)) = markup.inlay_at_key(comments_markup(), key) else {
+    let Some((range, inlay)) = markup.inlay_at_key(held, key) else {
         return;
     };
-    let view = inlay.view_as::<CommentView>();
+    let Some(card) = inlay.view_as::<CommentCard>().cloned() else {
+        return;
+    };
+    let view = card.view(store);
 
     if !view.is_some_and(|view| view.thread_stamp() != record.thread_stamp) {
         return;
@@ -295,13 +303,17 @@ fn refresh_card(
         record.foreign_texts(),
         record.thread_stamp,
     )
-    .keyed(key);
+    .keyed(key)
+    .at(&card);
+    // The landing updates the card where it lives; the document only
+    // measures the anchor's inlay again.
+    let card = CommentCard::keep(store, rebuilt);
     let mut doc =
         documents::OpenDocuments::document(store, documents, document).expect("held above");
     doc.swap_inlay(
         key,
         range,
-        editor::markup::Inlay::new(editor::markup::InlayMode::Under, rebuilt),
+        editor::markup::Inlay::new(editor::markup::InlayMode::Under, card),
     );
     documents::OpenDocuments::put_document(store, documents, document, doc);
 }

@@ -21,13 +21,13 @@ pub struct RouteFetch {
 impl EffectHandler<FetchDocumentEffect> for RouteFetch {
     async fn handle(&self, effect: FetchDocumentEffect) -> Option<String> {
         if let Some((origin, raw)) = changesview::hichanges::raw_ref(&effect.location) {
-            let (client, session) = client_of_authority(&self.directory, &origin)?;
+            let client = client_of_authority(&self.directory, &origin)?;
             return client
                 .resources
-                .resource_read(session, ahp_wire::client::ResourceUri::new(raw))
+                .resource_read(ahp_wire::client::ResourceUri::new(raw))
                 .await;
         }
-        let (client, session) = client_of(&self.directory, &effect.location)?;
+        let client = client_of(&self.directory, &effect.location)?;
         // NO channel side effects here: document channels ride
         // REGISTRATION (`DocsyncHook::opened`), never bare fetches —
         // a fetch for a not-yet-registered document (a diff side
@@ -35,7 +35,7 @@ impl EffectHandler<FetchDocumentEffect> for RouteFetch {
         // orphans (the 2026-09-15 double-subscription).
         client
             .resources
-            .resource_read(session, self.uris.uri_of(&effect.location))
+            .resource_read(self.uris.uri_of(&effect.location))
             .await
     }
 }
@@ -47,7 +47,7 @@ pub struct RouteFetchBytes {
 
 impl EffectHandler<documents::FetchResourceBytesEffect> for RouteFetchBytes {
     async fn handle(&self, effect: documents::FetchResourceBytesEffect) -> Option<Vec<u8>> {
-        let (client, session) = client_of(&self.directory, &effect.origin)?;
+        let client = client_of(&self.directory, &effect.origin)?;
 
         let uri = match absolute(&effect.reference) {
             true => ahp_wire::client::ResourceUri::new(effect.reference),
@@ -56,7 +56,7 @@ impl EffectHandler<documents::FetchResourceBytesEffect> for RouteFetchBytes {
                 self.uris.uri_of(&location)
             }
         };
-        client.resources.resource_read_bytes(session, uri).await
+        client.resources.resource_read_bytes(uri).await
     }
 }
 
@@ -107,12 +107,12 @@ impl EffectHandler<StoreDocumentEffect> for RouteStore {
             return handle.store(self.uris.uri_of(&effect.location)).await;
         }
         // Mode two: no document channel — the resource is the truth.
-        let Some((client, session)) = client_of(&self.directory, &effect.location) else {
+        let Some(client) = client_of(&self.directory, &effect.location) else {
             return false;
         };
         client
             .resources
-            .resource_write(session, self.uris.uri_of(&effect.location), effect.text)
+            .resource_write(self.uris.uri_of(&effect.location), effect.text)
             .await
     }
 }
@@ -124,10 +124,10 @@ pub struct RouteList {
 
 impl EffectHandler<ListDirectoryEffect> for RouteList {
     async fn handle(&self, effect: ListDirectoryEffect) -> Option<Vec<ResourceLocation>> {
-        let (client, session) = client_of(&self.directory, &effect.location)?;
+        let client = client_of(&self.directory, &effect.location)?;
         let entries = client
             .resources
-            .resource_list(session, self.uris.uri_of(&effect.location))
+            .resource_list(self.uris.uri_of(&effect.location))
             .await?;
         Some(
             entries
@@ -151,12 +151,12 @@ pub struct RouteCreate {
 
 impl EffectHandler<CreateDocumentEffect> for RouteCreate {
     async fn handle(&self, effect: CreateDocumentEffect) -> bool {
-        let Some((client, session)) = client_of(&self.directory, &effect.location) else {
+        let Some(client) = client_of(&self.directory, &effect.location) else {
             return false;
         };
         client
             .resources
-            .resource_create(session, self.uris.uri_of(&effect.location))
+            .resource_create(self.uris.uri_of(&effect.location))
             .await
     }
 }
@@ -168,12 +168,12 @@ pub struct RouteMkdir {
 
 impl EffectHandler<CreateDirectoryEffect> for RouteMkdir {
     async fn handle(&self, effect: CreateDirectoryEffect) -> bool {
-        let Some((client, session)) = client_of(&self.directory, &effect.location) else {
+        let Some(client) = client_of(&self.directory, &effect.location) else {
             return false;
         };
         client
             .resources
-            .resource_mkdir(session, self.uris.uri_of(&effect.location))
+            .resource_mkdir(self.uris.uri_of(&effect.location))
             .await
     }
 }
@@ -185,16 +185,12 @@ pub struct RouteDelete {
 
 impl EffectHandler<DeleteResourceEffect> for RouteDelete {
     async fn handle(&self, effect: DeleteResourceEffect) -> bool {
-        let Some((client, session)) = client_of(&self.directory, &effect.location) else {
+        let Some(client) = client_of(&self.directory, &effect.location) else {
             return false;
         };
         client
             .resources
-            .resource_delete(
-                session,
-                self.uris.uri_of(&effect.location),
-                effect.recursive,
-            )
+            .resource_delete(self.uris.uri_of(&effect.location), effect.recursive)
             .await
     }
 }
@@ -207,16 +203,12 @@ pub struct RouteMove {
 impl EffectHandler<MoveResourceEffect> for RouteMove {
     async fn handle(&self, effect: MoveResourceEffect) -> bool {
         // One client serves both ends: a move never crosses authorities.
-        let Some((client, session)) = client_of(&self.directory, &effect.from) else {
+        let Some(client) = client_of(&self.directory, &effect.from) else {
             return false;
         };
         client
             .resources
-            .resource_move(
-                session,
-                self.uris.uri_of(&effect.from),
-                self.uris.uri_of(&effect.to),
-            )
+            .resource_move(self.uris.uri_of(&effect.from), self.uris.uri_of(&effect.to))
             .await
     }
 }
@@ -228,7 +220,7 @@ pub struct RouteSubscribe {
 
 impl EffectHandler<SubscribeEffect> for RouteSubscribe {
     async fn handle(&self, effect: SubscribeEffect) -> Option<Subscription> {
-        let (client, session) = client_of(&self.directory, &effect.location)?;
+        let client = client_of(&self.directory, &effect.location)?;
 
         let slot = Arc::new(std::sync::OnceLock::new());
         let events = {
@@ -249,7 +241,7 @@ impl EffectHandler<SubscribeEffect> for RouteSubscribe {
         };
         let resources = std::sync::Arc::clone(&client.resources);
         let handle = resources
-            .resource_watch(session, self.uris.uri_of(&effect.location), events)
+            .resource_watch(self.uris.uri_of(&effect.location), events)
             .await?;
         let id = self.directory.adopt_watch(resources, handle);
         let _ = slot.set(id);
@@ -271,7 +263,7 @@ pub fn resolve_base(
     }
     // The ask names its documents collection; the bases live in the
     // change sets next to it.
-    let changes = crate::session::state::Hosts::owner_of_documents(store, documents)?.changes();
+    let changes = crate::session::state::Hosts::collections_of_documents(store, documents)?.changes;
     let before = changesview::hichanges::Changes::base_ref(
         store,
         changes,

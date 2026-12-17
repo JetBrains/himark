@@ -7,7 +7,7 @@ use crate::app::WorkbenchShell as _;
 use crate::app_ext::AppExt as _;
 #[allow(unused_imports)]
 use crate::test_support::TestSupport as _;
-use ::comments::view::{CommentCommand, CommentView, RemoveComment};
+use ::comments::view::{CommentCard, CommentCommand, RemoveComment};
 
 use super::*;
 use editor::document::Document;
@@ -98,15 +98,15 @@ fn commented_document(app: &Himark) -> (documents::DocumentId, Vec<(InlayKey, Ra
         let document = entity.document();
         let byte_count = document.text().byte_count().min(u32::MAX as usize) as u32;
 
-        let Some(comments) = document.feature_markup(comments::view::comments_markup()) else {
+        let Some(comments) = document.feature_markup(comments_markup(app)) else {
             continue;
         };
-        let extras = [(comments::view::comments_markup(), comments)];
+        let extras = [(comments_markup(app), comments)];
         let inlays: Vec<(InlayKey, Range<u32>)> =
             editor::markup::OverlaidMarkup::new(document.markup(), &extras)
                 .all_inlays_in(0..byte_count)
                 .into_iter()
-                .filter(|interval| interval.inlay.view_as::<CommentView>().is_some())
+                .filter(|interval| interval.inlay.view_as::<CommentCard>().is_some())
                 .map(|interval| (interval.key, interval.range.clone()))
                 .collect();
         if !inlays.is_empty() {
@@ -218,9 +218,9 @@ fn typing_lands_in_the_card_not_the_host_document() {
         .expect("the document");
     let byte_count = doc.text().byte_count().min(u32::MAX as usize) as u32;
     let comments = doc
-        .feature_markup(comments::view::comments_markup())
+        .feature_markup(comments_markup(&app))
         .expect("the comments markup");
-    let extras = [(comments::view::comments_markup(), comments)];
+    let extras = [(comments_markup(&app), comments)];
     let interval = editor::markup::OverlaidMarkup::new(doc.markup(), &extras)
         .all_inlays_in(0..byte_count)
         .into_iter()
@@ -228,7 +228,7 @@ fn typing_lands_in_the_card_not_the_host_document() {
         .expect("the card");
     let mut view = interval
         .inlay
-        .view_as::<CommentView>()
+        .view_as::<CommentCard>()
         .expect("a comment card")
         .clone();
     let mut batch = imba::effect::Batch::new();
@@ -241,7 +241,11 @@ fn typing_lands_in_the_card_not_the_host_document() {
         }),
         &mut batch.effects(),
     );
-    assert_eq!(view.text(), "looks wrong", "the card holds the comment");
+    assert_eq!(
+        view.view(&store).expect("the card").text(),
+        "looks wrong",
+        "the card holds the comment"
+    );
 
     let background_layout = crate::test_support::test_workshop(editor::theme::embedded());
     let mut pending = crate::test_support::surviving_launches(batch);
@@ -252,7 +256,7 @@ fn typing_lands_in_the_card_not_the_host_document() {
         pending.extend(crate::test_support::surviving_launches(batch));
     }
     assert!(
-        view.parsed_markdown(),
+        view.view(&store).expect("the card").parsed_markdown(),
         "the card's markdown parsed through the ordinary background lane"
     );
     let host_after = {
@@ -330,16 +334,22 @@ fn sending_never_consumes_what_it_cannot_deliver() {
         .any(|(_, entity)| {
             entity
                 .document()
-                .feature_markup(comments::view::comments_markup())
+                .feature_markup(comments_markup(&app))
                 .is_some_and(|comments| {
                     let byte_count =
                         entity.document().text().byte_count().min(u32::MAX as usize) as u32;
-                    let extras = [(comments::view::comments_markup(), comments)];
+                    let extras = [(comments_markup(&app), comments)];
                     editor::markup::OverlaidMarkup::new(entity.document().markup(), &extras)
                         .all_inlays_in(0..byte_count)
                         .into_iter()
-                        .any(|interval| interval.inlay.view_as::<CommentView>().is_some())
+                        .any(|interval| interval.inlay.view_as::<CommentCard>().is_some())
                 })
         });
     assert!(!survives, "the sent comment's card is consumed");
+}
+
+/// The markup that holds the cards of the window's session.
+fn comments_markup(app: &Himark) -> editor::markup::MarkupId {
+    comments::Comments::markup_of(app.store(), app.sole_family().comments())
+        .expect("the comments of the session")
 }

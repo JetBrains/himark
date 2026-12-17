@@ -29,6 +29,62 @@ nothing about git; the shells are git-free.
   `history/grow` dispatch; `history/commit` commits the working tree
   whole and the host re-answers both channels.
 
+## The model: a change set is a URL
+
+Status: agreed 2026-12-16. Built for the sets that are named by a
+path on the host; rule 6 and the key-by-URL of rule 1 are not.
+
+A change set is an abstraction: a URL, a state (status and files)
+and a stream of actions. It may describe anything: a working copy,
+a commit, what one turn changed. A session does not own change
+sets. It NAMES them: its catalog (`SessionState.changesets`) lists
+the URLs it cares about, each with a kind.
+
+Where a set lives follows from its URL, not from who named it:
+
+- `hihost-changes:/<folder>`, `hihost-changes:/<folder>?commit=<sha>`
+  and `hihost-history:/<folder>` are named by a path on the host.
+  The host keeps one computation and one watch for each, whoever
+  subscribes. On the client they live with the `Host` row: one
+  model for a URL, however many sessions name it.
+- A set under a session URL (a turn's changes) lives with that
+  session.
+
+The rules:
+
+1. A set is keyed by its URL. `ChangeSetSource` (working copy or
+   commit of a folder) becomes what the URL says, not the identity.
+2. A session holds the URLs of its catalog, not the sets.
+3. One driver and one subscription for a URL. The set is dropped,
+   and the channel unsubscribed, when no session names it and no
+   view shows it.
+4. A view reads a set by URL and compares generations, as the tree
+   sections and the canvases do now. Many views over one set, in
+   any session or window.
+5. History is the same shape: a commit list at a URL, each commit
+   pointing at the URL of its change set.
+6. The base refs that feed the stripes (`ChangeSet.bases`) are a
+   reader of a set, wired to one session's open documents. They
+   leave the set and stay with the session.
+
+What stands in the way: a session names its folder under its own
+authority (`ahp:<host>:<session>`), so two sessions on one path hold
+different `ResourceLocation` keys. The key of a host-scoped set is
+the host and the path; the session's location is translated at the
+session's edge.
+
+### Built
+
+`ChangeSets` and `History` are entities that the `Host` row owns,
+with one driver each (`ChangesWire`, `HistoryWire`) and one
+subscription for a channel. A session holds their ids and a folder
+list of its own (docs/ahp/host-and-session.md).
+
+Not built: a set is still identified by what it is
+(`ChangeSetSource`: a folder's working copy, or a commit of a
+folder), not by its URL, and its base refs (`ChangeSet.bases`) are
+still inside it.
+
 ## The Changes view
 
 `changes.view` — a dock panel over the session's uncommitted

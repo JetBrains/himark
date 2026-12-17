@@ -12,7 +12,6 @@
 
 use std::sync::Arc;
 
-use ahp_wire::client::SessionUri;
 use documents::text_ext::LineCol;
 use documents::OpenDocuments;
 use editor::location::ResourceLocation;
@@ -43,7 +42,6 @@ fn trace(line: impl FnOnce() -> String) {
 #[derive(Clone)]
 struct ChannelWire {
     server: ahp_wire::client::HostId,
-    session: SessionUri,
     client: ahp_wire::client::Client,
 
     /// The minted diagnostics channel, once `lsp/diagnostics`
@@ -143,7 +141,7 @@ pub fn ensure(
     fx: &mut Fx<'_>,
 ) {
     let authority = location.authority().as_str();
-    let Some((server, client, session)) = ahp_wire::client::route_client(store, authority) else {
+    let Some((server, client)) = ahp_wire::client::route_client(store, authority) else {
         // No wire serves the authority yet. Only `local` is worth
         // holding — it routes once the local host is designated; a
         // scratch or foreign authority never will, and holding it
@@ -157,18 +155,17 @@ pub fn ensure(
     };
     let known = of(store, wire)
         .and_then(|row| row.channel.as_ref())
-        .is_some_and(|held| held.session == session);
+        .is_some_and(|held| held.server == server);
     if known {
         return;
     }
-    trace(|| format!("ensure: dialing lsp/diagnostics for {}", session.as_str()));
+    trace(|| format!("ensure: dialing lsp/diagnostics for {}", server.raw()));
     let origin = location.clone();
     update(store, wire, |row| {
         row.pending = None;
         row.retry_at = None;
         row.channel = Some(ChannelWire {
             server,
-            session: session.clone(),
             client: client.clone(),
             channel: None,
             live: false,
@@ -178,12 +175,11 @@ pub fn ensure(
     fx.push(
         AnyEffect::new(ahp_wire::effects::LspDiagnosticsChannelEffect {
             client: client.lsp.clone(),
-            session: session.clone(),
         })
         .map(move |result| {
             Verb::Dynamic(Arc::new(ChannelLanded {
                 wire,
-                session: session.clone(),
+                server,
                 result,
             }))
         }),
@@ -260,7 +256,7 @@ impl imba::command::DynamicCommand for EnsureDiagnostics {
 
 struct ChannelLanded {
     wire: imba::store::Id<DiagnosticsWire>,
-    session: SessionUri,
+    server: ahp_wire::client::HostId,
     result: Result<ahp_wire::client::ChannelUri, String>,
 }
 
@@ -274,12 +270,12 @@ impl imba::command::DynamicCommand for ChannelLanded {
     fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
         let held = of(store, self.wire)
             .and_then(|row| row.channel.clone())
-            .filter(|held| held.session == self.session);
+            .filter(|held| held.server == self.server);
         let Some(held) = held else {
             trace(|| {
                 format!(
                     "channel landed for {} but no wire holds it",
-                    self.session.as_str()
+                    self.server.raw()
                 )
             });
             return;
@@ -299,7 +295,7 @@ impl imba::command::DynamicCommand for ChannelLanded {
                     }
                 });
                 let wire = self.wire;
-                let session = self.session.clone();
+                let server = self.server;
                 fx.push(
                     AnyEffect::new(ahp_wire::effects::SubscribeLspDiagnosticsEffect {
                         client: held.client.lsp.clone(),
@@ -308,7 +304,7 @@ impl imba::command::DynamicCommand for ChannelLanded {
                     .map(move |result| {
                         Verb::Dynamic(Arc::new(SnapshotLanded {
                             wire,
-                            session: session.clone(),
+                            server,
                             result,
                         }))
                     }),
@@ -320,7 +316,7 @@ impl imba::command::DynamicCommand for ChannelLanded {
 
 struct SnapshotLanded {
     wire: imba::store::Id<DiagnosticsWire>,
-    session: SessionUri,
+    server: ahp_wire::client::HostId,
     result: Result<himark_ahp_ext_types::lsp::DiagnosticsState, String>,
 }
 
@@ -334,7 +330,7 @@ impl imba::command::DynamicCommand for SnapshotLanded {
     fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
         let held = of(store, self.wire)
             .and_then(|row| row.channel.clone())
-            .filter(|held| held.session == self.session);
+            .filter(|held| held.server == self.server);
         if held.is_none() {
             trace(|| "snapshot landed but no wire holds the channel".to_owned());
             return;
@@ -383,7 +379,7 @@ fn redial_later(store: &mut Store, wire: imba::store::Id<DiagnosticsWire>) {
 
 struct Polled {
     wire: imba::store::Id<DiagnosticsWire>,
-    session: SessionUri,
+    server: ahp_wire::client::HostId,
     published: Vec<himark_ahp_ext_types::lsp::DiagnosticsPublished>,
 }
 
@@ -397,7 +393,7 @@ impl imba::command::DynamicCommand for Polled {
     fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
         let standing = of(store, self.wire)
             .and_then(|row| row.channel.as_ref())
-            .is_some_and(|held| held.session == self.session);
+            .is_some_and(|held| held.server == self.server);
         if !standing {
             trace(|| "poll landed but no wire holds the channel".to_owned());
             return;
@@ -439,7 +435,7 @@ fn relaunch_poll(store: &Store, wire: imba::store::Id<DiagnosticsWire>, fx: &mut
     let Some(channel) = held.channel else {
         return;
     };
-    let session = held.session.clone();
+    let server = held.server;
     fx.push(
         AnyEffect::new(ahp_wire::effects::PollLspDiagnosticsEffect {
             client: held.client.lsp.clone(),
@@ -448,7 +444,7 @@ fn relaunch_poll(store: &Store, wire: imba::store::Id<DiagnosticsWire>, fx: &mut
         .map(move |published| {
             Verb::Dynamic(Arc::new(Polled {
                 wire,
-                session: session.clone(),
+                server,
                 published,
             }))
         }),
@@ -515,7 +511,9 @@ fn apply(
         trace(|| format!("apply {uri}: no uri map"));
         return;
     };
-    let authority = ahp_wire::client::route_authority(held.server, &held.session);
+    // The documents of this driver stand under the authority that
+    // the dial was asked from.
+    let authority = held.origin.authority().clone();
     let Some(location) = uris.location_of(
         &ahp_wire::client::ResourceUri::new(uri.to_owned()),
         editor::location::ResourceType::document(),

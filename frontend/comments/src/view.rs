@@ -35,9 +35,7 @@ pub(crate) const FALLBACK_WIDTH: f32 = 600.0;
 /// session with the cards' collection in hand and registers it scoped
 /// to the session's documents (docs/entities.md law 4) — the sibling
 /// id is the instance's own record, never resolved back.
-pub struct AddComment {
-    pub comments: imba::store::Id<crate::Comments>,
-}
+pub struct AddComment;
 
 impl documents::dynamic::DocumentCommand for AddComment {
     fn id(&self) -> &'static str {
@@ -62,7 +60,14 @@ impl documents::dynamic::DocumentCommand for AddComment {
         if selection.is_empty() {
             return;
         }
-        let comments = self.comments;
+        // The comment goes to the session of the window: the one
+        // whose markup this editor shows.
+        let Some(comments) = crate::Comments::of_editor(store, document, editor) else {
+            return;
+        };
+        let Some(markup) = crate::Comments::markup_of(store, comments) else {
+            return;
+        };
         let theme = editor::env::Themes::of(store);
         let width = match document.layout_width(editor) {
             width if width > 1.0 => width,
@@ -82,35 +87,29 @@ impl documents::dynamic::DocumentCommand for AddComment {
         });
 
         let view = CommentView::new(comments, host, width, store, ui, &theme, annotation.clone());
-        let markup = comments_markup();
-        document.ensure_document_markup(markup);
+        // The card lives in its collection; the document gets the
+        // anchor and a reference. The card learns its anchor's key
+        // once the document has minted it.
+        let card = CommentCard::keep(store, view);
+        document.ensure_view_markup(markup);
         let key = document.push_inlay(
             markup,
-            selection.clone(),
-            Inlay::new(InlayMode::Under, view.clone()),
+            selection,
+            Inlay::new(InlayMode::Under, card.clone()),
             store,
             ui,
             &theme,
             fx,
         );
-        document.swap_inlay(
-            key,
-            selection,
-            Inlay::new(InlayMode::Under, view.keyed(key)),
-        );
+        if let Some(view) = card.view(store).cloned() {
+            CommentCard::keep(store, view.keyed(key));
+        }
 
         document.set_focus(editor, EditorFocus::Inlay(key));
         if let (Some(id), Some(host)) = (annotation, host) {
             crate::Comments::card_born(store, comments, &id, host, key);
         }
     }
-}
-
-/// TEST SUPPORT: no production caller outside this crate.
-#[doc(hidden)]
-pub fn comments_markup() -> editor::markup::MarkupId {
-    static ID: std::sync::OnceLock<editor::markup::MarkupId> = std::sync::OnceLock::new();
-    *ID.get_or_init(editor::markup::MarkupId::mint)
 }
 
 pub struct RemoveComment {
@@ -218,6 +217,9 @@ pub struct CommentView {
 
     key: Option<InlayKey>,
 
+    /// This view's place in its collection, once it is kept there.
+    card: Option<crate::CardId>,
+
     annotation: Option<AnnotationId>,
 
     foreign: Vec<EditorView>,
@@ -257,6 +259,7 @@ impl CommentView {
             comments,
             host,
             key: None,
+            card: None,
             annotation,
             foreign: Vec::new(),
             thread_stamp: 0,
@@ -303,6 +306,7 @@ impl CommentView {
             comments,
             host,
             key: None,
+            card: None,
             annotation: Some(annotation),
             foreign,
             thread_stamp,
@@ -322,6 +326,21 @@ impl CommentView {
     pub(crate) fn keyed(mut self, key: InlayKey) -> Self {
         self.key = Some(key);
         self
+    }
+
+    /// Take the place of the card that `card` names: a rebuilt view
+    /// keeps the identity of the one it replaces.
+    pub(crate) fn at(mut self, card: &CommentCard) -> Self {
+        self.card = Some(card.card);
+        self
+    }
+
+    /// The reference that a document holds to this card.
+    pub fn card(&self) -> Option<CommentCard> {
+        Some(CommentCard {
+            comments: self.comments,
+            card: self.card?,
+        })
     }
 
     pub fn text(&self) -> String {
@@ -425,6 +444,83 @@ impl CommentView {
             (rect.left + inset, rect.bottom - inset).into(),
             &paint,
         );
+    }
+}
+
+/// A comment card as a document holds it: the anchor's reference to
+/// the card. The card itself, a [`CommentView`], lives in its
+/// `Comments` collection, like every view lives in its model; this
+/// value only names it. A document shared by several sessions thus
+/// holds no session's state.
+#[derive(Clone)]
+pub struct CommentCard {
+    comments: imba::store::Id<crate::Comments>,
+    card: crate::CardId,
+}
+
+impl CommentCard {
+    /// Keep `view` in its collection and answer the reference to it.
+    pub(crate) fn keep(store: &mut Store, mut view: CommentView) -> Self {
+        let card = view.card.unwrap_or_else(crate::CardId::mint);
+        view.card = Some(card);
+        let comments = view.comments;
+        crate::Comments::put_card_view(store, comments, card, view);
+        Self { comments, card }
+    }
+
+    /// The card that this reference names.
+    pub fn view<'a>(&self, store: &'a Store) -> Option<&'a CommentView> {
+        crate::Comments::card_view(store, self.comments, self.card)
+    }
+}
+
+impl View for CommentCard {
+    type Command = CommentCommand;
+
+    fn focus_data<'w>(
+        &'w self,
+        store: &'w Store,
+        ui: &'w UiCtx,
+    ) -> imba::focus::FocusData<'w, CommentCommand> {
+        match self.view(store) {
+            Some(view) => view.focus_data(store, ui),
+            None => imba::focus::FocusData::default(),
+        }
+    }
+
+    fn perform(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        command: Self::Command,
+        fx: &mut imba::effect::Effects<'_, Self::Command>,
+    ) {
+        // The card is taken out for the command and put back: the
+        // command itself writes the collection (the record's text).
+        let Some(mut view) = self.view(store).cloned() else {
+            return;
+        };
+        view.perform(store, ui, command, fx);
+        crate::Comments::put_card_view(store, self.comments, self.card, view);
+    }
+
+    fn destroy(&mut self, store: &mut Store, _fx: &mut imba::effect::Effects<'_, Self::Command>) {
+        crate::Comments::drop_card_view(store, self.comments, self.card);
+    }
+
+    fn display<'a>(
+        &'a self,
+        arena: &'a Arena,
+        store: &'a Store,
+        ui: &'a UiCtx,
+    ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
+        match self.view(store) {
+            Some(view) => imba::layout::LayoutBox::new(arena, view.display(arena, store, ui)),
+            None => {
+                use imba::layout::LayoutExt as _;
+                imba::layout::LayoutBox::new(arena, imba::layout::Fill::new().height(0.0))
+            }
+        }
     }
 }
 

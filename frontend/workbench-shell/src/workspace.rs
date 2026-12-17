@@ -17,40 +17,13 @@ pub fn open_locations(
     locations: &[ResourceLocation],
     fx: &mut AppFx<'_>,
 ) {
-    let folders = ::workbench::window::Windows::window_ref(store, window)
-        .map(|entity| {
-            ahp_session::session::folders::session_folders(
-                store,
-                &crate::workspace::entity_session(&entity),
-            )
-        })
-        .unwrap_or_default();
-    let locations: Vec<ResourceLocation> = locations
-        .iter()
-        .map(|location| {
-            if location.authority().as_str() != "local" {
-                return location.clone();
-            }
-            match folders
-                .iter()
-                .find(|folder| location.path().starts_with(folder.path()))
-            {
-                Some(folder) => ResourceLocation::new(
-                    location.kind().clone(),
-                    folder.authority().clone(),
-                    location.path().to_vec(),
-                ),
-                None => location.clone(),
-            }
-        })
-        .collect();
     let mut primary = true;
     let Some(documents) =
         crate::workspace::session_state(store, window).map(|state| state.documents())
     else {
         return;
     };
-    for location in &locations {
+    for location in locations {
         if let Some(document) = documents::OpenDocuments::by_location(store, documents, location) {
             if primary {
                 if let Some(mut window_entity) = ::workbench::window::Windows::window(store, window)
@@ -115,13 +88,23 @@ impl ::workbench::navigation::WindowedNavigator for EditorNavigator {
                 ::workbench::workbench::panel_width(store, entity.workbench().root.focused_pane())
             })
             .unwrap_or_else(|| ::workbench::workbench::fallback_pane_editor_width(store));
+        let shown = ::workbench::window::Windows::window_ref(store, window)
+            .map(|entity| entity.workspace().session_markups(store))
+            .unwrap_or_default();
         let editor = fx.scope(
             move |command| {
                 imba::command::Verb::at(documents, documents::DocumentsCommand::Editor(id, command))
             },
             |fx| {
-                let editor =
-                    documents::lifecycle::mount_editor(store, ui, &mut document, width, None, fx);
+                let editor = documents::lifecycle::mount_editor(
+                    store,
+                    ui,
+                    &mut document,
+                    width,
+                    None,
+                    &shown,
+                    fx,
+                );
 
                 if place.caret > 0 {
                     let theme = ::editor::env::Themes::of(store);
@@ -180,6 +163,11 @@ pub(crate) struct AdoptLocalHost(pub ahp_wire::client::HostId);
 impl Workspace for SessionWorkspace {
     fn documents(&self) -> imba::store::Id<documents::OpenDocuments> {
         self.state.documents()
+    }
+
+    fn session_markups(&self, store: &Store) -> Vec<::editor::markup::MarkupId> {
+        let _ = store;
+        vec![self.state.markup()]
     }
 
     fn touched(&self, store: &mut Store, target: &hikit::navigation::NavigationLocation) {

@@ -61,7 +61,7 @@ fn open_folder_session(
     folders: &[ResourceLocation],
     fx: &mut AppFx<'_>,
 ) -> bool {
-    let Some((host, client, _)) = ahp_wire::client::route_client(store, "local") else {
+    let Some((host, client)) = ahp_wire::client::route_client(store, "local") else {
         return false;
     };
     let Some(uris) = ahp_session::session::state::Hosts::uris(store, host) else {
@@ -139,18 +139,23 @@ impl HimarkCommand for OpenPicked {
             let state = crate::workspace::session_state(store, window);
             if let (true, Some(state)) = (workspace.names_session(), state) {
                 let (wire, comments_wire) = (state.changes_wire(), state.comments_wire());
+                let list = state.folder_list();
                 let diagnostics_wire = state.diagnostics_wire();
                 for folder in folders {
                     let spelled = editor::location::ResourceLocation::new(
                         folder.kind().clone(),
-                        editor::location::Authority::new(ahp_wire::client::authority(
-                            workspace.host,
-                            &workspace.session,
-                        )),
+                        ahp_wire::client::authority(store, workspace.host),
                         folder.path().to_vec(),
                     );
                     fx.scope(AppCommand::Verb, |fx| {
-                        ahp_changes::changes::ensure_folder(store, wire, spelled.clone(), fx)
+                        ahp_changes::changes::ensure_folder(
+                            store,
+                            wire,
+                            &workspace.session,
+                            list,
+                            spelled.clone(),
+                            fx,
+                        )
                     });
                     fx.scope(AppCommand::Verb, |fx| {
                         ahp_comments::ensure(store, comments_wire, &spelled, fx)

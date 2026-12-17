@@ -60,13 +60,9 @@ impl ClientDirectory {
         *self.local.lock().expect("client directory") = Some(server);
     }
 
-    pub(crate) fn local_client(&self) -> Option<(Client, crate::client::SessionUri)> {
+    pub(crate) fn local_client(&self) -> Option<Client> {
         let server = (*self.local.lock().expect("client directory"))?;
-        let client = self.client(server)?;
-        Some((
-            client,
-            crate::client::SessionUri::new(crate::LOCAL_FS_SESSION),
-        ))
+        self.client(server)
     }
 
     pub fn record(&self, server: HostId, client: Client) {
@@ -110,14 +106,13 @@ impl ClientDirectory {
 
 const LOCAL_AUTHORITY: &str = "local";
 
+/// The client of the host that serves an authority.
 pub fn client_of_authority(
     directory: &ClientDirectory,
     authority: &str,
-) -> Option<(crate::client::Client, crate::client::SessionUri)> {
+) -> Option<crate::client::Client> {
     if crate::client::scoped(authority) {
-        let (server, session) = crate::client::parse(authority)?;
-        let client = directory.client(server)?;
-        return Some((client, session));
+        return directory.client(crate::client::parse(authority)?);
     }
     if authority == LOCAL_AUTHORITY {
         return directory.local_client();
@@ -128,7 +123,7 @@ pub fn client_of_authority(
 pub fn client_of(
     directory: &ClientDirectory,
     location: &ResourceLocation,
-) -> Option<(crate::client::Client, crate::client::SessionUri)> {
+) -> Option<crate::client::Client> {
     client_of_authority(directory, location.authority().as_str())
 }
 

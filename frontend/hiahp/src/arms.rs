@@ -97,12 +97,10 @@ pub fn mint_session_place(
             // A row tap opens THAT ROW'S DIFF — no canvas on the
             // mounted road (the desktop's multi-diff canvas stays a
             // workbench face); the shell pushes one split-diff.
-            let row_key = key.clone();
             let opener: changesview::changes_view::CanvasOpener =
                 Arc::new(move |source, location| {
                     imba::command::Verb::once(OpenDiffFromChanges {
                         origin: id,
-                        session: row_key.clone(),
                         changes,
                         source,
                         reveal: location,
@@ -112,6 +110,7 @@ pub fn mint_session_place(
                 store,
                 ui,
                 changes,
+                state.folder_list(),
                 changesview::changes_view::ViewSets::WorkingCopies,
                 opener,
             );
@@ -145,6 +144,7 @@ pub fn mint_session_place(
                 store,
                 ui,
                 changes,
+                state.folder_list(),
                 changesview::changes_view::ViewSets::WorkingCopies,
                 opener,
             );
@@ -174,6 +174,7 @@ pub fn mint_session_place(
                 store,
                 ui,
                 changes,
+                state.folder_list(),
                 changesview::changes_view::ViewSets::History,
                 opener,
             );
@@ -286,9 +287,8 @@ pub fn mint_session_place(
         let target = place.target.clone();
         return app.mount(move |store, ui, id, fx| {
             let target = target.clone();
-            // Mounted places carry no window to ask for a session: a
-            // registered document lives in exactly one collection —
-            // find it across the (few) session states.
+            // A registered document lives in the collection of its
+            // host: find it across the (few) hosts.
             let collection = ahp_session::session::state::Hosts::states(store)
                 .into_iter()
                 .map(|state| state.documents())
@@ -310,22 +310,29 @@ pub fn mint_session_place(
                 // windowed road's `show_document` passes it — a
                 // goto-definition landed at the top of the file
                 // while this said `None`.
-                |fx| ::documents::lifecycle::mount_editor(store, ui, &mut held, width, target, fx),
+                |fx| {
+                    ::documents::lifecycle::mount_editor(
+                        store,
+                        ui,
+                        &mut held,
+                        width,
+                        target,
+                        &[],
+                        fx,
+                    )
+                },
             );
             ::documents::scroll_stripes::enable_scroll_stripes(
                 store, collection, document, &mut held, editor,
             );
             ::documents::OpenDocuments::put_document(store, collection, document, held);
             ::documents::OpenDocuments::touch(store, collection, document);
-            // Remembered to its session: the palette's command walk
-            // and the dispatch fork's session binding reach this
-            // pane — comments.add, save-all and friends work from
-            // the document pane, not just the chat's.
-            if let Some(key) =
-                ahp_session::session::state::Hosts::owner_key_of_documents(store, collection)
-            {
-                crate::sessions::remember_session(store, id, key);
-            }
+            // The session of this pane is the one that the mount is
+            // bound to after it is minted (`remember_session`): a
+            // document belongs to the host and names no session. The
+            // editor is kept until then, and takes the session's
+            // markup when the session is known.
+            crate::sessions::remember_editor(store, id, collection, document, editor);
             // BARE — no imba scroller: the editor screen rides the
             // stage road, and the native scroller owns the physics
             // (docs/ui/imba-ffi.md, touch section).
@@ -338,11 +345,6 @@ pub fn mint_session_place(
         let documents = place.documents;
         let view = place.view;
         return app.mount(move |store, ui, id, fx| {
-            if let Some(key) =
-                ahp_session::session::state::Hosts::owner_key_of_documents(store, documents)
-            {
-                crate::sessions::remember_session(store, id, key);
-            }
             let mut panel = ::canvas::diff_pane::DiffPanelView::over(documents, view);
             // One file, one column: the phone shows diffs INLINE —
             // the pane's own layout road, persisted in the view
@@ -462,7 +464,6 @@ impl imba::command::DynamicOnceCommand for OpenCanvasFromChanges {
 /// installs the view and hands the shell a ready `DiffViewPlace`.
 struct OpenDiffFromChanges {
     origin: ViewBridgeId,
-    session: ahp_wire::SessionId,
     changes: imba::store::Id<changesview::hichanges::ChangeSets>,
     source: changesview::hichanges::CanvasSource,
     reveal: Option<editor::location::ResourceLocation>,

@@ -22,7 +22,7 @@ use ahp_types::state::{
     TextRange,
 };
 
-use ahp_wire::client::SessionUri as Uri;
+use ahp_wire::client::SessionUri;
 use comments::{
     AnnotationId, Announce, CommentDelta, CommentRecord, CommentSeed, Comments, EntryRecord,
 };
@@ -38,20 +38,24 @@ pub struct CatalogRoads {
     /// The default chat serving a session — with the comments' own
     /// session as the fallback workspace, resolved catalog-side.
     pub default_chat: Arc<
-        dyn Fn(&Store, ahp_wire::client::HostId, &Uri) -> Option<ahp_wire::client::ChatUri>
+        dyn Fn(&Store, ahp_wire::client::HostId, &SessionUri) -> Option<ahp_wire::client::ChatUri>
             + Send
             + Sync,
     >,
     /// The freshest turn stamp of the wire's session.
     pub latest_turn:
-        Arc<dyn Fn(&Store, ahp_wire::client::HostId, &Uri) -> Option<String> + Send + Sync>,
+        Arc<dyn Fn(&Store, ahp_wire::client::HostId, &SessionUri) -> Option<String> + Send + Sync>,
 }
 
 /// The one channel a session's comments ride.
 #[derive(Clone)]
 struct ChannelWire {
     server: ahp_wire::client::HostId,
-    session: Uri,
+    session: SessionUri,
+
+    /// The authority that the annotated files stand under: the one
+    /// of the folder that the feed was attached for.
+    authority: editor::location::Authority,
     client: ahp_wire::client::Client,
     live: bool,
 }
@@ -62,6 +66,11 @@ pub struct CommentsWire {
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
     channel: Option<ChannelWire>,
     roads: CatalogRoads,
+
+    /// The session whose annotations this driver reads. A location
+    /// names no session, so the driver is told at its mint
+    /// (docs/ahp/host-and-session.md).
+    session: SessionUri,
 }
 
 impl CommentsWire {
@@ -69,13 +78,24 @@ impl CommentsWire {
         comments: imba::store::Id<Comments>,
         uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
         roads: CatalogRoads,
+        session: &SessionUri,
     ) -> Self {
         Self {
             comments,
             uris,
             channel: None,
             roads,
+            session: session.clone(),
         }
+    }
+
+    /// The session got its real id: the driver follows it.
+    pub fn stamp_session(
+        store: &mut Store,
+        wire: imba::store::Id<CommentsWire>,
+        session: &SessionUri,
+    ) {
+        update(store, wire, |row| row.session = session.clone());
     }
 
     pub fn stamp_uris(
@@ -124,11 +144,15 @@ pub fn ensure(
             Comments::adopt_folder(store, comments, location);
         }
     }
-    let Some((server, client, session)) =
+    let Some((server, client)) =
         ahp_wire::client::route_client(store, location.authority().as_str())
     else {
         return;
     };
+    let Some(session) = of(store, wire).map(|row| row.session.clone()) else {
+        return;
+    };
+    let authority = location.authority().clone();
     let known = of(store, wire)
         .and_then(|row| row.channel.as_ref())
         .is_some_and(|held| held.session == session);
@@ -139,6 +163,7 @@ pub fn ensure(
         row.channel = Some(ChannelWire {
             server,
             session: session.clone(),
+            authority: authority.clone(),
             client: client.clone(),
             live: false,
         });
@@ -158,7 +183,11 @@ pub fn ensure(
     );
 }
 
-fn seed_of(row: &CommentsWire, session: &Uri, annotation: &Annotation) -> Option<CommentSeed> {
+fn seed_of(
+    row: &CommentsWire,
+    session: &SessionUri,
+    annotation: &Annotation,
+) -> Option<CommentSeed> {
     let location = place(row, session, annotation)?;
     Some(CommentSeed {
         id: annotation.id.clone(),
@@ -181,10 +210,14 @@ fn seed_of(row: &CommentsWire, session: &Uri, annotation: &Annotation) -> Option
 /// The annotation's document location through the host's uri map.
 /// A record the model already holds keeps its location — the model
 /// door enforces that; this is the fresh-placement half.
-fn place(row: &CommentsWire, session: &Uri, annotation: &Annotation) -> Option<ResourceLocation> {
-    let server = row.channel.as_ref()?.server;
+fn place(
+    row: &CommentsWire,
+    session: &SessionUri,
+    annotation: &Annotation,
+) -> Option<ResourceLocation> {
+    let _ = session;
     let uris = row.uris.clone()?;
-    let authority = ahp_wire::client::route_authority(server, session);
+    let authority = row.channel.as_ref()?.authority.clone();
     uris.location_of(
         &ahp_wire::client::ResourceUri::new(annotation.resource.clone()),
         editor::location::ResourceType::document(),
@@ -192,7 +225,11 @@ fn place(row: &CommentsWire, session: &Uri, annotation: &Annotation) -> Option<R
     )
 }
 
-fn digest_deltas(row: &CommentsWire, session: &Uri, actions: &[StateAction]) -> Vec<CommentDelta> {
+fn digest_deltas(
+    row: &CommentsWire,
+    session: &SessionUri,
+    actions: &[StateAction],
+) -> Vec<CommentDelta> {
     actions
         .iter()
         .filter_map(|action| match action {
@@ -229,7 +266,7 @@ fn digest_deltas(row: &CommentsWire, session: &Uri, actions: &[StateAction]) -> 
 
 struct SnapshotLanded {
     wire: imba::store::Id<CommentsWire>,
-    session: Uri,
+    session: SessionUri,
     result: Result<Vec<Annotation>, String>,
 }
 
@@ -279,7 +316,7 @@ impl imba::command::DynamicCommand for SnapshotLanded {
 
 struct Polled {
     wire: imba::store::Id<CommentsWire>,
-    session: Uri,
+    session: SessionUri,
     actions: Vec<StateAction>,
 }
 
@@ -545,7 +582,7 @@ pub(crate) fn latest_turn(store: &Store, wire: imba::store::Id<CommentsWire>) ->
 fn dispatch_set(
     uris: &Arc<dyn ahp_wire::client::ResourceUriMap>,
     client: &ahp_wire::client::Client,
-    session: &Uri,
+    session: &SessionUri,
     id: &AnnotationId,
     record: &CommentRecord,
 ) {

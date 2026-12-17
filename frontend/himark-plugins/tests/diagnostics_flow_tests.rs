@@ -143,31 +143,24 @@ impl ahp_wire::client::ChangesClient for Parked {
     fn subscribe_changeset(
         &self,
         _channel: ChannelUri,
-        _tap: ahp_wire::client::TapId,
     ) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>> {
         Box::pin(std::future::pending())
     }
     fn poll_changeset(
         &self,
         _channel: ChannelUri,
-        _tap: ahp_wire::client::TapId,
     ) -> ClientFuture<Vec<ahp_types::actions::StateAction>> {
         Box::pin(std::future::pending())
     }
-    fn unsubscribe_changeset(&self, _channel: &ChannelUri, _tap: ahp_wire::client::TapId) {}
+    fn unsubscribe_changeset(&self, _channel: &ChannelUri) {}
 }
 
 impl ahp_wire::client::ResourceClient for Parked {
-    fn resource_read(
-        &self,
-        _session: SessionUri,
-        _uri: ahp_wire::client::ResourceUri,
-    ) -> ClientFuture<Option<String>> {
+    fn resource_read(&self, _uri: ahp_wire::client::ResourceUri) -> ClientFuture<Option<String>> {
         Box::pin(std::future::ready(None))
     }
     fn resource_write(
         &self,
-        _session: SessionUri,
         _uri: ahp_wire::client::ResourceUri,
         _text: String,
     ) -> ClientFuture<bool> {
@@ -175,14 +168,12 @@ impl ahp_wire::client::ResourceClient for Parked {
     }
     fn resource_list(
         &self,
-        _session: SessionUri,
         _uri: ahp_wire::client::ResourceUri,
     ) -> ClientFuture<Option<Vec<(String, bool)>>> {
         Box::pin(std::future::ready(None))
     }
     fn resource_watch(
         &self,
-        _session: SessionUri,
         _uri: ahp_wire::client::ResourceUri,
         _events: Arc<dyn Fn(ahp_wire::client::WatchEvent) + Send + Sync>,
     ) -> ClientFuture<Option<ahp_wire::client::WatchHandle>> {
@@ -193,7 +184,6 @@ impl ahp_wire::client::ResourceClient for Parked {
     }
     fn search(
         &self,
-        _session: SessionUri,
         _ask: ahp_wire::client::SearchAsk,
     ) -> ClientFuture<Option<himark_ahp_ext_types::search::SearchResult>> {
         Box::pin(std::future::ready(None))
@@ -203,7 +193,6 @@ impl ahp_wire::client::ResourceClient for Parked {
 impl ahp_wire::client::DocumentsClient for Parked {
     fn open_document(
         &self,
-        _session: SessionUri,
         _uri: Option<ahp_wire::client::ResourceUri>,
         _text: Option<String>,
     ) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>> {
@@ -253,7 +242,6 @@ impl Lsp {
 impl LspClient for Lsp {
     fn lsp(
         &self,
-        _session: SessionUri,
         method: String,
         _params: serde_json::Value,
     ) -> ClientFuture<Result<serde_json::Value, String>> {
@@ -267,7 +255,6 @@ impl LspClient for Lsp {
 
     fn lsp_capabilities(
         &self,
-        _session: SessionUri,
         _uri: ahp_wire::client::ResourceUri,
     ) -> ClientFuture<Result<Option<serde_json::Value>, String>> {
         let capabilities = (!self.legend.is_empty()).then(|| {
@@ -278,8 +265,7 @@ impl LspClient for Lsp {
         Box::pin(std::future::ready(Ok(capabilities)))
     }
 
-    fn lsp_diagnostics(&self, session: SessionUri) -> ClientFuture<Result<ChannelUri, String>> {
-        assert_eq!(session.as_str(), SESSION);
+    fn lsp_diagnostics(&self) -> ClientFuture<Result<ChannelUri, String>> {
         Box::pin(std::future::ready(Ok(ChannelUri::new(CHANNEL))))
     }
 
@@ -356,7 +342,7 @@ impl himark::commands::HimarkCommand for OpenMain {
         let state = workbench_shell::workspace::session_state(store, window).expect("a state");
         let location = ResourceLocation::new(
             ResourceType::document(),
-            Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+            ahp_wire::client::authority(store, key.host),
             vec![
                 "tmp".to_owned(),
                 "diagproj".to_owned(),
@@ -414,7 +400,7 @@ fn squiggles(
         let key = workbench_shell::workspace::window_session(store, himark_plugins::wid(window))?;
         ResourceLocation::new(
             ResourceType::document(),
-            Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+            ahp_wire::client::authority(store, key.host),
             vec![
                 "tmp".to_owned(),
                 "diagproj".to_owned(),
@@ -611,7 +597,7 @@ fn live_squiggles(
     let key = workbench_shell::workspace::window_session(store, himark_plugins::wid(window))?;
     let location = ResourceLocation::new(
         ResourceType::document(),
-        Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+        ahp_wire::client::authority(store, key.host),
         path.to_vec(),
     );
     let id = documents::OpenDocuments::by_location(store, state.documents(), &location)?;
@@ -785,7 +771,7 @@ fn semantic_tokens_and_inlay_hints_dress_the_open_document() {
         let key = workbench_shell::workspace::window_session(store, himark_plugins::wid(window))?;
         let location = ResourceLocation::new(
             ResourceType::document(),
-            Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+            ahp_wire::client::authority(store, key.host),
             vec![
                 "tmp".to_owned(),
                 "diagproj".to_owned(),
@@ -852,7 +838,7 @@ fn semantic_tokens_and_inlay_hints_dress_the_open_document() {
             let key = workbench_shell::workspace::window_session(store, window).expect("a session");
             let location = ResourceLocation::new(
                 ResourceType::document(),
-                Authority::new(ahp_wire::client::authority(key.host, &key.session)),
+                ahp_wire::client::authority(store, key.host),
                 vec![
                     "tmp".to_owned(),
                     "diagproj".to_owned(),

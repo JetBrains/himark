@@ -165,9 +165,11 @@ fn letting_a_session_go_takes_its_chats() {
 }
 
 /// Disposal is the whole ceremony: the session row leaves `Hosts`
-/// and EVERY entity row its ids named retracts from the table —
+/// and every entity that the SESSION owns retracts from the table —
 /// nothing session-scoped can outlive its session
-/// (docs/entities.md step 2).
+/// (docs/entities.md step 2). The documents, the change sets and
+/// the history are the host's: they stay until the host is retired
+/// (docs/ahp/host-and-session.md).
 #[test]
 fn disposal_retracts_every_session_entity() {
     let mut store = store();
@@ -186,16 +188,25 @@ fn disposal_retracts_every_session_entity() {
     assert!(store.entity(row.chats).is_none());
     assert!(store.entity(row.trees).is_none());
     assert!(store.entity(row.recents).is_none());
-    assert!(store.entity(row.changes).is_none());
-    assert!(store.entity(row.history).is_none());
     assert!(store.entity(row.comments).is_none());
     assert!(store.entity(row.terminals).is_none());
-    assert!(store.entity(row.documents).is_none());
     assert!(store.entity(row.scratch_names).is_none());
+    assert!(
+        store.entity(row.changes).is_some() && store.entity(row.history).is_some(),
+        "the change sets and the history are the host's"
+    );
 
     // And the sweep resurrects nothing.
     Hosts::sweep_empty(&mut store);
     assert!(Hosts::state(&store, &home).is_none());
+
+    // The host goes: what it owned goes with it.
+    Hosts::retire(&mut store, home.host);
+    assert!(store.entity(row.changes).is_none());
+    assert!(store.entity(row.history).is_none());
+    assert!(store.entity(row.changes_wire).is_none());
+    assert!(store.entity(row.history_wire).is_none());
+    assert!(store.entity(row.diagnostics_wire).is_none());
 }
 
 /// One host, one row: two rows that answer the same identity are the

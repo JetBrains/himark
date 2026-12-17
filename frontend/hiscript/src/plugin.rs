@@ -649,7 +649,7 @@ impl Client {
     /// The open document at a location, as it stands now.
     async fn open_document(&self, location: ResourceLocation) -> Result<Option<OpenText>, String> {
         self.read_on_ui(move |store, _| {
-            let home = ahp_wire::SessionId::of_location(store, &location);
+            let home = ahp_session::session::state::Hosts::home_of_location(store, &location);
             let documents = ahp_session::session::state::Hosts::state(store, &home)?.documents();
             let id = OpenDocuments::by_location(store, documents, &location)?;
             let document = OpenDocuments::document_ref(store, documents, id)?;
