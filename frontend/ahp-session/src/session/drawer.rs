@@ -118,6 +118,9 @@ pub enum AgentsCommand {
     /// (else the first connected host).
     NewHere,
 
+    /// The header's "Refresh": ask every host now.
+    Refresh,
+
     /// The header's "Add host": the two-way menu — join the tailnet,
     /// or type a URL.
     AddHost,
@@ -147,6 +150,7 @@ impl std::fmt::Display for AgentsCommand {
             AgentsCommand::Boot => out.write_str("agents boot"),
             AgentsCommand::Dismiss => out.write_str("agents dismiss"),
             AgentsCommand::NewHere => out.write_str("agents new here"),
+            AgentsCommand::Refresh => out.write_str("refresh hosts"),
             AgentsCommand::AddHost => out.write_str("add host"),
             AgentsCommand::ConnectTailnet => out.write_str("connect tailnet"),
             AgentsCommand::EnterHostUrl => out.write_str("enter host url"),
@@ -751,6 +755,11 @@ impl View for AgentsPanel {
             AgentsCommand::Dismiss => {
                 self.request = Some(ModalRequest::Close);
             }
+            AgentsCommand::Refresh => {
+                self.request = Some(ModalRequest::Perform(imba::command::Verb::Dynamic(
+                    std::sync::Arc::new(super::driver::RefreshHosts),
+                )));
+            }
             AgentsCommand::AddHost => {
                 self.adding = Some(Adding::Menu(MenuView::new(
                     store,
@@ -850,7 +859,8 @@ impl<'a> AgentsPanelLayout<'a> {
         // slot that stands this view up (`hikit::modal::Paneled`)
         // — a mounted host draws its own island. The drawer draws
         // its own HEAD: the column header every column wears —
-        // the name, the host count, the "Add host" word.
+        // the name, the host count, the "Refresh" and "Add host"
+        // words.
         let themes = ::editor::env::Themes::of(store);
         let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
         let ink = themes.part(::editor::theme::InkChrome::KEY);
@@ -861,6 +871,7 @@ impl<'a> AgentsPanelLayout<'a> {
                 1 => "1 host".to_owned(),
                 count => format!("{count} hosts"),
             })
+            .button("Refresh", || AgentsCommand::Refresh)
             .button("Add host", || AgentsCommand::AddHost);
         let head_height = header.band_height();
         let head = imba::layout::Layout::layout(

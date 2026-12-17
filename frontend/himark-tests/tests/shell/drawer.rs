@@ -27,7 +27,8 @@ use workbench_shell::test_driver;
 /// resident poll the record leaves Connected (the drawer reads
 /// "offline"), the lane keeps polling the wire that redials itself,
 /// and the link coming back reconnects and lists the sessions afresh
-/// — no drawer, no nudge.
+/// — no drawer, no nudge. A nudge that fails during the outage does
+/// not stop the lane, and neither does a first connect that fails.
 #[test]
 fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -58,10 +59,16 @@ fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
         fn connect(
             &self,
         ) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::RootInfo, String>> {
-            Box::pin(std::future::ready(Ok(ahp_wire::client::RootInfo {
-                agents: Vec::new(),
-                ..Default::default()
-            })))
+            // As the wire's: a connect over a dead link fails.
+            Box::pin(std::future::ready(
+                match self.0.up.load(Ordering::SeqCst) {
+                    true => Ok(ahp_wire::client::RootInfo {
+                        agents: Vec::new(),
+                        ..Default::default()
+                    }),
+                    false => Err("agent host did not answer".to_owned()),
+                },
+            ))
         }
 
         fn list_sessions(
@@ -116,7 +123,6 @@ fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
         Arc::new(|| {}),
     );
     let link = Arc::new(Link::default());
-    link.set(true);
     let host = hiahp::engine::register_client(
         &mut app,
         ahp_wire::client::Client {
@@ -143,9 +149,39 @@ fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
     };
     use ahp_session::session::state::HostStatus;
 
+    // The host is down at the first connect: it reads failed, and
+    // the lane goes on asking. It connects when it is up, no nudge.
     turn(&mut app);
-    assert!(matches!(status(&app), HostStatus::Connected));
+    assert!(
+        matches!(status(&app), HostStatus::Failed(_)),
+        "{:?}",
+        status(&app)
+    );
+    link.set(true);
+    for _ in 0..20 {
+        runner.run();
+        while let Ok(command) = arriving.try_recv() {
+            app.perform_batch(vec![command]);
+        }
+    }
+    assert!(
+        matches!(status(&app), HostStatus::Connected),
+        "a host that was down at the first connect is not given up on: {:?}",
+        status(&app)
+    );
     assert_eq!(link.listings.load(Ordering::SeqCst), 1);
+
+    // The refresh of the sessions view lists a connected host afresh.
+    app.perform_batch(vec![AppCommand::Verb(imba::command::Verb::Dynamic(
+        Arc::new(ahp_session::session::driver::RefreshHosts),
+    ))]);
+    for _ in 0..20 {
+        runner.run();
+        while let Ok(command) = arriving.try_recv() {
+            app.perform_batch(vec![command]);
+        }
+    }
+    assert_eq!(link.listings.load(Ordering::SeqCst), 2);
 
     link.set(false);
     for _ in 0..20 {
@@ -159,6 +195,28 @@ fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
         "a dead link is not Connected: {:?}",
         status(&app)
     );
+
+    // A nudge during the outage (the drawer opening, a tap on the
+    // row, the return of a phone from the background) asks for a
+    // connect that fails. The host was connected before: the lane
+    // goes on redialing it.
+    for nudge in [
+        Arc::new(ahp_session::session::driver::RetryHosts) as Arc<dyn imba::command::DynamicCommand>,
+        Arc::new(ahp_session::session::driver::ConnectHost(host)),
+    ] {
+        app.perform_batch(vec![AppCommand::Verb(imba::command::Verb::Dynamic(nudge))]);
+        for _ in 0..20 {
+            runner.run();
+            while let Ok(command) = arriving.try_recv() {
+                app.perform_batch(vec![command]);
+            }
+        }
+        assert!(
+            matches!(status(&app), HostStatus::Reconnecting),
+            "a failed nudge does not end the redial: {:?}",
+            status(&app)
+        );
+    }
 
     link.set(true);
     for _ in 0..20 {
@@ -174,7 +232,7 @@ fn a_host_whose_link_dies_reads_offline_until_it_is_back() {
     );
     assert_eq!(
         link.listings.load(Ordering::SeqCst),
-        2,
+        3,
         "the sessions list afresh after an outage"
     );
 }

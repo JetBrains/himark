@@ -148,8 +148,8 @@ pub fn install(
         let poster = app.poster();
         Arc::new(move || {
             connector.resume(&runtime);
-            // Failed rows never redial on their own — the return
-            // from background is exactly the moment to retry.
+            // The return from the background is the moment to ask
+            // the hosts now, ahead of the next turn of their polls.
             poster.post(AppCommand::Verb(imba::command::Verb::Dynamic(Arc::new(
                 ahp_session::session::driver::RetryHosts,
             ))));

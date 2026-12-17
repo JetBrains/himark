@@ -47,8 +47,8 @@ impl himark::commands::HimarkCommand for ToggleAgentsView {
             move |command| crate::shell::content(window, command),
             |fx| entity.dismiss_modal(store, fx),
         );
-        // Opening the drawer is the retry nudge a failed host waits
-        // for — the subscription itself never hammers one.
+        // Opening the drawer asks the hosts that are not connected
+        // now, ahead of the next turn of their polls.
         fx.follow_up(crate::app::AppCommand::Verb(imba::command::Verb::Dynamic(
             std::sync::Arc::new(ahp_session::session::driver::RetryHosts),
         )));

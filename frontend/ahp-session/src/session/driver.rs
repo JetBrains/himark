@@ -51,25 +51,50 @@ impl HostFeeds {
     }
 }
 
-/// The lane: connect what is new, list and drain what is connected.
-/// A `Failed` host is NOT retried here — a lane that reconnects at
-/// every batch tail hammers a dead server; retries ride an explicit
-/// nudge (`RetryHosts`: the drawer opening, an add-host submit).
+/// The lane: connect what is new, list and drain what is connected,
+/// and keep the poll of every host that is not connected. No host is
+/// given up on: the poll of a wire with no connection is what dials
+/// it (`poll_root`), at the pace of the wire (one dial at a time,
+/// with its backoff), and its landing is where the link coming up is
+/// noticed. `Failed` is the state of a host that has not connected
+/// yet, with the reason; `Reconnecting` of one whose link dropped.
+/// A nudge (`RetryHosts`, `RefreshHosts`) only asks sooner.
 pub fn sync_sessions_lane(store: &mut Store, fx: &mut Fx<'_>) {
     for (server, record) in Agents::list(store) {
         match record.status {
             HostStatus::Idle => connect(store, server, fx),
-            // Reconnecting drains too: the poll of a dead wire is
-            // what redials it (`poll_root`), and its landing is where
-            // the link coming back is noticed.
-            HostStatus::Connected | HostStatus::Reconnecting => drain(store, server, fx),
-            HostStatus::Connecting | HostStatus::Failed(_) => {}
+            HostStatus::Connected => drain(store, server, fx),
+            HostStatus::Reconnecting | HostStatus::Failed(_) => poll(store, server, fx),
+            HostStatus::Connecting => {}
         }
     }
 }
 
-/// The explicit retry nudge, as a verb so a shell can fire it from
-/// any road: every `Failed` host gets one fresh connect attempt.
+/// The refresh of the sessions view: every host that is not
+/// connected is asked now, and every connected one lists its
+/// sessions afresh.
+pub struct RefreshHosts;
+
+impl DynamicCommand for RefreshHosts {
+    fn id(&self) -> &'static str {
+        "sessions.refresh-hosts"
+    }
+
+    fn name(&self) -> String {
+        "Refresh hosts".to_owned()
+    }
+
+    fn perform(&self, store: &mut Store, ui: &UiCtx, fx: &mut Fx<'_>) {
+        HostFeeds::update(store, |feeds| {
+            feeds.listed = Default::default();
+        });
+        RetryHosts.perform(store, ui, fx);
+    }
+}
+
+/// The retry nudge, as a verb so a shell can fire it from any road:
+/// every host that is not connected is asked now instead of at the
+/// next turn of its poll.
 pub struct RetryHosts;
 
 impl DynamicCommand for RetryHosts {
@@ -96,12 +121,16 @@ impl DynamicCommand for RetryHosts {
 fn connect(store: &mut Store, server: HostId, fx: &mut Fx<'_>) {
     // One connect in flight, ever: the lane and the nudges may all
     // ask in one batch, and the first ask marks the record.
+    let status = Agents::record(store, server).map(|record| record.status);
     if matches!(
-        Agents::record(store, server).map(|record| record.status),
+        status,
         Some(HostStatus::Connecting) | Some(HostStatus::Connected)
     ) {
         return;
     }
+    // A host whose link dropped is being redialed by the lane. A
+    // connect that fails for it must leave the redial running.
+    let redial = matches!(status, Some(HostStatus::Reconnecting));
     let Some(client) = Servers::client(store, server) else {
         // A host row with no wire seat is not pending, it is
         // unreachable — mark it so. Left Idle it would read
@@ -116,7 +145,13 @@ fn connect(store: &mut Store, server: HostId, fx: &mut Fx<'_>) {
         AnyEffect::new(ConnectServerEffect {
             client: client.session.clone(),
         })
-        .map(move |result| Verb::once(Connected { server, result })),
+        .map(move |result| {
+            Verb::once(Connected {
+                server,
+                redial,
+                result,
+            })
+        }),
     );
 }
 
@@ -131,6 +166,16 @@ fn drain(store: &mut Store, server: HostId, fx: &mut Fx<'_>) {
         });
         list_page(store, server, None, fx);
     }
+    poll(store, server, fx);
+}
+
+/// The standing long poll of a host's root channel, armed when none
+/// is in flight.
+fn poll(store: &mut Store, server: HostId, fx: &mut Fx<'_>) {
+    let Some(client) = Servers::client(store, server) else {
+        return;
+    };
+    let feeds = store.get::<HostFeeds>().cloned().unwrap_or_default();
     if feeds.drains.get(&server).is_none() {
         let token = fx.push(
             AnyEffect::new(PollServerEffect {
@@ -166,6 +211,8 @@ fn list_page(store: &mut Store, server: HostId, cursor: Option<String>, fx: &mut
 
 struct Connected {
     server: HostId,
+    /// The connect was asked for a host whose link had dropped.
+    redial: bool,
     result: Result<RootInfo, String>,
 }
 
@@ -184,6 +231,12 @@ impl DynamicOnceCommand for Connected {
                 Agents::set_status(store, self.server, HostStatus::Connected);
                 // The tail lane of THIS batch sees Connected and
                 // starts the listing and the drain.
+            }
+            // A host that was connected before reads as reconnecting
+            // until it is back; one that never was reads as failed,
+            // with the reason. The lane polls both.
+            Err(_) if self.redial => {
+                Agents::set_status(store, self.server, HostStatus::Reconnecting);
             }
             Err(error) => {
                 Agents::set_status(store, self.server, HostStatus::Failed(error));
@@ -246,8 +299,8 @@ impl DynamicOnceCommand for Drained {
             (Some(HostStatus::Connected), false) => {
                 Agents::set_status(store, self.server, HostStatus::Reconnecting);
             }
-            (Some(HostStatus::Reconnecting), true) => {
-                // Back: the connect re-reads who the host is, and the
+            (Some(HostStatus::Reconnecting | HostStatus::Failed(_)), true) => {
+                // Up: the connect re-reads who the host is, and the
                 // sessions list afresh — the outage may have outlived
                 // the replay.
                 HostFeeds::update(store, |feeds| {

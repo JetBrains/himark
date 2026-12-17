@@ -70,14 +70,19 @@
   modifier of the platform (`Modifiers::confirms`): command on Apple hosts and the web, control elsewhere.
   The hint beside the button follows. Not verified on Linux yet.
 - [x] diagnostics in editor just show squiggles now. let's follow Xcode and show the error message in something I would call a "Postline". it is aligned to the right of the code line, occupying whatever space is available. clicking on it shows a popup from it, with a full error text, disappearing on click-away, similar to completion popup. They are twins of inlays, they can never impact the layout rope, another option in Markup probably, they may contain arbitrary Views.  
-- [ ] browser does not reconnect to tailnet after sleep, iOS too. 
 - [ ] push notifications design. agent questions and turns should ping user whenever they are. I have no idea how to do that yet
-  Not fixed: no cause found, and a sleep of a browser or a phone cannot be reproduced on this machine.
+- [ ] browser does not reconnect to tailnet after sleep, iOS too. 
   Read so far: the desktop app redials a tailnet host every 15 s after a sleep and gets through (app log).
   iOS kicks the node on each foregrounding (`himark_tailnet_resume`). The web build has no wake signal at all,
   and its node is ephemeral: after a long sleep the tailnet drops it, the node asks for a login, and the page
   opens the login URL with `window.open` outside a user gesture, which a browser blocks.
   Needed: the browser console and the iOS log after a wake.
+  One cause found and fixed: a connect asked for a host whose link had dropped (the drawer opening, a tap on
+  the row, `RetryHosts` on each return of the phone from the background) marked the host failed when it did not
+  get through, and nothing dials a failed host. The host now stays in the redial until the link is back.
+  No host is given up on now: the lane keeps the poll of every host that is not connected, and that poll
+  dials it at the pace of the wire. The header of the sessions view has "Refresh", which asks every host at once.
+  Test: `a_host_whose_link_dies_reads_offline_until_it_is_back`. Not verified on a phone or in a browser.
 - [x] git log is yet again stale after commit and does not seem to update
   The host was right: it sent the new commit 90 ms after the commit (app log). Each session kept its own
   history, and two sessions on one folder read one channel over one connection. The wire keeps one queue
@@ -95,3 +100,5 @@
 - [ ] tab symbol is rendered as box
 - [ ] enter in terminal inserts enter in chat composer WTF
 - [ ] timebomb for questions
+- [ ] progress indicators for LSP servers, their status
+- [ ] agent host connection status indication
