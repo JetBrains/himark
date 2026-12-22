@@ -618,7 +618,9 @@ struct ChangesetEntry {
     /// The number of computations that run for the channel.
     computations: u32,
 
-    _watch: Option<Arc<crate::watch::Watch>>,
+    /// What tells a working copy to compute again: the move of HEAD
+    /// and a change of a file under the folder.
+    _watches: Vec<Arc<crate::watch::Watch>>,
 }
 
 #[derive(Clone)]
@@ -781,12 +783,12 @@ pub struct Host {
 
     runtime: Option<tokio::runtime::Handle>,
 
-    /// The indexed search engine — present iff an FSP server binary
-    /// was discovered at boot (docs/file-search.md §2). `fsp_engine`
     /// How long a question to the user waits for its answer, in
     /// milliseconds: 15 minutes.
     question_patience: std::sync::atomic::AtomicU64,
 
+    /// The indexed search engine — present iff an FSP server binary
+    /// was discovered at boot (docs/file-search.md §2). `fsp_engine`
     /// filters a demoted engine to `None`.
     fsp: Option<Arc<crate::fsp::Engine>>,
 
@@ -1072,9 +1074,9 @@ impl Host {
                 lsp,
                 ceh,
                 runtime,
+                question_patience: std::sync::atomic::AtomicU64::new(15 * 60 * 1000),
                 fsp,
                 lsp_inflight: Mutex::new(HashMap::new()),
-                question_patience: std::sync::atomic::AtomicU64::new(15 * 60 * 1000),
                 lsp_cancelled: Mutex::new(std::collections::HashSet::new()),
                 trace: crate::trace::HostTrace::new(),
                 http: crate::http::HttpServer::new(),
@@ -2891,8 +2893,6 @@ impl Host {
         );
         let natural = matches!(action, StateAction::ChatTurnComplete(_));
         let errored = matches!(action, StateAction::ChatError(_));
-        self.apply(chat, action);
-        if terminal {
         if let StateAction::ChatToolCallReady(ready) = &action {
             let question = ready
                 .meta
@@ -2902,6 +2902,8 @@ impl Host {
                 self.expire_question(chat, ready.turn_id.clone(), ready.tool_call_id.clone());
             }
         }
+        self.apply(chat, action);
+        if terminal {
             self.update(|state| {
                 if state
                     .chats
@@ -2924,8 +2926,6 @@ impl Host {
         }
     }
 
-    fn drain_queue(self: &Arc<Self>, chat: &Uri) {
-        let next = {
     /// A question to the user waits `question_patience` and is then
     /// declined, as the user would decline it: the user is away, and
     /// the agent goes on with its own judgment.
@@ -2976,6 +2976,8 @@ impl Host {
         );
     }
 
+    fn drain_queue(self: &Arc<Self>, chat: &Uri) {
+        let next = {
             let state = self.snapshot();
             state.chats.get(chat).and_then(|entry| {
                 entry
@@ -3900,7 +3902,7 @@ impl Host {
                             },
                             folder,
                             computations: 0,
-                            _watch: None,
+                            _watches: Vec::new(),
                         },
                     );
                 });
@@ -3926,6 +3928,18 @@ impl Host {
                     })
                     .ok()
                 });
+            let tree = {
+                let host = Arc::downgrade(self);
+                let recompute = channel.clone();
+                let folder = folder.clone();
+                crate::watch::watch_tree(&folder.clone(), move |burst| {
+                    let Some(host) = host.upgrade() else { return };
+                    host.working_copy_touched(&recompute, &folder, burst);
+                })
+                .ok()
+            };
+            let watches: Vec<Arc<crate::watch::Watch>> =
+                watch.into_iter().chain(tree).map(Arc::new).collect();
             self.update(|state| {
                 state.changesets.insert_mut(
                     channel.clone(),
@@ -3938,10 +3952,48 @@ impl Host {
                         },
                         folder,
                         computations: 0,
-                        _watch: watch.map(Arc::new),
+                        _watches: watches,
                     },
                 );
             });
+        }
+    }
+
+    /// Files under the folder of a working copy changed on disk,
+    /// whoever wrote them: its change set is computed again, here,
+    /// so that the next burst waits for this one. Git's own files
+    /// and files that git ignores change nothing.
+    fn working_copy_touched(
+        self: &Arc<Self>,
+        channel: &Uri,
+        folder: &Path,
+        burst: crate::watch::Burst,
+    ) {
+        if let crate::watch::Burst::Paths(paths) = burst {
+            let paths: Vec<PathBuf> = paths
+                .into_iter()
+                .filter(|path| !path.components().any(|part| part.as_os_str() == ".git"))
+                .collect();
+            if paths.is_empty() || higit::all_ignored(folder, &paths) {
+                return;
+            }
+        }
+        // Computed before anything is announced: a burst that leaves
+        // the change set as it is (a build, mostly) stays silent.
+        let computed = crate::changes::compute(folder);
+        let same = {
+            let state = self.snapshot();
+            match (state.changesets.get(channel), &computed) {
+                (Some(entry), crate::changes::Computed::Files(files)) => {
+                    entry.state.status == ChangesetStatus::Ready
+                        && serde_json::to_value(&entry.state.files).ok()
+                            == serde_json::to_value(files).ok()
+                }
+                _ => false,
+            }
+        };
+        if !same && self.begin_changes(channel).is_some() {
+            self.publish_changes(channel, computed);
         }
     }
 
@@ -5370,29 +5422,8 @@ impl Host {
     /// A `Ready` channel of a working copy becomes `Computing` first,
     /// and keeps its files. Thus a client can show that a refresh runs.
     fn recompute_changes(self: &Arc<Self>, channel: &Uri) {
-        let started = self.update(|state| {
-            let mut entry = state.changesets.get(channel)?.clone();
-            entry.computations += 1;
-            let started = (
-                entry.folder.clone(),
-                entry.state.status == ChangesetStatus::Ready
-                    && crate::changes::channel_commit(channel).is_none(),
-            );
-            state.changesets.insert_mut(channel.clone(), entry);
-            Some(started)
-        });
-        if let Some((folder, announce)) = started {
-            if announce {
-                self.apply(
-                    channel,
-                    StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
-                        status: ChangesetStatus::Computing,
-                        error: None,
-                    }),
-                );
-            }
+        if let Some((folder, commit)) = self.begin_changes(channel) {
             let host = Arc::downgrade(self);
-            let commit = crate::changes::channel_commit(channel).map(|(_, commit)| commit);
             let channel = channel.clone();
             std::thread::spawn(move || {
                 let computed = match &commit {
@@ -5404,6 +5435,35 @@ impl Host {
                 }
             });
         }
+    }
+
+    /// Count one more computation of `channel` and announce it.
+    /// Answers the folder, and the commit of a commit's change set;
+    /// the caller computes and calls `publish_changes`.
+    fn begin_changes(self: &Arc<Self>, channel: &Uri) -> Option<(PathBuf, Option<String>)> {
+        let started = self.update(|state| {
+            let mut entry = state.changesets.get(channel)?.clone();
+            entry.computations += 1;
+            let started = (
+                entry.folder.clone(),
+                entry.state.status == ChangesetStatus::Ready
+                    && crate::changes::channel_commit(channel).is_none(),
+            );
+            state.changesets.insert_mut(channel.clone(), entry);
+            Some(started)
+        });
+        let (folder, announce) = started?;
+        if announce {
+            self.apply(
+                channel,
+                StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
+                    status: ChangesetStatus::Computing,
+                    error: None,
+                }),
+            );
+        }
+        let commit = crate::changes::channel_commit(channel).map(|(_, commit)| commit);
+        Some((folder, commit))
     }
 
     fn subscribe_history(

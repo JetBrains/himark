@@ -76,3 +76,67 @@ pub(crate) fn watch(
     });
     Ok(Watch(task.abort_handle()))
 }
+
+/// How long a burst of events is collected before it is reported.
+const BURST: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The most events of one burst that are kept apart. A larger burst
+/// is reported as [`Burst::Unknown`].
+const BURST_EVENTS: usize = 256;
+
+/// The pause after a report. A build writes thousands of files for
+/// minutes; its reports come at most this often.
+const REST: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// What changed under a watched tree since the last report.
+pub(crate) enum Burst {
+    Paths(Vec<std::path::PathBuf>),
+    /// Too much changed, or the system lost events: anything under
+    /// the tree may differ.
+    Unknown,
+}
+
+/// Watch the tree under `path`, calling `on_burst` with the paths
+/// that changed. Events that arrive close together are reported
+/// once; a report waits for the previous one to return. `on_burst`
+/// runs on the blocking pool.
+///
+/// Must be called on the host's tokio runtime.
+pub(crate) fn watch_tree(
+    path: &Path,
+    on_burst: impl Fn(Burst) + Send + Sync + 'static,
+) -> Result<Watch, String> {
+    if !path.is_absolute() {
+        return Err(format!("not an absolute path: {}", path.display()));
+    }
+    let runtime = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
+    let mut events = watcher()?.watch_recursively(path);
+    let on_burst = Arc::new(on_burst);
+    let task = runtime.spawn(async move {
+        while let Some(first) = events.next().await {
+            let mut burst = Burst::Paths(Vec::new());
+            let mut add = |event: Event| {
+                burst = match (std::mem::replace(&mut burst, Burst::Unknown), event) {
+                    (Burst::Paths(mut paths), Event::Dirty { path, .. } | Event::Removed { path })
+                        if paths.len() < BURST_EVENTS =>
+                    {
+                        if !paths.contains(&path) {
+                            paths.push(path);
+                        }
+                        Burst::Paths(paths)
+                    }
+                    _ => Burst::Unknown,
+                };
+            };
+            add(first);
+            let deadline = tokio::time::Instant::now() + BURST;
+            while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.next()).await {
+                add(event);
+            }
+            let on_burst = Arc::clone(&on_burst);
+            let _ = tokio::task::spawn_blocking(move || on_burst(burst)).await;
+            tokio::time::sleep(REST).await;
+        }
+    });
+    Ok(Watch(task.abort_handle()))
+}

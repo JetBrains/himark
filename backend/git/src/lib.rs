@@ -373,6 +373,51 @@ pub(crate) fn tracked_at(toplevel: &Path, rev: &str, rel: &str) -> bool {
     git(toplevel, &["cat-file", "-e", &format!("{rev}:{rel}")]).is_some()
 }
 
+/// Whether git ignores every one of `paths`: then they cannot change
+/// what `uncommitted` answers. A tracked file is never ignored. An
+/// empty list, or a git that cannot be asked, answers `false`.
+pub fn all_ignored(repo: &Path, paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+    let child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let mut asked = Vec::new();
+    for path in paths {
+        asked.extend_from_slice(path.as_os_str().as_bytes());
+        asked.push(0);
+    }
+    // The list is short (a burst of the watcher), far under what a
+    // pipe holds: git reads all of it before it answers.
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(&asked).is_ok());
+    let Ok(output) = child.wait_with_output() else {
+        return false;
+    };
+    // Exit 0: some are ignored; 1: none is; anything else: an error.
+    written
+        && output.status.code() == Some(0)
+        && output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .count()
+            == paths.len()
+}
+
 pub fn signal(toplevel: &Path) -> Option<PathBuf> {
     let git_dir = git(toplevel, &["rev-parse", "--absolute-git-dir"])?
         .trim()

@@ -4274,6 +4274,92 @@ async fn last_top(client: &mut Client, channel: &str) -> String {
     top
 }
 
+/// Whoever writes a file under a working copy — an agent, a shell,
+/// another editor — its change set follows; a file that git ignores
+/// changes nothing.
+#[tokio::test]
+async fn a_working_copy_follows_the_files_that_others_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("repo");
+    std::fs::create_dir_all(root.join("target")).expect("mkdir");
+    let root = root.canonicalize().expect("canonical");
+    let sh = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "core.fsmonitor=false", "-C"])
+            .arg(&root)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    sh(&["init", "-q"]);
+    sh(&["config", "user.email", "test@example.com"]);
+    sh(&["config", "user.name", "Test"]);
+    std::fs::write(root.join(".gitignore"), "target/\n").expect("ignore");
+    std::fs::write(root.join("tracked.md"), "one\n").expect("a file");
+    sh(&["add", "."]);
+    sh(&["commit", "-q", "-m", "first"]);
+
+    let host = host_at(dir.path());
+    let changes = format!("hihost-changes:/{}", root.display());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "changes"}),
+        )
+        .await;
+    let _ = client
+        .request("subscribe", json!({"channel": changes}))
+        .await;
+    loop {
+        let action = client.next_action(&changes).await;
+        if action["type"] == "changeset/statusChanged" && action["status"] == "ready" {
+            break;
+        }
+    }
+
+    async fn files(client: &mut Client, changes: &str) -> Vec<String> {
+        loop {
+            let action = client.next_action(changes).await;
+            if action["type"] == "changeset/contentChanged" {
+                let files = action["files"]
+                    .as_array()
+                    .expect("files")
+                    .iter()
+                    .map(|file| {
+                        let id = file["id"].as_str().expect("an id");
+                        id.rsplit('/').next().unwrap_or_default().to_owned()
+                    })
+                    .collect();
+                let settled = client.next_action(changes).await;
+                assert_eq!(settled["status"], "ready", "the refresh ends: {settled}");
+                return files;
+            }
+        }
+    }
+
+    // A tracked file is rewritten behind the host's back.
+    std::fs::write(root.join("tracked.md"), "one\ntwo\n").expect("an edit");
+    assert_eq!(files(&mut client, &changes).await, ["tracked.md"]);
+
+    // A build writes what git ignores: nothing is computed.
+    std::fs::write(root.join("target").join("out.bin"), "built").expect("a build");
+    let silent = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        client.next_action(&changes),
+    )
+    .await;
+    assert!(silent.is_err(), "an ignored file refreshed: {silent:?}");
+
+    // A new file appears, replaced into place as most writers do.
+    std::fs::write(root.join(".new.tmp"), "new\n").expect("staged");
+    std::fs::rename(root.join(".new.tmp"), root.join("new.md")).expect("renamed");
+    let mut seen = files(&mut client, &changes).await;
+    seen.sort();
+    assert_eq!(seen, ["new.md", "tracked.md"]);
+}
+
 #[tokio::test]
 async fn a_refresh_announces_itself_and_keeps_the_content() {
     let dir = tempfile::tempdir().expect("tempdir");
