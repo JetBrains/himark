@@ -547,6 +547,21 @@ impl LiveAgent {
         }
     }
 
+    /// Whether the agent still waits for the answer to a question.
+    fn asking(&self, tool_call_id: &str) -> bool {
+        match self {
+            Self::Claude(agent) => agent.asking(tool_call_id),
+            Self::Codex(_) => false,
+        }
+    }
+
+    async fn question_expired(&self, tool_call_id: &str) -> Result<(), String> {
+        match self {
+            Self::Claude(agent) => agent.question_expired(tool_call_id).await,
+            Self::Codex(_) => Ok(()),
+        }
+    }
+
     async fn interrupt(&self, turn_id: &str) -> Result<(), String> {
         match self {
             Self::Claude(agent) => agent.interrupt(turn_id).await,
@@ -768,6 +783,10 @@ pub struct Host {
 
     /// The indexed search engine — present iff an FSP server binary
     /// was discovered at boot (docs/file-search.md §2). `fsp_engine`
+    /// How long a question to the user waits for its answer, in
+    /// milliseconds: 15 minutes.
+    question_patience: std::sync::atomic::AtomicU64,
+
     /// filters a demoted engine to `None`.
     fsp: Option<Arc<crate::fsp::Engine>>,
 
@@ -1055,6 +1074,7 @@ impl Host {
                 runtime,
                 fsp,
                 lsp_inflight: Mutex::new(HashMap::new()),
+                question_patience: std::sync::atomic::AtomicU64::new(15 * 60 * 1000),
                 lsp_cancelled: Mutex::new(std::collections::HashSet::new()),
                 trace: crate::trace::HostTrace::new(),
                 http: crate::http::HttpServer::new(),
@@ -2873,6 +2893,15 @@ impl Host {
         let errored = matches!(action, StateAction::ChatError(_));
         self.apply(chat, action);
         if terminal {
+        if let StateAction::ChatToolCallReady(ready) = &action {
+            let question = ready
+                .meta
+                .as_ref()
+                .is_some_and(|meta| meta.contains_key(crate::claude::QUESTION_META));
+            if question {
+                self.expire_question(chat, ready.turn_id.clone(), ready.tool_call_id.clone());
+            }
+        }
             self.update(|state| {
                 if state
                     .chats
@@ -2897,6 +2926,56 @@ impl Host {
 
     fn drain_queue(self: &Arc<Self>, chat: &Uri) {
         let next = {
+    /// A question to the user waits `question_patience` and is then
+    /// declined, as the user would decline it: the user is away, and
+    /// the agent goes on with its own judgment.
+    fn expire_question(self: &Arc<Self>, chat: &Uri, turn_id: String, tool_call_id: String) {
+        let Some(runtime) = &self.runtime else {
+            return;
+        };
+        let patience = std::time::Duration::from_millis(
+            self.question_patience
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        let host = Arc::clone(self);
+        let chat = chat.clone();
+        runtime.spawn(async move {
+            tokio::time::sleep(patience).await;
+            let Some(agent) = host.agent_of(&chat) else {
+                return;
+            };
+            if !agent.asking(&tool_call_id) {
+                return; // answered, or the turn was cancelled
+            }
+            host.apply(
+                &chat,
+                StateAction::ChatToolCallConfirmed(ahp_types::actions::ChatToolCallConfirmedAction {
+                    turn_id,
+                    tool_call_id: tool_call_id.clone(),
+                    meta: None,
+                    approved: false,
+                    confirmed: None,
+                    reason: Some(ahp_types::state::ToolCallCancellationReason::Skipped),
+                    edited_tool_input: None,
+                    user_suggestion: None,
+                    reason_message: Some("Nobody answered in time.".to_owned().into()),
+                    selected_option_id: None,
+                }),
+            );
+            let _ = agent.question_expired(&tool_call_id).await;
+        });
+    }
+
+    /// TEST SUPPORT: how long a question to the user waits for its
+    /// answer.
+    #[doc(hidden)]
+    pub fn set_question_patience(&self, patience: std::time::Duration) {
+        self.question_patience.store(
+            patience.as_millis() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
             let state = self.snapshot();
             state.chats.get(chat).and_then(|entry| {
                 entry

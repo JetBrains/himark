@@ -902,6 +902,38 @@ async fn a_question_offers_its_options_and_returns_the_answer() {
     assert_eq!(text, "answered: Blue", "the chosen label reached the CLI");
 }
 
+/// A question waits for a person, and a person may be away: after
+/// the host's patience the question is declined as the user would
+/// decline it, and the turn goes on.
+#[tokio::test]
+async fn an_unanswered_question_is_declined_and_the_turn_goes_on() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    host.set_question_patience(std::time::Duration::from_millis(200));
+    let mut client = Client::connect(host).await;
+    let (_session, chat) = open_session(&mut client, dir.path()).await;
+
+    client
+        .dispatch(&chat, turn_started("t-question", "question time"))
+        .await;
+    client.actions_until(&chat, "chat/toolCallReady").await;
+
+    // Nobody answers.
+    let actions = client.actions_until(&chat, "chat/turnComplete").await;
+    let confirmed = actions
+        .iter()
+        .find(|action| action["type"] == "chat/toolCallConfirmed")
+        .expect("the host declined the question");
+    assert_eq!(confirmed["toolCallId"], "q1");
+    assert_eq!(confirmed["approved"], false, "{confirmed}");
+    let text: String = actions
+        .iter()
+        .filter(|action| action["type"] == "chat/delta")
+        .filter_map(|action| action["content"].as_str())
+        .collect();
+    assert_eq!(text, "refused", "the CLI heard the refusal and went on");
+}
+
 #[tokio::test]
 async fn cancel_interrupts_a_parked_turn() {
     let dir = tempfile::tempdir().expect("tempdir");

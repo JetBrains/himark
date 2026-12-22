@@ -325,6 +325,36 @@ impl ClaudeAgent {
         .await
     }
 
+    /// Whether the CLI still waits for the answer to `tool_call_id`.
+    pub fn asking(&self, tool_call_id: &str) -> bool {
+        self.state
+            .lock()
+            .expect("turn state")
+            .asks
+            .contains_key(tool_call_id)
+    }
+
+    /// Nobody answered the question in time: decline it, and tell the
+    /// model that the user is away, so that the turn goes on.
+    pub async fn question_expired(&self, tool_call_id: &str) -> Result<(), String> {
+        let request_id = {
+            let mut state = self.state.lock().expect("turn state");
+            let Some(request_id) = state.asks.remove(tool_call_id) else {
+                return Ok(());
+            };
+            request_id
+        };
+        self.send(json!({
+            "type": "control_response",
+            "response": {"subtype": "success", "request_id": request_id, "response": {
+                "behavior": "deny",
+                "message": "The user is away and did not answer in time. \
+                            Go on without the answer: use your own judgment.",
+            }},
+        }))
+        .await
+    }
+
     /// Cancel THAT turn. The front is the one the CLI is running — it gets
     /// the interrupt. A turn queued behind a cancelled front (prompted after
     /// a Stop, before its `result` landed) is marked and interrupted the
@@ -773,6 +803,7 @@ impl ClaudeAgent {
         } else {
             None
         };
+        let question = ask.is_some();
         let (invocation, tool_input, title, options) = ask.unwrap_or_else(|| {
             let invocation = if description.is_empty() {
                 display.clone()
@@ -812,7 +843,14 @@ impl ClaudeAgent {
             editable: None,
             confirmed: None,
             options: Some(options),
-            meta: None,
+            // A question waits for a person, and a person may be
+            // away: the host declines it when nobody answers
+            // (`Host::question_patience`).
+            meta: question.then(|| {
+                let mut meta = ahp_types::common::JsonObject::new();
+                meta.insert(QUESTION_META.to_owned(), json!(true));
+                meta
+            }),
         }));
     }
 
@@ -1066,6 +1104,10 @@ fn preview(input: &Value) -> String {
         None => rendered,
     }
 }
+
+/// The `_meta` key of a `chat/toolCallReady` that carries a question
+/// to the user.
+pub(crate) const QUESTION_META: &str = "himarkQuestion";
 
 /// AskUserQuestion is not a permission gate: the options ARE the answer.
 /// Show the question itself and one Approve option per choice; the option
