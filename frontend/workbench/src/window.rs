@@ -395,6 +395,7 @@ impl View for Layers {
             layers: self,
             store,
             ui,
+            link: None,
         }
     }
 }
@@ -886,6 +887,14 @@ pub trait Workspace: Send + Sync {
     fn session_markups(&self, store: &Store) -> Vec<::editor::markup::MarkupId> {
         let _ = store;
         Vec::new()
+    }
+
+    /// The state of the link to the agent host that this workspace
+    /// lives on. The band shows its mark at the right end. `None`
+    /// shows nothing.
+    fn link(&self, store: &Store) -> Option<hikit::ui::LinkState> {
+        let _ = store;
+        None
     }
 
     /// Note a visited location in the workspace's own bookkeeping.
@@ -2091,7 +2100,13 @@ impl View for Window {
         store: &'a Store,
         ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, WindowCommand> + imba::layout::LayoutValue + 'a {
-        self.content.display(arena, store, ui)
+        let _ = arena;
+        WindowFrame {
+            layers: &self.content,
+            store,
+            ui,
+            link: self.workspace.link(store),
+        }
     }
 }
 
@@ -2117,6 +2132,8 @@ struct WindowFrame<'a> {
     layers: &'a Layers,
     store: &'a Store,
     ui: &'a UiCtx,
+    /// The link of the window's workspace, for the band's mark.
+    link: Option<hikit::ui::LinkState>,
 }
 
 impl imba::layout::LayoutValue for WindowFrame<'_> {}
@@ -2129,7 +2146,13 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, WindowCommand> {
-        let WindowFrame { layers, store, ui } = self;
+        let WindowFrame {
+            layers,
+            store,
+            ui,
+            link,
+        } = self;
+        let link = *link;
         imba::ThunkBox::new(arena, {
             let size = constraints.max;
             // ONE column derivation for every layer: the band's
@@ -2160,7 +2183,7 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
                 ),
                 toolbar: layers
                     .toolbar
-                    .layout(arena, store, ui, &layers.workbench, &columns),
+                    .layout(arena, store, ui, &layers.workbench, &columns, link),
                 side: layers.side.as_ref().map(|side| {
                     let drawer = columns.body_rect(columns.drawer_span(side.side()));
                     below_layer(

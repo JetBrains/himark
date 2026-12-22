@@ -284,6 +284,13 @@ final class AppHost: NSObject, ObservableObject {
         current = Selected(host: row.host, uri: row.uri, title: row.title)
     }
 
+    /// The link to the host of the current session, in the catalog's
+    /// words. Without a session, the first host stands for it.
+    var linkStatus: UInt32? {
+        let row = hosts.first { $0.id == current?.host } ?? hosts.first
+        return row?.status
+    }
+
     /// The session that the sessions view picked becomes the current
     /// one, and the view goes away.
     private func show(host: UInt64, uri: String) {

@@ -56,6 +56,10 @@ pub struct ToolbarChrome {
     /// semaphore (the traffic lights), short of the column's text
     /// edge so the title leads the prose by half a gutter.
     pub lead_inset: f32,
+    /// The mark of the link to the agent host at the band's right
+    /// end: its diameter, and the stroke of its ring.
+    pub link_mark: f32,
+    pub link_mark_stroke: f32,
 }
 
 impl Default for ToolbarChrome {
@@ -82,6 +86,8 @@ impl Default for ToolbarChrome {
             button_text_color: Rgba(Color::new(0xffb5b2ab)),
             dim_text_color: Rgba(Color::new(0xff8a8781)),
             lead_inset: 144.0,
+            link_mark: 16.0,
+            link_mark_stroke: 3.0,
         }
     }
 }

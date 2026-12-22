@@ -265,6 +265,7 @@ impl Toolbar {
         ui: &'a UiCtx,
         workbench: &'a Workbench,
         columns: &Columns,
+        link: Option<hikit::ui::LinkState>,
     ) -> impl Thunk<'a, ToolbarCommand> + 'a {
         use imba::layout::Layout as _;
         type Header<'a> = hikit::header::ColumnHeader<'a, ToolbarCommand>;
@@ -321,7 +322,15 @@ impl Toolbar {
             .dock()
             .filter(|dock| dock.target_width() > 0.0)
             .map(|dock| dock.owner());
-        let trailing = trailing_inset(store, ui);
+        // The link's mark stands centered in the trailing inset. A
+        // host with window buttons on this side has them in that
+        // room: the mark and the words then stand clear of them.
+        let cleared = trailing_inset(store, ui);
+        let mark_room = match link {
+            Some(_) if cleared > chrome.trailing_inset => chrome.trailing_inset,
+            _ => 0.0,
+        };
+        let trailing = cleared + mark_room;
         let mut natural = Natural::new(window.side_text_edge).trailing(trailing);
         let mut side_section =
             Header::new(arena, store, ui, window.side_text_edge).trailing_inset(trailing);
@@ -372,6 +381,19 @@ impl Toolbar {
             0.0,
             side_section.layout(arena, tight(side_width)),
         );
+        if let Some(link) = link {
+            let diameter = chrome.link_mark;
+            let slot_right = band.width - (trailing - chrome.trailing_inset);
+            surface.place_boxed(
+                slot_right - (chrome.trailing_inset + diameter) * 0.5,
+                // On the words' line: the middle of the lowercase
+                // letters, a third of the title's size over the
+                // baseline.
+                chrome.title_baseline - chrome.title_size / 3.0 - diameter * 0.5,
+                link.mark(store, diameter, chrome.link_mark_stroke)
+                    .layout(arena, Constraints::tight(Size::new(diameter, diameter))),
+            );
+        }
         // The rules between sections stand where the body's
         // splitters do: inside the chat column's last pixels, on the
         // dock's first.

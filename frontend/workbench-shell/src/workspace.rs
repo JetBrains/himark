@@ -165,6 +165,17 @@ impl Workspace for SessionWorkspace {
         self.state.documents()
     }
 
+    fn link(&self, store: &Store) -> Option<hikit::ui::LinkState> {
+        use ahp_session::session::state::HostStatus;
+        use hikit::ui::LinkState;
+        let record = ahp_session::session::agents::Agents::record(store, self.session.host)?;
+        Some(match record.status {
+            HostStatus::Connected => LinkState::Connected,
+            HostStatus::Idle | HostStatus::Connecting => LinkState::Connecting,
+            HostStatus::Reconnecting | HostStatus::Failed(_) => LinkState::Offline,
+        })
+    }
+
     fn session_markups(&self, store: &Store) -> Vec<::editor::markup::MarkupId> {
         let _ = store;
         vec![self.state.markup()]

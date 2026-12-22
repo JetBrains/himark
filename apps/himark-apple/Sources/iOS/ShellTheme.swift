@@ -33,6 +33,8 @@ struct ShellTheme {
     let ink3: Color
     let ink4: Color
     let live: Color
+    let added: Color
+    let removed: Color
 
     let hairline: CGFloat
     let barHeight: CGFloat
@@ -97,6 +99,7 @@ struct ShellTheme {
             let ruleStrong = color("rule_strong"), let ink1 = color("ink"),
             let ink2 = color("ink_2"), let ink3 = color("ink_3"), let ink4 = color("ink_4"),
             let live = color("live"),
+            let added = color("added"), let removed = color("removed"),
             let hairline = points("hairline"), let barHeight = points("bar_height"),
             let navHeight = points("nav_height"), let inset = points("inset"),
             let navInset = points("nav_inset"), let wordGap = points("word_gap"),
@@ -113,6 +116,8 @@ struct ShellTheme {
         self.ink3 = ink3
         self.ink4 = ink4
         self.live = live
+        self.added = added
+        self.removed = removed
         self.hairline = hairline
         self.barHeight = barHeight
         self.navHeight = navHeight
@@ -131,7 +136,7 @@ struct ShellTheme {
 
     private init(
         name: String, ground: Color, rule: Color, ruleStrong: Color, ink: Color, ink2: Color,
-        ink3: Color, ink4: Color, live: Color, hairline: CGFloat, barHeight: CGFloat,
+        ink3: Color, ink4: Color, live: Color, added: Color, removed: Color, hairline: CGFloat, barHeight: CGFloat,
         navHeight: CGFloat, inset: CGFloat, navInset: CGFloat, wordGap: CGFloat,
         countGap: CGFloat, actionPad: CGFloat, title: Role, subtitle: Role, word: Role,
         tab: Role, tabActive: Role, count: Role
@@ -145,6 +150,8 @@ struct ShellTheme {
         self.ink3 = ink3
         self.ink4 = ink4
         self.live = live
+        self.added = added
+        self.removed = removed
         self.hairline = hairline
         self.barHeight = barHeight
         self.navHeight = navHeight
@@ -168,6 +175,7 @@ struct ShellTheme {
         ruleStrong: Color(hex: "#2e2e33")!, ink: Color(hex: "#eceae4")!,
         ink2: Color(hex: "#b5b2ab")!, ink3: Color(hex: "#8a8781")!,
         ink4: Color(hex: "#5f5d59")!, live: Color(hex: "#f2b544")!,
+        added: Color(hex: "#7fd08a")!, removed: Color(hex: "#f07a6b")!,
         hairline: 1, barHeight: 44, navHeight: 44, inset: 20, navInset: 4, wordGap: 8,
         countGap: 6, actionPad: 8,
         title: Role(size: 17, weight: 640, width: 100, tracking: 0),

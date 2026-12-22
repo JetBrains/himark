@@ -43,7 +43,8 @@ use imba::{
 };
 
 use super::agents::Agents;
-use super::drawer_row::{AgeInk, DrawerLine, HostState, Lead, LineKind, Mark, TitleForm};
+use super::drawer_row::{AgeInk, DrawerLine, Lead, LineKind, Mark, TitleForm};
+use hikit::ui::LinkState;
 use super::state::HostStatus;
 use super::summary::{self, SessionActivity};
 use crate::tailnet::{TailnetFaceState, TailnetFlows, TailnetState};
@@ -362,16 +363,16 @@ impl AgentsPanel {
         for (server, record) in hosts.iter() {
             let (state, kind, action, key) = match &record.status {
                 HostStatus::Connected => (
-                    HostState::Connected,
+                    LinkState::Connected,
                     record.os.clone().unwrap_or_default(),
                     "New session",
                     Some("⌘N".to_owned()),
                 ),
                 HostStatus::Idle | HostStatus::Connecting => {
-                    (HostState::Connecting, "connecting…".to_owned(), "", None)
+                    (LinkState::Connecting, "connecting…".to_owned(), "", None)
                 }
                 HostStatus::Failed(_) | HostStatus::Reconnecting => {
-                    (HostState::Failed, "offline".to_owned(), "Reconnect", None)
+                    (LinkState::Offline, "offline".to_owned(), "Reconnect", None)
                 }
             };
             push(

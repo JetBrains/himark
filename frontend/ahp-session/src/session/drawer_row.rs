@@ -53,14 +53,6 @@ pub(crate) enum Mark {
     Running,
 }
 
-/// A host heading's state, which picks its inks.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum HostState {
-    Connected,
-    Connecting,
-    Failed,
-}
-
 #[derive(Clone)]
 pub(crate) enum LineKind {
     /// A host heading: the machine's name, its kind word (the OS,
@@ -69,7 +61,7 @@ pub(crate) enum LineKind {
     Host {
         name: String,
         kind: String,
-        state: HostState,
+        state: hikit::ui::LinkState,
         action: String,
         /// The mono key after the action, when the gesture has one.
         key: Option<String>,
@@ -294,7 +286,7 @@ impl DrawerLine {
                 action,
                 key,
             } => {
-                let connected = *state == HostState::Connected;
+                let connected = *state == hikit::ui::LinkState::Connected;
                 let name_style = hikit::ui::TextStyle {
                     font: hikit::fonts::role_font(ui, &chrome.host_name),
                     color: match connected {
@@ -308,7 +300,7 @@ impl DrawerLine {
                     .clone()
                     .sized(chrome.host_kind_size)
                     .colored(match state {
-                        HostState::Failed => ink.removed.0,
+                        hikit::ui::LinkState::Offline => ink.removed.0,
                         _ => ink.ink_3.0,
                     });
                 let action_style =
@@ -323,7 +315,7 @@ impl DrawerLine {
                     .sized(chrome.host_key_size)
                     .colored(ink.placeholder.0);
                 let kind_word: LayoutBox<'a, std::convert::Infallible> = match state {
-                    HostState::Failed => LayoutBox::new(
+                    hikit::ui::LinkState::Offline => LayoutBox::new(
                         arena,
                         Oblique::new(
                             hikit::ui::text(&kind_style, kind.clone()),
@@ -334,6 +326,10 @@ impl DrawerLine {
                 };
                 let mut row = Row::new(arena)
                     .gap(chrome.host_word_gap)
+                    .child_aligned(
+                        imba::layout::CrossAlign::Center,
+                        state.mark(store, chrome.mark, chrome.mark_stroke),
+                    )
                     .child_by_baseline(hikit::ui::text(&name_style, name.clone()))
                     .child_by_baseline(kind_word)
                     .weighted(1.0, imba::layout::Fill::new().height(0.0))

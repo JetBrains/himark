@@ -402,6 +402,7 @@ struct ChatScreen: View {
                 SessionWord(host: host)
             } trailing: {
                 ActionWord(theme: theme, text: "New") { host.newSession() }
+                LinkMark(theme: theme, status: host.linkStatus)
             }
             ScrolledMintedBridge(host: host, kind: .transcript)
             ComposerBridge(host: host, height: $composerHeight)
@@ -475,6 +476,33 @@ struct Burger: View {
         .buttonStyle(.plain)
         .padding(.leading, -theme.actionPad)
         .accessibilityLabel("Sessions")
+    }
+}
+
+/// The mark of the link to the agent host of the current session,
+/// at the bar's right end: the added ink when connected, a quiet ring
+/// while the connect is on its way, the removed ink when the host is
+/// offline. The engine's sessions view and the desktop band show the
+/// same mark.
+struct LinkMark: View {
+    let theme: ShellTheme
+    /// The catalog's word: 0 idle · 1 connecting · 2 connected ·
+    /// 3 failed or reconnecting. `nil` shows nothing.
+    let status: UInt32?
+
+    var body: some View {
+        let diameter: CGFloat = 8
+        switch status {
+        case nil:
+            EmptyView()
+        case 2:
+            Circle().fill(theme.added).frame(width: diameter, height: diameter)
+        case 3:
+            Circle().fill(theme.removed).frame(width: diameter, height: diameter)
+        default:
+            Circle().strokeBorder(theme.ink3, lineWidth: 1.5)
+                .frame(width: diameter, height: diameter)
+        }
     }
 }
 

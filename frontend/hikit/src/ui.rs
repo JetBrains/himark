@@ -256,6 +256,30 @@ impl Surface {
     }
 }
 
+/// The state of the link to an agent host, as the chrome shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LinkState {
+    Connected,
+    /// The first connect is on its way.
+    Connecting,
+    /// Not connected: the host is being redialed.
+    Offline,
+}
+
+impl LinkState {
+    /// The mark of the state: a dot in the added ink when connected,
+    /// a quiet ring while the connect is on its way, a dot in the
+    /// removed ink when the host is offline.
+    pub fn mark(self, store: &Store, diameter: f32, stroke: f32) -> Disc {
+        let ink = ::editor::env::Themes::of(store).part(::editor::theme::InkChrome::KEY);
+        match self {
+            LinkState::Connected => Disc::filled(ink.added.0, diameter),
+            LinkState::Connecting => Disc::ring(ink.ink_3.0, diameter, stroke),
+            LinkState::Offline => Disc::filled(ink.removed.0, diameter),
+        }
+    }
+}
+
 /// A DISC — the one mark the typographic chrome allows beside words:
 /// an unread dot, a running ring. Filled, or a ring of `stroke`
 /// width; its box is `diameter` square, baseline-less.

@@ -391,7 +391,9 @@
       "tabs_title_gap": 48.0,
       "button_text_color": "#b5b2ab",
       "dim_text_color": "#8a8781",
-      "lead_inset": 144.0
+      "lead_inset": 144.0,
+      "link_mark": 16.0,
+      "link_mark_stroke": 3.0
     },
     "panel": {
       "header_height": 104.0,
