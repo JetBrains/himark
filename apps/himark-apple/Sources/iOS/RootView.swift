@@ -56,6 +56,15 @@ struct RootView: View {
             }
         }
         .background(theme.ground.ignoresSafeArea())
+        // The sessions view covers the sections and the nav, whole:
+        // the burger of its bar is the way back.
+        .overlay {
+            if host.showingSessions {
+                SessionsScreen(host: host)
+                    .transition(.move(edge: .leading))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: host.showingSessions)
         // The folder picker: the engine's own sheet face (caption,
         // tree, footer) fills a system sheet edge to edge. The grab
         // bar keeps the swipe-down discard reachable over a content
@@ -377,8 +386,9 @@ private struct PushedDestination: View {
     }
 }
 
-/// The session's name leads the chat bar; pressing it lists the
-/// catalog. "New" at the trailing edge starts a session.
+/// The burger and the session's name lead the chat bar; the burger
+/// opens the sessions view. "New" at the trailing edge starts a
+/// session.
 struct ChatScreen: View {
     @ObservedObject var host: AppHost
     // A seed the engine's measure replaces on the first layout.
@@ -388,6 +398,7 @@ struct ChatScreen: View {
         let theme = host.shell
         VStack(spacing: 0) {
             WordBar(theme: theme) {
+                Burger(theme: theme) { host.showingSessions = true }
                 SessionWord(host: host)
             } trailing: {
                 ActionWord(theme: theme, text: "New") { host.newSession() }
@@ -444,68 +455,37 @@ private struct SectionScreen: View {
     }
 }
 
-/// The session's name as the chat bar's title, a menu of the catalog
-/// under it.
+/// The burger: three hairlines in the quiet ink, the whole bar's
+/// height to press.
+struct Burger: View {
+    let theme: ShellTheme
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Rectangle().fill(theme.ink3).frame(width: 18, height: 1.5)
+                }
+            }
+            .padding(.horizontal, theme.actionPad)
+            .frame(height: theme.barHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -theme.actionPad)
+        .accessibilityLabel("Sessions")
+    }
+}
+
+/// The session's name as the chat bar's title.
 struct SessionWord: View {
     @ObservedObject var host: AppHost
 
     var body: some View {
         let theme = host.shell
-        Menu {
-            if host.sessions.isEmpty {
-                // An EMPTY Menu never presents — the word would read
-                // as dead. Name the real state instead.
-                Button("No sessions — is the agent host running?") {}
-                    .disabled(true)
-            }
-            ForEach(host.sessions, id: \.uri) { row in
-                Button {
-                    host.select(row)
-                } label: {
-                    let title = row.title.isEmpty ? "Untitled" : row.title
-                    if host.current?.uri == row.uri, host.current?.host == row.host {
-                        Label(title, systemImage: "checkmark")
-                    } else {
-                        Text(title)
-                    }
-                }
-            }
-            // The hosts and where they stand — the status the
-            // drawer's footer shows on desktop.
-            Section {
-                ForEach(host.hosts, id: \.id) { row in
-                    let line = switch row.status {
-                    case 2: "\(row.name) — connected"
-                    case 1: "\(row.name) — connecting…"
-                    case 3: "\(row.name) — failed"
-                    default: "\(row.name) — idle"
-                    }
-                    if row.status == 3, !row.error.isEmpty {
-                        Button("\(line)\n\(row.error)") { host.retryHosts() }
-                    } else {
-                        Button(line) { host.retryHosts() }.disabled(row.status == 2)
-                    }
-                }
-            }
-            Section {
-                switch host.tailnet.state {
-                case .off:
-                    Button("Connect Tailscale…") { host.connectTailnet() }
-                case .starting:
-                    Button("Tailscale: starting…") {}.disabled(true)
-                case .needsLogin:
-                    Button("Tailscale: finish login…") { host.openTailnetLogin() }
-                case .waitingApproval:
-                    Button("Tailscale: waiting for admin approval") {}.disabled(true)
-                case .running:
-                    Button {} label: { Label("Tailscale connected", systemImage: "checkmark.icloud") }
-                        .disabled(true)
-                }
-            }
-        } label: {
-            Word(theme: theme, role: theme.title, ink: theme.ink, text: title)
-                .frame(height: theme.barHeight)
-        }
+        Word(theme: theme, role: theme.title, ink: theme.ink, text: title)
+            .frame(height: theme.barHeight)
     }
 
     private var title: String {
@@ -513,6 +493,27 @@ struct SessionWord: View {
             return "New Session"
         }
         return current.title
+    }
+}
+
+/// The sessions view, full screen: the engine's own view (hosts,
+/// folders, sessions, the search, "Refresh" and "Add host") under a
+/// bar whose burger closes it.
+struct SessionsScreen: View {
+    @ObservedObject var host: AppHost
+
+    var body: some View {
+        let theme = host.shell
+        VStack(spacing: 0) {
+            WordBar(theme: theme) {
+                Burger(theme: theme) { host.showingSessions = false }
+                SessionWord(host: host)
+            } trailing: {
+                EmptyView()
+            }
+            MintedBridge(host: host, kind: .sessions)
+        }
+        .background(theme.ground.ignoresSafeArea())
     }
 }
 
@@ -569,7 +570,7 @@ final class MintedBridgeHost: UIView {
         if mounted == desired, bridge.raw != 0 { return }
         teardown()
         mounted = desired
-        guard desired != nil else { return }
+        guard desired != nil || kind == .sessions else { return }
         bridge = host.mint(kind)
         guard bridge.raw != 0 else { return }
         let view = HimarkBridgeView(

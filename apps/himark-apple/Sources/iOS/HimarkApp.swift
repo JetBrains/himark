@@ -69,6 +69,10 @@ final class AppHost: NSObject, ObservableObject {
     /// The folder picker the engine asked for (the add-folder road on
     /// a remote host) — presented as a SHEET over whatever stands.
     @Published var picker: Push?
+    /// The sessions view stands over the sections (the burger of the
+    /// chat bar): the engine's own view, the one the desktop shows in
+    /// its side column.
+    @Published var showingSessions = false
     /// The native chrome's theme — the iOS pair's half for the
     /// standing appearance, re-read when the system switches.
     @Published var shell = ShellTheme.load(dark: true)
@@ -126,6 +130,24 @@ final class AppHost: NSObject, ObservableObject {
             }
             if kind == UInt32(HIMARK_PLACE_DISMISS), picker != nil {
                 DispatchQueue.main.async { self.dismissPicker() }
+                return true
+            }
+            // A row of the sessions view was picked: the engine has
+            // entered the session, the place names it.
+            if kind == UInt32(HIMARK_PLACE_CHAT) {
+                DispatchQueue.main.async {
+                    let host = self.engine.placeSessionHost(place)
+                    let uri = self.engine.placeSessionUri(place)
+                    self.engine.release(place: place)
+                    self.show(host: host, uri: uri)
+                }
+                return true
+            }
+            if kind == UInt32(HIMARK_PLACE_DISMISS), showingSessions {
+                DispatchQueue.main.async {
+                    self.engine.release(place: place)
+                    self.showingSessions = false
+                }
                 return true
             }
             guard kind == UInt32(HIMARK_PLACE_DOCUMENT) || kind == UInt32(HIMARK_PLACE_DIFF)
@@ -212,39 +234,8 @@ final class AppHost: NSObject, ObservableObject {
         let now = TailnetStatus(state: engine.tailnetState(), authURL: engine.tailnetAuthURL())
         guard now != tailnet else { return }
         tailnet = now
-        // The tap that asked to connect is still waiting for its
-        // URL — present the login the moment it exists.
-        if wantsLoginPresentation, now.state == .needsLogin {
-            openTailnetLogin()
-        }
-        if now.state == .running {
-            wantsLoginPresentation = false
-        }
     }
 
-    private var wantsLoginPresentation = false
-
-    /// A tap on a host row: the same kick as foregrounding — revive
-    /// the node if wedged and retry every failed host.
-    func retryHosts() {
-        engine.tailnetResume()
-    }
-
-    func connectTailnet() {
-        wantsLoginPresentation = true
-        engine.tailnetLogin()
-        syncTailnet()
-    }
-
-    /// Safari carries the Tailscale login; the scanner sees the
-    /// node flip to Running when the user returns.
-    func openTailnetLogin() {
-        guard tailnet.state == .needsLogin,
-            let raw = tailnet.authURL, let url = URL(string: raw)
-        else { return }
-        wantsLoginPresentation = false
-        UIApplication.shared.open(url)
-    }
 
     private static func prepareTailnetDataDir() -> String? {
         guard
@@ -293,6 +284,16 @@ final class AppHost: NSObject, ObservableObject {
         current = Selected(host: row.host, uri: row.uri, title: row.title)
     }
 
+    /// The session that the sessions view picked becomes the current
+    /// one, and the view goes away.
+    private func show(host: UInt64, uri: String) {
+        showingSessions = false
+        guard !uri.isEmpty else { return }
+        wantsNewest = false
+        let title = sessions.first { $0.host == host && $0.uri == uri }?.title ?? ""
+        current = Selected(host: host, uri: uri, title: title)
+    }
+
     /// A create was asked: the catalog hears of the newborn through
     /// the root feed (SessionAdded), and the next catalog change that
     /// puts a DIFFERENT session on top switches to it — creating
@@ -318,7 +319,10 @@ final class AppHost: NSObject, ObservableObject {
     }
 
     func mint(_ kind: HimarkEngine.SessionViewKind) -> HimarkBridge {
-        guard let selected = current else {
+        // The sessions view stands without a session too: it is where
+        // the first one is picked.
+        guard let selected = current ?? (kind == .sessions ? Selected(host: 0, uri: "", title: "") : nil)
+        else {
             NSLog("himark: mint \(kind) — no current session")
             return HimarkBridge(raw: 0)
         }
