@@ -4887,6 +4887,118 @@ async fn a_mirrored_files_change_broadcasts_as_the_hosts_edit() {
     );
 }
 
+/// A file is replaced, not rewritten, by most writers (temp file,
+/// then rename): the mirror follows the path through every
+/// replacement, and through plain writes after them.
+#[tokio::test]
+async fn a_mirror_follows_its_file_through_replacements() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("replaced.md");
+    std::fs::write(&file, "alpha\n").unwrap();
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let uri = format!("file://{}", file.display());
+    let opened = client
+        .request("openDocument", json!({"channel": ROOT, "uri": uri}))
+        .await;
+    let channel = opened["document"].as_str().expect("a channel").to_owned();
+    client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+
+    let replace = |text: &str| {
+        let staged = dir.path().join(".replaced.md.tmp");
+        std::fs::write(&staged, text).unwrap();
+        std::fs::rename(&staged, &file).unwrap();
+    };
+    for (round, word) in ["FIRST", "SECOND", "THIRD", "WRITTEN"].into_iter().enumerate() {
+        let text = format!("alpha\n{word}\n");
+        match word {
+            "WRITTEN" => std::fs::write(&file, &text).unwrap(),
+            _ => replace(&text),
+        }
+        let arrived = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let action = client.next_action(&channel).await;
+                let replacements = action["operation"]["replacements"]
+                    .as_array()
+                    .expect("replacements");
+                if replacements
+                    .iter()
+                    .any(|span| span["text"].as_str().unwrap_or_default().contains(word))
+                {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(
+            arrived.is_ok(),
+            "change {round} ({word}) of the file never reached the mirror"
+        );
+    }
+}
+
+/// An agent edits a file several times in a row, each edit a
+/// replacement: the mirror ends at the text of the last one.
+#[tokio::test]
+async fn a_mirror_ends_at_the_last_of_quick_replacements() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("quick.md");
+    std::fs::write(&file, "alpha\n").unwrap();
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let uri = format!("file://{}", file.display());
+    let opened = client
+        .request("openDocument", json!({"channel": ROOT, "uri": uri}))
+        .await;
+    let channel = opened["document"].as_str().expect("a channel").to_owned();
+
+    let replace = |text: &str| {
+        let staged = dir.path().join(".quick.md.tmp");
+        std::fs::write(&staged, text).unwrap();
+        std::fs::rename(&staged, &file).unwrap();
+    };
+    for round in 0..40 {
+        let last = format!("alpha\nround {round} c\n");
+        replace(&format!("alpha\nround {round} a\n"));
+        replace(&format!("alpha\nround {round} b\n"));
+        tokio::time::sleep(std::time::Duration::from_millis(round % 5 * 20)).await;
+        replace(&last);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let snapshot = client
+                .request("subscribe", json!({"channel": channel}))
+                .await;
+            let text = snapshot["snapshot"]["state"]["text"]
+                .as_str()
+                .expect("the text")
+                .to_owned();
+            if text == last {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "round {round}: the mirror stayed at {text:?}, the file is {last:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
 /// Mode one with unflushed client edits: the host three-way merges
 /// the disk change over them — nobody's bytes lost, one broadcast.
 #[tokio::test]
