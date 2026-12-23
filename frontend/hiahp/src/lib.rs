@@ -22,7 +22,6 @@ pub mod lspreload;
 pub mod places;
 pub mod save;
 pub mod sessions;
-pub mod watch;
 
 pub use engine::{bound_session, catalog, Catalog, HostRow, SessionRow};
 
@@ -203,7 +202,6 @@ impl OpenDiffPair {
             documents::diff_views::DiffSide::Built { location, .. } => location.name().to_owned(),
         };
         fx.scope(AppCommand::Verb, |fx| {
-            documents::lanes::sync_document_watches(store, self.documents, fx);
             documents::lanes::sync_stripe_bases(store, self.documents, ui, fx);
             himark::shell::navigate_origin(
                 store,
@@ -229,25 +227,51 @@ pub(crate) struct OpenByLocationHandler {
 
 impl EffectHandler<OpenByLocationEffect> for OpenByLocationHandler {
     async fn handle(&self, effect: OpenByLocationEffect) -> AppCommand {
-        let fetched = self
-            .caller
-            .call(FetchDocumentEffect {
-                location: effect.location.clone(),
-            })
-            .await;
-        match fetched.flatten() {
+        // A file of a host is OPENED: the host is asked for its
+        // document, and the one registered here stands on the host's
+        // channel. Anything else that can be shown in a pane — a
+        // revision of a file — has no document to open; its text is
+        // read, and the document built from it is a text of its own.
+        let opens = ahp_wire::fs::opens_as_document(&effect.location);
+        let (text, channel) = match opens {
+            true => match self
+                .caller
+                .call(documents::OpenDocumentEffect {
+                    location: effect.location.clone(),
+                })
+                .await
+            {
+                Some(Ok(opened)) => (Some(opened.text), opened.channel),
+                Some(Err(error)) => {
+                    eprintln!("[himark] open failed: {error}");
+                    (None, None)
+                }
+                None => (None, None),
+            },
+            false => (
+                self.caller
+                    .call(FetchDocumentEffect {
+                        location: effect.location.clone(),
+                    })
+                    .await
+                    .flatten()
+                    .map(text::text::Text::from_string_exact),
+                None,
+            ),
+        };
+        match text {
             Some(text) => {
                 let document = self.background_layout.with_ctx(|store, ui| {
-                    ::ahp_chat::open::document_for(
+                    ::ahp_chat::open::document_of(
                         &self.languages,
                         effect.location.name(),
-                        &text,
+                        text,
                         store,
                         ui,
                         &self.background_layout.theme(),
                     )
                 });
-                himark::opening::opened(
+                himark::opening::opened_on_channel(
                     effect.origin,
                     himark::opening::OpenedDocument {
                         documents: effect.documents,
@@ -258,6 +282,7 @@ impl EffectHandler<OpenByLocationEffect> for OpenByLocationHandler {
                         target: effect.target,
                         focus: effect.focus,
                     },
+                    channel,
                 )
             }
 
@@ -522,21 +547,6 @@ pub fn install_session_binding(app: &mut himark::himark::Himark) {
             bag
         }));
         store.put(binders);
-
-        let mut routes = store
-            .get::<himark::perform::FileRoutes>()
-            .cloned()
-            .unwrap_or_default();
-        routes.0.push(Arc::new(|store, subscription, fx| {
-            if let Some(documents) =
-                ahp_session::session::state::Hosts::documents_of_watch(store, subscription)
-            {
-                fx.scope(himark::app::AppCommand::Verb, |fx| {
-                    documents::lanes::refetch_watched(store, documents, subscription, fx)
-                });
-            }
-        }));
-        store.put(routes);
     });
 }
 

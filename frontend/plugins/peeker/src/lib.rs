@@ -1633,17 +1633,10 @@ impl View for Peeker {
                         self.cleanup_temps(store, ui, Some(document), fx);
                         ModalRequest::ShowDocument(document)
                     } else {
-                        match self.temp_docs.remove(&location) {
-                            Some(document) => {
-                                self.cleanup_temps(store, ui, Some(document), fx);
-                                ModalRequest::ShowDocument(document)
-                            }
-
-                            None => {
-                                self.cleanup_temps(store, ui, None, fx);
-                                ModalRequest::OpenLocations(vec![location])
-                            }
-                        }
+                        // A preview is a text that was read, not the
+                        // document of the file: the pick opens the file.
+                        self.cleanup_temps(store, ui, None, fx);
+                        ModalRequest::OpenLocations(vec![location])
                     }
                 } else {
                     self.cleanup_temps(store, ui, None, fx);
@@ -1690,6 +1683,9 @@ impl View for Peeker {
             PeekerCommand::BuiltPreview { location, document } => {
                 self.pending_fetch.remove(&location);
 
+                // The preview shows the bytes that were read: it is a
+                // text of its own, registered at no location, so the
+                // file's document is still to be opened.
                 let revision = document.revision();
                 let id = {
                     let documents = self.documents;
@@ -1697,7 +1693,7 @@ impl View for Peeker {
                         store,
                         documents,
                         document,
-                        Some(location.clone()),
+                        None,
                         location.name().to_owned(),
                         revision,
                     )

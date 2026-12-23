@@ -9,6 +9,7 @@ pub mod client;
 pub mod effects;
 pub mod fs;
 pub mod registry;
+pub mod resource_documents;
 pub mod transport;
 pub mod uris;
 pub mod wire;

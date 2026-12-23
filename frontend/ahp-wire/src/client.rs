@@ -380,6 +380,23 @@ pub trait DocumentsClient: Send + Sync + 'static {
         channel: ChannelUri,
     ) -> ClientFuture<Vec<himark_ahp_ext_types::documents::DocumentApplied>>;
 
+    /// Subscribe to the documents channel of the host: the value is
+    /// every document that the host holds
+    /// (docs/ahp/ahp-documents.md §8). A host without the channel
+    /// answers an error.
+    fn subscribe_documents(
+        &self,
+    ) -> ClientFuture<Result<himark_ahp_ext_types::documents::DocumentsState, String>> {
+        Box::pin(std::future::ready(Err(
+            "the host has no documents channel".to_owned()
+        )))
+    }
+
+    /// The next news of the documents channel, in order.
+    fn poll_documents(&self) -> ClientFuture<Vec<DocumentsNews>> {
+        Box::pin(std::future::pending())
+    }
+
     fn dispatch_document(
         &self,
         channel: &ChannelUri,
@@ -403,6 +420,17 @@ pub trait DocumentsClient: Send + Sync + 'static {
     /// connection is dead, which drops it with the connection) — the
     /// caller can order a fresh subscribe strictly AFTER it.
     fn unsubscribe_document(&self, channel: &ChannelUri) -> ClientFuture<()>;
+}
+
+/// What a subscriber of the documents channel hears.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocumentsNews {
+    /// The documents that the host holds now.
+    Value(himark_ahp_ext_types::documents::DocumentsState),
+    /// The link came back after a gap too long to replay: operations
+    /// of every document were missed. A document that the value
+    /// still lists is there, but a replica of it has a hole.
+    Gap,
 }
 
 /// The LSP facet: the raw lsp@1 pass-through, plus the diagnostics

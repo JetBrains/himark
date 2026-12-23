@@ -105,15 +105,6 @@ pub(crate) fn mount_bindings(
     bag
 }
 
-/// Registered FILE ROUTES: where a watch subscription's change
-/// lands (the AHP plugin routes it to the owning session's
-/// documents collection and refetches).
-#[derive(Clone, Default)]
-pub struct FileRoutes(
-    #[allow(clippy::type_complexity)]
-    pub  Vec<Arc<dyn Fn(&mut Store, documents::watch::Subscription, &mut AppFx<'_>) + Send + Sync>>,
-);
-
 /// The seated ORIGIN-BINDINGS resolver: whoever owns richer origins
 /// (the workbench: a window rides the same raw id, and its walk
 /// binds the window and the focused document) answers the walk's
@@ -345,15 +336,6 @@ impl Performer<'_> {
                 self.pending_watch_deaths.push(subscription);
             }
             AppCommand::FileChanged(subscription) => {
-                // The border road: the event names only a
-                // subscription; the registered routes decide where
-                // it lands (the AHP plugin: the owning session's
-                // documents collection, refetched).
-                let routes = store.get::<FileRoutes>().cloned().unwrap_or_default();
-                for route in routes.0.iter() {
-                    route(store, subscription, fx);
-                }
-
                 self.pending_file_events.push(subscription);
             }
             AppCommand::RegisterLanguages(languages) => {

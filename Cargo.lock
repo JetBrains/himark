@@ -318,6 +318,7 @@ dependencies = [
  "serde",
  "serde_json",
  "terminals",
+ "text",
  "tokio",
 ]
 

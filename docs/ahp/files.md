@@ -62,7 +62,7 @@ pub struct DocumentEntity {                 // fields crate-private
     registered: u64,                        // the open-order stamp
     last_opened: u64,                       // the recency stamp
     saved_revision: u64,                    // the document revision last stored
-    save_token: …, watch: …,                // the save lane and the host watch
+    save_token: …,                          // the save lane
 }
 ```
 
@@ -86,6 +86,19 @@ park → fulfill):
 pub struct FetchDocumentEffect { pub location: ResourceLocation }
 // Result = Option<String>   — the text, or None (gone, unreadable)
 // ask-answer: fire-and-forget — every launch runs and lands
+// Reads the bytes of a resource. A document built from them is a text
+// of its own: it is not the document of a file.
+
+pub struct OpenDocumentEffect { pub location: ResourceLocation }
+// Result = Result<OpenedDocumentText, String>
+// Asks the host for the document OF a file (`openDocument`,
+// docs/ahp/ahp-documents.md). `OpenedDocumentText { text, channel }`:
+// `text` is a rope (`Text`), built once by the task that took the
+// channel's snapshot; the document is built from that very rope.
+// `channel` is a guard that keeps the channel that came back until the
+// document is registered at the location; dropped before that, the
+// channel is unsubscribed.
+// No file — an error, and nothing opens.
 
 pub struct StoreDocumentEffect { pub location: ResourceLocation, pub text: String }
 // Result = bool              — stored or not
@@ -124,14 +137,18 @@ picker → Vec<ResourceLocation>
 
 `OpenByLocationEffect`'s handler is the first real user of the
 handler-composition seam (`EffectCaller`, docs/ui/effects.md "Effects calling
-effects"): it CALLS `FetchDocumentEffect` and awaits the text — parking
+effects"): for a file that a host serves it CALLS `OpenDocumentEffect`
+(a resource of another kind — a revision, a synthetic location — is
+read with `FetchDocumentEffect`) and awaits the text — parking
 on the host round trip without blocking the queue — then builds the
 document right there with the Workshop's fonts and theme
 (`document_for`, routed by the location's `extension()`), landing as
 the ordinary `AppCommand::Opened` carrying the location. `Opened`'s arm
 registers the `DocumentEntity` with it and `saved_revision` = the fresh
-revision. A fetch that answers `None` lands a loud no-op (the file is
-gone; nothing to show — a proper error surface is its own arc).
+revision; registration is also the moment the document takes the
+channel that the open prepared (docs/ahp/ahp-documents.md). An open
+that fails, or a fetch that answers `None`, lands a loud no-op (the
+file is gone; nothing to show — a proper error surface is its own arc).
 
 The demo/scratch paths land `Opened` with `location: None` and behave
 like any locationless document.
@@ -223,10 +240,10 @@ ability is asked of the host.
 
 ## Related seams, and what is deliberately absent
 
-- **Watching** — external-change reload lives in `himark::watch`
-  (subscriptions per expanded folder and open document, `FileChanged`
-  landings, refetch); the session-over-AHP variant is
-  docs/ahp/agents-fs.md.
+- **Watching** — an expanded folder subscribes a watch and lists
+  again on `FileChanged` (docs/ahp/agents-fs.md). An open document
+  subscribes none: what its file becomes arrives over its document
+  channel (docs/ahp/ahp-documents.md).
 - **Error surfaces** — fetch/store failures land as loud no-ops;
   proper UI (toasts, conflict banners) is its own arc.
 - **Tree niceties** — there are no file icons, git status badges, or

@@ -997,7 +997,6 @@ impl himark::himark::Shell for WorkbenchFrontend {
             );
             ::workbench::window::Windows::put(store, window, entity);
             if let Some(state) = crate::workspace::session_state(store, window) {
-                documents::lanes::sync_document_watches(store, state.documents(), fx);
                 documents::lanes::sync_stripe_bases(store, state.documents(), ui, fx);
             }
             return true;

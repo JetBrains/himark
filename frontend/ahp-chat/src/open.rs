@@ -14,6 +14,25 @@ pub fn document_for(
     ui: &imba::ui::UiCtx,
     theme: &editor::theme::Theme,
 ) -> editor::document::Document {
+    document_of(
+        languages,
+        name,
+        text::text::Text::from_string_exact(source),
+        store,
+        ui,
+        theme,
+    )
+}
+
+/// `document_for` over a rope that exists already.
+pub fn document_of(
+    languages: &editor::reparse::SyntaxLanguages,
+    name: &str,
+    text: text::text::Text,
+    store: &imba::store::Store,
+    ui: &imba::ui::UiCtx,
+    theme: &editor::theme::Theme,
+) -> editor::document::Document {
     let extension = name.rsplit('.').next().unwrap_or("").to_lowercase();
     // Markdown is just another registered language ("md" is an
     // alias); anything the registry does not know opens as PLAIN
@@ -22,7 +41,6 @@ pub fn document_for(
         known if languages.knows(known) => Some(known),
         _ => None,
     };
-    let text = text::text::Text::from_string_exact(source);
     let mut document = match language {
         Some(language) => {
             editor::document::Document::from_language(text, language, languages, store, ui, theme)
@@ -98,20 +116,39 @@ impl DiffOpenShop {
             documents::diff_views::DiffSideInput::Open(document) => {
                 (documents::diff_views::DiffSide::Open(document), true)
             }
-            documents::diff_views::DiffSideInput::Fetch(location) => {
-                let text = self
-                    .caller
-                    .call(FetchDocumentEffect {
-                        location: location.clone(),
-                    })
-                    .await
-                    .flatten();
+            documents::diff_views::DiffSideInput::Closed(location) => {
+                // The working-copy side of a diff is the file's own
+                // document; a revision or an empty side is a text.
+                let opens = ahp_wire::fs::opens_as_document(&location);
+                let (text, channel) = match opens {
+                    true => match self
+                        .caller
+                        .call(documents::OpenDocumentEffect {
+                            location: location.clone(),
+                        })
+                        .await
+                    {
+                        Some(Ok(opened)) => (Some(opened.text), opened.channel),
+                        Some(Err(_)) | None => (None, None),
+                    },
+                    false => (
+                        self.caller
+                            .call(FetchDocumentEffect {
+                                location: location.clone(),
+                            })
+                            .await
+                            .flatten()
+                            .map(text::text::Text::from_string_exact),
+                        None,
+                    ),
+                };
                 let present = text.is_some();
+                let text = text.unwrap_or_else(|| text::text::Text::from_string_exact(""));
                 let document = self.background_layout.with_ctx(|store, ui| {
-                    document_for(
+                    document_of(
                         &self.languages,
                         location.name(),
-                        text.as_deref().unwrap_or(""),
+                        text,
                         store,
                         ui,
                         &self.background_layout.theme(),
@@ -121,6 +158,7 @@ impl DiffOpenShop {
                     documents::diff_views::DiffSide::Built {
                         location,
                         document: documents::BuiltDocument { document },
+                        channel,
                     },
                     present,
                 )

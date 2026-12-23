@@ -44,7 +44,6 @@ pub struct DocumentId(u64);                     // minted at register(), never r
 pub struct OpenDocuments {
     entries: HashTrieMapSync<DocumentId, OpenDocument>,
     by_location: HashTrieMapSync<ResourceLocation, DocumentId>,  // the dedup index
-    by_watch: HashTrieMapSync<Subscription, VectorSync<DocumentId>>,
     diffs: Diffs,        // tracked diff pairs / stripe bases (docs/editor/diff-stripes.md)
 }
 
@@ -52,41 +51,22 @@ pub struct OpenDocument {                       // fields crate-private — the
     document: Document,                         // record's SHAPE is the registry's
     location: Option<ResourceLocation>,         // business; consumers read through
     title: String,                              // name()/location()/document()/
-    registered: u64,     // open-order stamp       saved_revision()/watch()…
+    registered: u64,     // open-order stamp       saved_revision()…
     last_opened: u64,    // recency stamp
     saved_revision: u64, // the dirty flag's other half
-    baseline: Text,      // the location's content as last known (open/
-                         // save/refetch) — the external-MERGE ancestor:
-                         // a re-fetch three-way merges ours and theirs
-                         // over it (shared hunks once, conflicts keep
-                         // both), so unsaved edits survive external
-                         // changes without duplicating an edit that
-                         // arrived twice (a plain OT transform would —
-                         // it cannot tell a shared insertion from two)
-    refetch_serial: u64, // THE refetch lane (last-LAUNCHED wins): both
-                         // landings present it or drop — otherwise a
-                         // slow fetch of OLD content landing late
-                         // reverts a fresh reload permanently. A
-                         // landing racing a fresher REVISION is not
-                         // dropped: it re-diffs against the new buffer
-                         // under the same serial until it converges
     save_token: …,       // THE save lane (docs/ahp/files.md)
-    watch: …, watch_requested: bool,            // the host watch (docs/ahp/files.md)
-    host_synced: bool,   // a LIVE document channel makes the AHP host
-                         // the reload authority (docs/ahp/ahp-documents.md
-                         // §6): while set, no client watch, no client
-                         // refetch landings — external changes arrive
-                         // as the host's own shared edits; cleared on
-                         // channel death, which re-arms the watch and
-                         // refetches once
     base_requested: bool, // the stripes-base ask ran (docs/editor/diff-stripes.md)
 }
 ```
 
 The entity holds THE document — the single authoritative copy — beside
 the identity record that connects it to the outside world: its
-[`ResourceLocation`] (docs/ahp/files.md), the watch that re-fetches on
-external change, the save lane, the stamps lists sort by. There are no
+[`ResourceLocation`] (docs/ahp/files.md), the save lane, the stamps
+lists sort by. The registry reads no file and watches none: a located
+document stands on a document channel (docs/ahp/ahp-documents.md),
+and what the file becomes arrives as edits of whoever serves the
+channel — the host, or the client itself over a host without the
+Documents extension (§9 there). There are no
 loose documents anywhere else; `register` is the only way a document
 comes to exist in shared state:
 
@@ -107,8 +87,8 @@ identity (`next_scratch_location` — the path tail is the display name,
 survives implicit releases; there is nowhere to re-fetch a scratch
 from, so only the explicit close (`remove_on_close`, cmd-w) may
 release a clean one. SYNTHETIC identities (scratch, demo —
-`ResourceLocation::is_synthetic`) carry no host services: the watch
-sweep skips them, editor-scoped commands skip them by default
+`ResourceLocation::is_synthetic`) carry no host services: no document
+channel is asked for them, editor-scoped commands skip them by default
 (`DynamicEditorCommand::offers_at`), and the change seam stays quiet.
 SAVE is the opt-in exception on hosts with a destination picker:
 `file.save` on a synthetic identity runs
@@ -116,8 +96,7 @@ SAVE-AS — the host's save panel picks a real location
 (`PickSaveEffect`), and the landing RE-POINTS the record
 (`OpenDocuments::set_location`): the buffer and its editors stay, the
 identity changes under them, the recents entry follows
-(`RecentLocations::replace`), the store writes, and the watch sweep
-subscribes the new place. A scratch becomes a file without anyone
+(`RecentLocations::replace`), and the store writes. A scratch becomes a file without anyone
 losing their seat.
 
 The shared `himark::SaveDocument` command is registered with
@@ -126,19 +105,35 @@ its store handler. Web offers Save only for non-synthetic, non-revision-pinned
 locations; no picker is needed to write those files back to their host.
 However launched, a save is one `StoreDocumentEffect` on the entity's
 save lane; the handler routes it — through the document channel's
-`storeDocument` request when the host mirrors the document, the plain
-resource write otherwise (docs/ahp/files.md, Saving) — and the landing
-stamps `saved_revision` and the baseline (`mark_saved`).
+`storeDocument` request when the document stands on a channel, the
+plain resource write when no document stands at the location (the
+target of a Save As) — and the landing stamps `saved_revision`
+(`mark_saved`).
 
-**Membership rule: has a location, lives here.** Everything a surface
-displays registers the moment it is displayed — a real open, a peeker
-preview fetch, a search hit fetched from the workspace, a references-
-panel prefetch, and BOTH sides of a vcs diff (the revision-pinned old
-side registers under its changeset before-ref location,
-`saved_revision` = its build revision, so it is born clean;
-docs/ahp/vcs.md). Registration is
+**Membership rule: what a surface displays, lives here.** Everything a
+surface displays registers the moment it is displayed. WHERE it
+registers follows the intent of whoever made it, and there are two:
+
+- **An open** (`OpenDocumentEffect`) asks for the document OF a file.
+  The host opens it (`openDocument`, docs/ahp/ahp-documents.md) and
+  the document registers at the file's location, standing on the
+  channel that came back: the open from a picker, a link or a pick,
+  a fence embed of a file, the working-copy side of a diff. No file,
+  no document — the open fails.
+- **A fetch** (`FetchDocumentEffect`) reads the bytes of a resource.
+  A document built from them is a text of its own and is never
+  registered at a file's location: a peeker preview registers at no
+  location, a revision-pinned diff side or a stripe base registers at
+  its pinned location (`saved_revision` = its build revision, so it
+  is born clean; docs/ahp/vcs.md), a go-to peek card and a script's
+  `docs.model` register nothing.
+
+`ahp_wire::fs::opens_as_document(location)` is the one rule that tells
+the two apart for a site that is handed a bare location (a diff side,
+an embed): a document-kind location that a host serves is opened,
+anything else is read. Registration is
 also the dedup point: `by_location` answers the existing id, so opening
-— or diffing, or previewing — the same resource twice converges on one
+— or diffing, or embedding — the same resource twice converges on one
 document. The only documents outside the registry are anonymous values
 a view owns outright (a comment card's little markdown document) —
 plain values, nobody else's business.
@@ -177,8 +172,8 @@ OpenDocuments::remove_if_editorless(store, id, fx)
 ```
 
 A document left with NO editors was only ever that view's — it leaves
-whole: the registry entry, the document, and its host watch (the
-unsubscribe rides `fx`). A document anyone else still shows keeps at
+whole: the registry entry and the document; the `closing` hook
+releases its channel. A document anyone else still shows keeps at
 least one editor and stays untouched. **Except a DIRTY one**: unsaved
 edits are never released automatically — a document whose revision is
 past its `saved_revision` stays registered however editorless it ends
@@ -251,7 +246,8 @@ dynamic commands (docs/ahp/lsp.md §3), fires the change seam once per
 revision-moving command (docs/ahp/lsp.md §2), and answers the focus-path
 focused-location ask on the focus chain (reveal-in-tree). Anonymous values — inputs,
 comment cards — gather no location and owe none of it. External
-changes (a watch re-fetch) notify with the registry location directly.
+changes (an edit of the document channel) notify with the registry
+location directly.
 
 The shape rules out whole bug classes by construction: no loose
 document rows means no per-panel `owned` bookkeeping to leak; the

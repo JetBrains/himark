@@ -84,17 +84,13 @@ impl crate::dynamic::DocumentCommand for SaveDocument {
             return;
         }
         if let Some(payload) = payload {
-            let payload = match payload.downcast::<(bool, u64, text::text::Text)>() {
+            let payload = match payload.downcast::<(bool, u64)>() {
                 Ok(landing) => {
-                    let (stored, revision, snapshot) = *landing;
+                    let (stored, revision) = *landing;
                     match stored {
-                        true => crate::OpenDocuments::mark_saved(
-                            store,
-                            documents,
-                            document_id,
-                            revision,
-                            snapshot,
-                        ),
+                        true => {
+                            crate::OpenDocuments::stored(store, documents, document_id, revision)
+                        }
                         false => eprintln!("[himark] store failed for an open document"),
                     }
                     return;
@@ -157,7 +153,6 @@ impl SaveDocument {
         let end = document.text().byte_count().min(u32::MAX as usize) as u32;
         let text = document.text().view().substring(0..end);
 
-        let snapshot = document.text().clone();
         let previous = entity.save_token();
         let token = fx.push(
             AnyEffect::new(StoreDocumentEffect {
@@ -166,9 +161,7 @@ impl SaveDocument {
             })
             .map(move |stored| editor::editor_view::EditorCommand::Dynamic {
                 id: "file.save",
-                payload: Some(editor::dynamic::DynPayload::new((
-                    stored, revision, snapshot,
-                ))),
+                payload: Some(editor::dynamic::DynPayload::new((stored, revision))),
             }),
         );
         if let Some(previous) = previous {

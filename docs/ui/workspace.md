@@ -174,10 +174,12 @@ parity**:
 - **The peeker** merges found rows under the open
   matches — same rendering, no second class. Selecting a found row
   fetches its text ONCE and builds a TEMPORARY document (the app's
-  registered languages route it; never registered in `OpenDocuments`)
+  registered languages route it; registered at NO location — it is
+  the text that was read, not the document of the file)
   that the one preview editor points at, exactly like an open
-  document's preview. Picking it ADOPTS the temp document — registered
-  under its location, shown instantly, no re-fetch; a pick that outran
+  document's preview. Picking it OPENS the file through the ordinary
+  open (`OpenDocumentEffect`, docs/ahp/files.md) and the temp document
+  leaves with the peeker; a pick that outran
   the fetch falls back to `ModalRequest::OpenLocations` (the modal
   mirror of the panel request) and the standard open flow. Closing
   without picking removes every temp document.

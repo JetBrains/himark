@@ -95,7 +95,6 @@ pub fn engine_plugins() -> Vec<Box<dyn himark::plugin::Plugin>> {
         Box::new(hiahp::hicomments::CommentsPlugin),
         Box::new(hiahp::hichanges::ChangesPlugin),
         Box::new(hiahp::save::SavePlugin),
-        Box::new(hiahp::watch::WatchPlugin),
         Box::new(hiahp::lspreload::LspReloadPlugin),
         Box::new(hiahp::hipeek::PeekPlugin),
         Box::new(hiterminal::TerminalPlugin),
@@ -286,6 +285,11 @@ pub fn wire_doors(
     app.register_handler::<documents::FetchDocumentEffect>(fsroute::RouteFetch {
         uris: Arc::clone(&resource_uris),
         directory: Arc::clone(&clients),
+    });
+    app.register_handler::<documents::OpenDocumentEffect>(fsroute::RouteOpen {
+        directory: Arc::clone(&clients),
+        uris: Arc::clone(&resource_uris),
+        channels: Arc::clone(&channels),
     });
     app.register_handler::<documents::FetchResourceBytesEffect>(fsroute::RouteFetchBytes {
         directory: Arc::clone(&clients),

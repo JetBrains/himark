@@ -1297,29 +1297,6 @@ impl Hosts {
         None
     }
 
-    /// Which session rides a watch — the ONE id-less border road:
-    /// file events arrive from the watcher with a subscription and
-    /// nothing else.
-    /// Which documents collection holds a diff view — the cold
-    /// re-mint road for a session row that names only the pair.
-    /// The documents collection riding a watch subscription — the one
-    /// id-less border road (file events arrive with a subscription and
-    /// nothing else), found once, here.
-    pub fn documents_of_watch(
-        store: &Store,
-        subscription: documents::watch::Subscription,
-    ) -> Option<Id<documents::OpenDocuments>> {
-        let hosts = store.get::<Hosts>()?;
-        hosts.entries.values().find_map(|host| {
-            host.rows.values().find_map(|states| {
-                store
-                    .entity(states.documents)
-                    .is_some_and(|documents| documents.rides_watch(subscription))
-                    .then_some(states.documents)
-            })
-        })
-    }
-
     pub fn rekey_local_sessions(&mut self, previous: Option<HostId>, target: HostId) {
         let fs = SessionUri::new(ahp_wire::LOCAL_FS_SESSION);
         let mut sources = vec![HostId::LOCAL];

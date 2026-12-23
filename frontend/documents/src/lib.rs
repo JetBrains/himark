@@ -18,9 +18,47 @@ pub mod sync;
 pub mod text_ext;
 pub mod watch;
 
+/// Read the text of a resource. Whoever builds a document from it
+/// has a text of their own: it is not the document of the resource,
+/// and does not follow it. To have that document, open it
+/// (`OpenDocumentEffect`).
 pub struct FetchDocumentEffect {
     pub location: editor::location::ResourceLocation,
 }
+
+/// Open the document of a resource: ask its host for it
+/// (docs/ahp/ahp-documents.md). The document that is then registered
+/// at the location stands on the host's channel — it follows the
+/// resource and is stored through the host.
+pub struct OpenDocumentEffect {
+    pub location: editor::location::ResourceLocation,
+}
+
+impl std::fmt::Display for OpenDocumentEffect {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "open document /{}", self.location.path().join("/"))
+    }
+}
+
+impl imba::effect::Effect for OpenDocumentEffect {
+    type Result = Result<OpenedDocumentText, String>;
+}
+
+/// The host's text of an opened document: a rope, built where the
+/// answer arrived. Whoever takes it builds the document from this
+/// very rope — no thread makes it a second time.
+pub struct OpenedDocumentText {
+    pub text: text::text::Text,
+
+    /// Keeps the host's channel until the document is registered at
+    /// the location; registering takes it over. Drop it after the
+    /// registration — or instead of it, and the channel is released.
+    /// `None`: a document already stands at the location, and
+    /// whoever registers will find it there.
+    pub channel: Option<ChannelGuard>,
+}
+
+pub type ChannelGuard = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 
 impl std::fmt::Display for FetchDocumentEffect {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -114,25 +152,44 @@ impl OpenDocuments {
         document: DocumentId,
         location: editor::location::ResourceLocation,
     ) {
+        let mut left = None;
         Self::write(store, documents, |documents| {
             let Some(entity) = documents.entries.get(&document) else {
                 return;
             };
             let mut entity = entity.clone();
-            if let Some(old) = entity.watch {
-                documents.unindex_watch(document, old);
-            }
             if let Some(old) = &entity.location {
                 documents.by_location.remove_mut(old);
             }
+            left = entity.location.clone();
             documents.by_location.insert_mut(location.clone(), document);
             entity.location = Some(location);
-            entity.watch = None;
-            entity.watch_requested = false;
             documents.entries.insert_mut(document, entity);
             documents.note_write(document);
             documents.read.count();
         });
+        if let Some(left) = left {
+            for hook in Self::hooks(store, documents) {
+                hook.relocated(store, documents, document, &left);
+            }
+        }
+    }
+
+    /// The store of `document` landed: its text at `revision` is the
+    /// text of its location.
+    pub fn stored(
+        store: &mut Store,
+        documents: imba::store::Id<OpenDocuments>,
+        document: DocumentId,
+        revision: u64,
+    ) {
+        Self::mark_saved(store, documents, document, revision);
+        let Some(location) = Self::location(store, documents, document) else {
+            return;
+        };
+        for hook in Self::hooks(store, documents) {
+            hook.stored(store, documents, document, &location);
+        }
     }
 }
 
@@ -174,24 +231,7 @@ pub enum DocumentsCommand {
     Stored {
         document: DocumentId,
         revision: u64,
-        snapshot: text::text::Text,
         stored: bool,
-    },
-
-    Watched(DocumentId, Option<crate::watch::Subscription>),
-
-    Refetched {
-        document: DocumentId,
-
-        serial: u64,
-        text: Option<String>,
-    },
-
-    RefetchDiffed {
-        document: DocumentId,
-        base_revision: u64,
-        serial: u64,
-        rebase: crate::watch::RefetchRebase,
     },
 
     /// A normalize lane came home: the minimal diff for a tracked
@@ -216,9 +256,6 @@ impl std::fmt::Display for DocumentsCommand {
             DocumentsCommand::BaseFetched { .. } => out.write_str("base fetched"),
             DocumentsCommand::BaseBuilt { .. } => out.write_str("base built"),
             DocumentsCommand::Stored { .. } => out.write_str("document stored"),
-            DocumentsCommand::Watched(..) => out.write_str("watched"),
-            DocumentsCommand::Refetched { .. } => out.write_str("refetched"),
-            DocumentsCommand::RefetchDiffed { .. } => out.write_str("refetch-diffed"),
             DocumentsCommand::Normalized { .. } => out.write_str("diff normalized"),
         }
     }
@@ -327,69 +364,12 @@ impl OpenDocuments {
             DocumentsCommand::Stored {
                 document,
                 revision,
-                snapshot,
                 stored,
             } => match stored {
-                true => self.mark_saved_row(document, revision, snapshot),
+                // The `stored` hooks are a plugin boundary.
+                true => with_row_home!(Self::stored(store, id, document, revision)),
                 false => eprintln!("[documents] store failed for an open document"),
             },
-            DocumentsCommand::Watched(document, subscription) => {
-                // The channel may have gone live while the subscribe
-                // was in flight: mode one holds — the host watches
-                // the file, this subscription is surplus.
-                if self.host_synced_row(document) {
-                    if let Some(subscription) = subscription {
-                        let _ = fx.push(imba::effect::AnyEffect::notification(
-                            crate::watch::UnsubscribeEffect { subscription },
-                        ));
-                    }
-                    return;
-                }
-                self.set_watch_row(document, subscription);
-            }
-            DocumentsCommand::Refetched {
-                document,
-                serial,
-                text,
-            } => {
-                self.apply_refetched_row(store, document, serial, text, fx);
-            }
-            DocumentsCommand::RefetchDiffed {
-                document,
-                base_revision,
-                serial,
-                rebase,
-            } => {
-                let crate::watch::RefetchRebase {
-                    operation,
-                    fetched,
-                    fetched_source,
-                    synced,
-                    ..
-                } = rebase;
-                // The merge EDITS the document (change sinks, repair
-                // tails) — a plugin boundary like any editor perform.
-                let retry = with_row_home!(fx.scope(
-                    move |command| DocumentsCommand::Editor(document, command),
-                    |fx| {
-                        Self::absorb_refetched(
-                            store,
-                            id,
-                            ui,
-                            document,
-                            base_revision,
-                            serial,
-                            &operation,
-                            fetched,
-                            synced,
-                            fx,
-                        )
-                    },
-                ));
-                if retry {
-                    self.rediff_row(store, document, serial, fetched_source, fx);
-                }
-            }
             DocumentsCommand::Normalized {
                 diff,
                 operation,
@@ -465,21 +445,7 @@ pub struct OpenDocument {
 
     pub(crate) saved_revision: u64,
 
-    pub(crate) baseline: text::text::Text,
-
-    pub(crate) refetch_serial: u64,
-
     pub(crate) save_token: Option<imba::effect::CancellationToken>,
-
-    pub(crate) watch: Option<crate::watch::Subscription>,
-
-    pub(crate) watch_requested: bool,
-
-    /// A live document channel makes the HOST the source of truth:
-    /// it reloads the file itself and broadcasts its own edits. While
-    /// set, this client neither watches the file nor absorbs its own
-    /// refetches (docs: agents edit files, clients edit documents).
-    pub(crate) host_synced: bool,
 
     pub(crate) base_requested: bool,
 }
@@ -509,21 +475,6 @@ impl OpenDocument {
         self.document.revision() != self.saved_revision
     }
 
-    pub fn baseline(&self) -> &text::text::Text {
-        &self.baseline
-    }
-
-    pub fn refetch_serial(&self) -> u64 {
-        self.refetch_serial
-    }
-
-    pub fn watch(&self) -> Option<crate::watch::Subscription> {
-        self.watch
-    }
-
-    pub fn watch_requested(&self) -> bool {
-        self.watch_requested
-    }
 
     pub fn base_requested(&self) -> bool {
         self.base_requested
@@ -554,6 +505,27 @@ pub trait DocumentHook: Send + Sync {
         location: Option<&editor::location::ResourceLocation>,
         doc: &Document,
     );
+
+    /// The document left `from`: it is the document of another
+    /// resource now (Save As), and was not stored there yet.
+    fn relocated(
+        &self,
+        _store: &mut imba::store::Store,
+        _documents: imba::store::Id<OpenDocuments>,
+        _document: DocumentId,
+        _from: &editor::location::ResourceLocation,
+    ) {
+    }
+
+    /// The document's text was stored to its location.
+    fn stored(
+        &self,
+        _store: &mut imba::store::Store,
+        _documents: imba::store::Id<OpenDocuments>,
+        _document: DocumentId,
+        _location: &editor::location::ResourceLocation,
+    ) {
+    }
 }
 
 #[derive(Clone, Default)]
@@ -562,7 +534,6 @@ pub struct OpenDocuments {
 
     by_location: rpds::HashTrieMapSync<editor::location::ResourceLocation, DocumentId>,
 
-    by_watch: rpds::HashTrieMapSync<crate::watch::Subscription, rpds::VectorSync<DocumentId>>,
 
     pub(crate) diffs: crate::diffs::Diffs,
 
@@ -676,7 +647,6 @@ impl OpenDocuments {
             self.by_location.insert_mut(location.clone(), id);
         }
         let hook_location = location.clone();
-        let baseline = document.text().clone();
         self.entries.insert_mut(
             id,
             OpenDocument {
@@ -686,12 +656,7 @@ impl OpenDocuments {
                 registered: stamp,
                 last_opened: stamp,
                 saved_revision,
-                baseline,
-                refetch_serial: 0,
                 save_token: None,
-                watch: None,
-                watch_requested: false,
-                host_synced: false,
                 base_requested: false,
             },
         );
@@ -758,49 +723,6 @@ impl OpenDocuments {
         self.entries.contains_key(&document)
     }
 
-    pub fn rides_watch(&self, subscription: crate::watch::Subscription) -> bool {
-        self.by_watch
-            .get(&subscription)
-            .is_some_and(|riders| !riders.is_empty())
-    }
-
-    pub(crate) fn watch_riders(&self, subscription: crate::watch::Subscription) -> Vec<DocumentId> {
-        self.by_watch
-            .get(&subscription)
-            .map(|riders| riders.iter().copied().collect())
-            .unwrap_or_default()
-    }
-
-    fn index_watch(&mut self, document: DocumentId, subscription: crate::watch::Subscription) {
-        let mut riders = self
-            .by_watch
-            .get(&subscription)
-            .cloned()
-            .unwrap_or_default();
-        if !riders.iter().any(|rider| *rider == document) {
-            riders.push_back_mut(document);
-        }
-        self.by_watch.insert_mut(subscription, riders);
-    }
-
-    fn unindex_watch(&mut self, document: DocumentId, subscription: crate::watch::Subscription) {
-        let Some(riders) = self.by_watch.get(&subscription) else {
-            return;
-        };
-        let kept: rpds::VectorSync<DocumentId> = riders
-            .iter()
-            .copied()
-            .filter(|rider| *rider != document)
-            .collect();
-        match kept.is_empty() {
-            true => {
-                self.by_watch.remove_mut(&subscription);
-            }
-            false => {
-                self.by_watch.insert_mut(subscription, kept);
-            }
-        }
-    }
 
     pub fn document(
         store: &Store,
@@ -982,66 +904,6 @@ impl OpenDocuments {
         });
     }
 
-    /// The document channel went live (or died): while live, the
-    /// HOST owns disk reloads and this client must not watch the
-    /// file; on fallback the watch machinery re-arms and a refetch
-    /// resyncs from disk.
-    pub fn set_host_synced<R: 'static>(
-        store: &mut Store,
-        documents: imba::store::Id<OpenDocuments>,
-        document: DocumentId,
-        synced: bool,
-        fx: &mut imba::effect::Effects<'_, R>,
-    ) {
-        let Some(entity) = Self::entity(store, documents, document) else {
-            return;
-        };
-        if entity.host_synced == synced {
-            return;
-        }
-        if synced {
-            if let Some(subscription) = entity.watch {
-                let _ = fx.push(imba::effect::AnyEffect::notification(
-                    crate::watch::UnsubscribeEffect { subscription },
-                ));
-            }
-        }
-        Self::update_entity(store, documents, document, |entity| {
-            entity.host_synced = synced;
-            if synced {
-                entity.watch = None;
-            }
-            // Either way the sweep decides afresh.
-            entity.watch_requested = false;
-        });
-    }
-
-    pub fn host_synced(
-        store: &Store,
-        documents: imba::store::Id<OpenDocuments>,
-        document: DocumentId,
-    ) -> bool {
-        store
-            .entity(documents)
-            .is_some_and(|rows| rows.host_synced_row(document))
-    }
-
-    pub(crate) fn host_synced_row(&self, document: DocumentId) -> bool {
-        self.entries
-            .get(&document)
-            .is_some_and(|entity| entity.host_synced)
-    }
-
-    pub(crate) fn set_watch_requested(
-        store: &mut Store,
-        documents: imba::store::Id<OpenDocuments>,
-        document: DocumentId,
-    ) {
-        Self::update_entity(store, documents, document, |entity| {
-            entity.watch_requested = true
-        });
-    }
-
     pub(crate) fn set_base_requested(
         store: &mut Store,
         documents: imba::store::Id<OpenDocuments>,
@@ -1052,64 +914,20 @@ impl OpenDocuments {
         });
     }
 
-    /// TEST SUPPORT: no production caller outside this crate.
-    #[doc(hidden)]
-    pub fn set_watch(
-        store: &mut Store,
-        documents: imba::store::Id<OpenDocuments>,
-        document: DocumentId,
-        watch: Option<crate::watch::Subscription>,
-    ) {
-        Self::write(store, documents, |documents| {
-            documents.set_watch_row(document, watch)
-        });
-    }
-
-    pub(crate) fn set_watch_row(
-        &mut self,
-        document: DocumentId,
-        watch: Option<crate::watch::Subscription>,
-    ) {
-        let Some(entity) = self.entries.get(&document) else {
-            return;
-        };
-        let mut entity = entity.clone();
-        let old = entity.watch;
-        entity.watch = watch;
-        self.entries.insert_mut(document, entity);
-        self.note_write(document);
-        if old != watch {
-            if let Some(old) = old {
-                self.unindex_watch(document, old);
-            }
-            if let Some(new) = watch {
-                self.index_watch(document, new);
-            }
-        }
-    }
-
     pub fn mark_saved(
         store: &mut Store,
         documents: imba::store::Id<OpenDocuments>,
         document: DocumentId,
         revision: u64,
-        stored: text::text::Text,
     ) {
         Self::update_entity(store, documents, document, |entity| {
             entity.saved_revision = revision;
-            entity.baseline = stored;
         });
     }
 
-    pub(crate) fn mark_saved_row(
-        &mut self,
-        document: DocumentId,
-        revision: u64,
-        stored: text::text::Text,
-    ) {
+    pub(crate) fn mark_saved_row(&mut self, document: DocumentId, revision: u64) {
         self.update_row(document, |entity| {
             entity.saved_revision = revision;
-            entity.baseline = stored;
         });
     }
 
@@ -1148,9 +966,8 @@ impl OpenDocuments {
         }
 
         let revision = document.revision();
-        let stored = document.text().clone();
         Self::put_document(store, documents, document_id, document);
-        Self::mark_saved(store, documents, document_id, revision, stored);
+        Self::mark_saved(store, documents, document_id, revision);
     }
 
     pub fn edit_shared(
@@ -1188,89 +1005,6 @@ impl OpenDocuments {
         }
         Self::put_document(store, documents, document_id, document);
         true
-    }
-
-    /// TEST SUPPORT: no production caller outside this crate.
-    #[doc(hidden)]
-    pub fn stamp_refetch(
-        store: &mut Store,
-        documents: imba::store::Id<OpenDocuments>,
-        document: DocumentId,
-    ) -> u64 {
-        let mut stamped = 0;
-        Self::update_entity(store, documents, document, |entity| {
-            entity.refetch_serial += 1;
-            stamped = entity.refetch_serial;
-        });
-        stamped
-    }
-
-    /// Land a refetch's computed rebase. `true` back means the
-    /// landing raced a fresher revision and the caller must RE-DIFF
-    /// the kept disk text against the new buffer
-    /// (`watch::rediff`, with the rebase's `fetched_source`) —
-    /// dropping it silently would leave the document stale against
-    /// the disk with nothing left to retry (the reload loop must
-    /// converge, not give up).
-    #[must_use]
-    #[doc(hidden)]
-    pub fn absorb_refetched(
-        store: &mut Store,
-        documents: imba::store::Id<OpenDocuments>,
-        ui: &imba::ui::UiCtx,
-        document_id: DocumentId,
-        base_revision: u64,
-        serial: u64,
-        operation: &operation::operation::Operation,
-        fetched: text::text::Text,
-        synced: bool,
-        fx: &mut imba::effect::Effects<'_, editor::editor_view::EditorCommand>,
-    ) -> bool {
-        let Some(entity) = Self::entity(store, documents, document_id) else {
-            return false;
-        };
-        // The channel went live while this landing was in flight: the
-        // HOST owns disk truth now; a client-side merge would fight
-        // its broadcasts.
-        if entity.host_synced || entity.refetch_serial != serial {
-            return false;
-        }
-        let Some(mut document) = Self::document(store, documents, document_id) else {
-            return false;
-        };
-        if document.revision() != base_revision {
-            return true;
-        }
-        let moves = !operation
-            .iter()
-            .all(|op| matches!(op, operation::op::Op::Retain(_)));
-        if moves {
-            let text_before = document.text().clone();
-            let theme = ::editor::env::Themes::of(store);
-            document.edit(operation, store, ui, &theme, fx);
-            if let Some(parsers) = ::editor::env::Parsers::of(store) {
-                document.launch_reparse(parsers, fx);
-            }
-            document.clear_undo_history();
-            if let Some(location) = Self::location(store, documents, document_id) {
-                for sink in ::editor::change_sink::InstalledChangeSink::of(store) {
-                    sink.changed(store, &document, &location, base_revision, &text_before, fx);
-                }
-            }
-        }
-        let revision = document.revision();
-        Self::put_document(store, documents, document_id, document);
-        // `synced` came from the WORKER (the merge target equals the
-        // disk text): the landing brought the buffer exactly to the
-        // disk — a save, whatever the diff route was. Never compare
-        // texts here; this is the UI thread.
-        match synced {
-            true => Self::mark_saved(store, documents, document_id, revision, fetched),
-            false => Self::update_entity(store, documents, document_id, |entity| {
-                entity.baseline = fetched
-            }),
-        }
-        false
     }
 
     pub fn remove_if_editorless<R: 'static>(
@@ -1324,10 +1058,6 @@ impl OpenDocuments {
         {
             return;
         }
-        if let Some(subscription) = entity.watch {
-            fx.notify(crate::watch::UnsubscribeEffect { subscription });
-        }
-
         {
             let mut document = entity.document.clone();
             document.release_enrichment(store);
@@ -1343,13 +1073,10 @@ impl OpenDocuments {
             );
         }
         Self::write(store, documents, |documents| {
-            let (watch, location) = match documents.entries.get(&document) {
-                Some(entity) => (entity.watch, entity.location.clone()),
-                None => (None, None),
-            };
-            if let Some(subscription) = watch {
-                documents.unindex_watch(document, subscription);
-            }
+            let location = documents
+                .entries
+                .get(&document)
+                .and_then(|entity| entity.location.clone());
             if let Some(location) = location {
                 if documents.by_location.get(&location) == Some(&document) {
                     documents.by_location.remove_mut(&location);

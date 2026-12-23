@@ -83,7 +83,7 @@ pub fn open_by_location_effect(
     })
 }
 
-/// A fetched document, landing.
+/// A built document, landing.
 pub struct OpenedDocument {
     /// The collection the open was launched FOR — stamped at the
     /// gesture, so the landing files the document into the session the
@@ -109,13 +109,25 @@ pub struct OpenedDocument {
 /// the stamped collection, run the document lanes, and when the open
 /// was primary hand the seated shell the READY place.
 pub fn opened(origin: ViewBridgeId, document: OpenedDocument) -> AppCommand {
+    opened_on_channel(origin, document, None)
+}
+
+/// The landing of a document that was opened from its host
+/// (`documents::OpenDocumentEffect`): `channel` keeps the host's channel
+/// until the landing has registered the document, which takes it
+/// over.
+pub fn opened_on_channel(
+    origin: ViewBridgeId,
+    document: OpenedDocument,
+    channel: Option<documents::ChannelGuard>,
+) -> AppCommand {
     AppCommand::AtOrigin(
         origin,
-        Arc::new(OpenedLanding(std::sync::Mutex::new(Some(document)))),
+        Arc::new(OpenedLanding(std::sync::Mutex::new(Some((document, channel))))),
     )
 }
 
-struct OpenedLanding(std::sync::Mutex<Option<OpenedDocument>>);
+struct OpenedLanding(std::sync::Mutex<Option<(OpenedDocument, Option<documents::ChannelGuard>)>>);
 
 impl crate::commands::HimarkCommand for OpenedLanding {
     fn id(&self) -> &'static str {
@@ -131,7 +143,9 @@ impl crate::commands::HimarkCommand for OpenedLanding {
         bound: &imba::focus::Bindings,
         fx: &mut AppFx<'_>,
     ) {
-        let Some(opened) = self.0.lock().expect("the opened landing").take() else {
+        // `_channel` lives to the end of the landing: past the
+        // registration, or past the return that skips it.
+        let Some((opened, _channel)) = self.0.lock().expect("the opened landing").take() else {
             eprintln!("[opening] an opened landing was already spent — dropped");
             return;
         };
@@ -161,9 +175,6 @@ impl crate::commands::HimarkCommand for OpenedLanding {
             ),
         };
 
-        fx.scope(AppCommand::Verb, |fx| {
-            documents::lanes::sync_document_watches(store, documents, fx)
-        });
         fx.scope(AppCommand::Verb, |fx| {
             documents::lanes::sync_stripe_bases(store, documents, ui, fx)
         });

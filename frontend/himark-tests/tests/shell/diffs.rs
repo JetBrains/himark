@@ -89,10 +89,12 @@ fn prepared_pair(
         old: documents::diff_views::DiffSide::Built {
             location: old_location,
             document: documents::BuiltDocument { document: old },
+            channel: None,
         },
         new: documents::diff_views::DiffSide::Built {
             location: new_location,
             document: documents::BuiltDocument { document: new },
+            channel: None,
         },
         width,
         failed: false,

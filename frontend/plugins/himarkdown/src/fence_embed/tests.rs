@@ -60,16 +60,24 @@ fn resolve_walks_relative_against_the_base_dir() {
     assert_eq!(here.path(), ["repo", "notes", "x.rs"]);
 }
 
+/// A host that has one file: an embed of a file opens it.
 fn fetch_caller(path: Vec<String>, content: &'static str) -> imba::effect::EffectCaller {
     imba::effect::EffectCaller::new(std::sync::Arc::new(move |type_id, payload| {
-        if type_id != std::any::TypeId::of::<FetchDocumentEffect>() {
+        if type_id != std::any::TypeId::of::<documents::OpenDocumentEffect>() {
             return None;
         }
         let effect = payload
-            .downcast::<FetchDocumentEffect>()
-            .expect("the fetch effect");
-        let answer: Option<String> =
-            (effect.location.path() == path.as_slice()).then(|| content.to_owned());
+            .downcast::<documents::OpenDocumentEffect>()
+            .expect("the open effect");
+        let answer: Result<documents::OpenedDocumentText, String> =
+            if effect.location.path() == path.as_slice() {
+                Ok(documents::OpenedDocumentText {
+                    text: text::text::Text::from_string_exact(content),
+                    channel: None,
+                })
+            } else {
+                Err("no such file".to_owned())
+            };
         Some(Box::pin(std::future::ready(
             Box::new(answer) as Box<dyn std::any::Any + Send + Sync>
         )))
@@ -182,12 +190,16 @@ fn an_addressed_fence_embeds_the_registered_file() {
     );
 }
 
-/// A fetch that answers every location: whatever asks, embeds.
+/// A host that opens every location: whatever asks, embeds.
 fn any_file_caller(content: &'static str) -> imba::effect::EffectCaller {
     imba::effect::EffectCaller::new(std::sync::Arc::new(move |type_id, _payload| {
-        (type_id == std::any::TypeId::of::<FetchDocumentEffect>()).then(|| {
+        (type_id == std::any::TypeId::of::<documents::OpenDocumentEffect>()).then(|| {
+            let answer: Result<documents::OpenedDocumentText, String> = Ok(documents::OpenedDocumentText {
+                text: text::text::Text::from_string_exact(content),
+                channel: None,
+            });
             Box::pin(std::future::ready(
-                Box::new(Some(content.to_owned())) as Box<dyn std::any::Any + Send + Sync>
+                Box::new(answer) as Box<dyn std::any::Any + Send + Sync>
             )) as _
         })
     }))

@@ -127,6 +127,12 @@ pub fn client_of(
     client_of_authority(directory, location.authority().as_str())
 }
 
+/// Whether the location names a file that a host keeps as a document:
+/// such a location is opened (`openDocument`), any other is read.
+pub fn opens_as_document(location: &ResourceLocation) -> bool {
+    served(location) && location.kind().is_document()
+}
+
 pub fn served(location: &ResourceLocation) -> bool {
     let authority = location.authority().as_str();
     crate::client::scoped(authority) || authority == LOCAL_AUTHORITY

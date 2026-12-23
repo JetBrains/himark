@@ -281,12 +281,10 @@ fn a_reader_lists_by_index_and_counts_the_writes_it_can_tell() {
 
     // What no reader can tell is not counted.
     OpenDocuments::touch(&mut store, documents, b);
-    OpenDocuments::set_watch(&mut store, documents, b, None);
     assert_eq!(OpenDocuments::read_revision(&store), opened);
 
     // A save is: `dirty` reads from the saved revision.
-    let stored = plain_document("b").text().clone();
-    OpenDocuments::mark_saved(&mut store, documents, b, 7, stored);
+    OpenDocuments::mark_saved(&mut store, documents, b, 7);
     assert_eq!(OpenDocuments::read_revision(&store), opened + 1);
 
     // A close hands its place to the document registered last.

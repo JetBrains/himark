@@ -165,7 +165,6 @@ pub(crate) fn register_builtins(
     handlers.register::<hikit::list_keyboard::AnnounceSelect>(
         hikit::list_keyboard::AnnounceSelectHandler,
     );
-    handlers.register::<documents::watch::RefetchDiffEffect>(documents::watch::RefetchDiffHandler);
 }
 
 #[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]

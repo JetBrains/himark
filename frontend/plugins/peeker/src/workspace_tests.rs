@@ -161,7 +161,7 @@ fn settle(
 }
 
 #[test]
-fn found_documents_preview_and_adopt_on_pick() {
+fn found_documents_preview_and_open_on_pick() {
     let fetches = Arc::new(AtomicUsize::new(0));
     let (mut app, arriving, runner) = boot(&fetches);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
@@ -209,40 +209,28 @@ fn found_documents_preview_and_adopt_on_pick() {
     ));
     app.draw_window(app.sole_window(), &surface.canvas());
     assert!(labels(&app).is_none(), "picking closes the peeker");
-    assert_eq!(
-        fetches.load(Ordering::SeqCst),
-        1,
-        "adoption re-fetches nothing"
-    );
+    settle(&mut app, &arriving, &runner);
+    app.draw_window(app.sole_window(), &surface.canvas());
     assert_eq!(
         app.focused_document_text().as_deref(),
-        Some("workspace notes body"),
-        "the adopted document took the pane"
+        Some("fallback body"),
+        "the pick opened the file through the standard flow, not the text that was read"
     );
-    let adopted = documents::OpenDocuments::list(app.store(), app.sole_documents())
+    let at_file: Vec<_> = documents::OpenDocuments::list(app.store(), app.sole_documents())
         .into_iter()
-        .find(|(_, entity)| entity.name() == "notes.md")
-        .expect("the adopted document is listed");
+        .filter(|(_, entity)| entity.name() == "notes.md")
+        .collect();
+    assert_eq!(at_file.len(), 1, "the preview left; the opened document stands");
     assert_eq!(
-        adopted.1.location().cloned(),
+        at_file[0].1.location().cloned(),
         Some(doc_location("notes.md"))
     );
     assert_eq!(
         documents::OpenDocuments::list(app.store(), app.sole_documents()).len(),
         baseline_docs + 1,
-        "the temp became THE document; the displaced scratch is spared"
+        "the preview was never the document of the file; the displaced scratch is spared"
     );
 
-    settle(&mut app, &arriving, &runner);
-    let adopted = documents::OpenDocuments::list(app.store(), app.sole_documents())
-        .into_iter()
-        .find(|(_, entity)| entity.name() == "notes.md")
-        .expect("still listed");
-    assert_eq!(
-        adopted.1.watch(),
-        Some(documents::watch::Subscription(7)),
-        "the adopted document watches its file"
-    );
 }
 
 #[test]

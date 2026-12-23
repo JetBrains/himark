@@ -28,15 +28,51 @@ impl EffectHandler<FetchDocumentEffect> for RouteFetch {
                 .await;
         }
         let client = client_of(&self.directory, &effect.location)?;
-        // NO channel side effects here: document channels ride
-        // REGISTRATION (`DocsyncHook::opened`), never bare fetches —
-        // a fetch for a not-yet-registered document (a diff side
-        // being built) must not open a channel that adoption then
-        // orphans (the 2026-09-15 double-subscription).
+        // A read, nothing more: the host is not asked for a document
+        // (`RouteOpen` does that).
         client
             .resources
             .resource_read(self.uris.uri_of(&effect.location))
             .await
+    }
+}
+
+pub struct RouteOpen {
+    pub directory: Arc<ClientDirectory>,
+    pub uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
+    pub channels: Arc<ahp_docsync::DocumentChannels>,
+}
+
+impl EffectHandler<documents::OpenDocumentEffect> for RouteOpen {
+    async fn handle(
+        &self,
+        effect: documents::OpenDocumentEffect,
+    ) -> Result<documents::OpenedDocumentText, String> {
+        let location = effect.location;
+        let name = || format!("/{}", location.path().join("/"));
+        let client = client_of(&self.directory, &location)
+            .ok_or_else(|| format!("no host has the document {}", name()))?;
+        match self
+            .channels
+            .open(location.clone(), Arc::clone(&client.documents))
+            .await?
+        {
+            Some((text, channel)) => Ok(documents::OpenedDocumentText {
+                text,
+                channel: Some(channel),
+            }),
+            // A document stands at the location already; whoever
+            // registers will find it, and this text is not used.
+            None => client
+                .resources
+                .resource_read(self.uris.uri_of(&location))
+                .await
+                .map(|text| documents::OpenedDocumentText {
+                    text: text::text::Text::from_string_exact(&text),
+                    channel: None,
+                })
+                .ok_or_else(|| format!("cannot read {}", name())),
+        }
     }
 }
 
@@ -98,15 +134,16 @@ pub struct RouteStore {
 
 impl EffectHandler<StoreDocumentEffect> for RouteStore {
     async fn handle(&self, effect: StoreDocumentEffect) -> bool {
-        // Mode one: the host mirrors this document — the mirror is
-        // the source of truth, so the save flows through the channel,
-        // ordered behind this client's edits, and the host dumps its
-        // own text. Writing the resource raw here would look like a
-        // foreign edit to the mirror's watcher.
+        // A document that stands on a channel is stored through it,
+        // ordered behind this client's edits: whoever serves the
+        // channel writes its own text. Writing the resource here
+        // would look like a foreign edit to the mirror's watcher.
         if let Some(handle) = self.channels.store_handle(&effect.location).await {
             return handle.store(self.uris.uri_of(&effect.location)).await;
         }
-        // Mode two: no document channel — the resource is the truth.
+        // No document stands at this location (the target of a Save
+        // As, a location that is not a document's): the text is
+        // written to the resource.
         let Some(client) = client_of(&self.directory, &effect.location) else {
             return false;
         };

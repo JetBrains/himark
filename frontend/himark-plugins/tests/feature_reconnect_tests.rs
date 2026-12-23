@@ -154,102 +154,64 @@ fn drive<T>(mut future: ahp_wire::client::ClientFuture<T>) -> T {
 
 // ─── the documents (docsync) ─────────────────────────────────────────────
 
-/// The reborn host never saw the document mirror: its channel comes
-/// back in the reconnect's `missing` list. The standing poll — the
-/// docsync lane's one ear — must ANSWER (so the lane can re-open),
-/// not park forever on a feed nobody will fill. The frozen poll is
-/// the file-tree watch bug one layer up.
+/// The reborn host never saw the document. The client learns it from
+/// the documents channel (docs/ahp/ahp-documents.md §8): after the
+/// reconnect its standing poll answers either a gap, or a value of
+/// another host life that lists no such document. The holder of the
+/// document then opens it again — the next test.
 #[test]
-#[ignore = "RED BY DESIGN: the resume's missing list drops the feed silently and the poll waits forever — unignore with the frozen-channel fix"]
-fn a_document_poll_hears_the_restart_instead_of_freezing() {
+fn the_documents_poll_tells_that_the_reborn_host_lost_the_document() {
+    use ahp_wire::client::DocumentsNews;
+
     let mut bench = bench();
     block_on(bench.a.connect()).expect("connected");
     std::fs::write(bench.dir.path().join("shared.md"), "shared\n").expect("the file");
     let uri = bench.file_uri("shared.md");
+    let before = block_on(bench.a.subscribe_documents()).expect("the documents channel");
     let opened = block_on(bench.a.open_document(Some(uri), None)).expect("opened");
-    let channel = ChannelUri::new(opened.document);
-    block_on(bench.a.subscribe_document(channel.clone())).expect("subscribed");
+    let channel = ChannelUri::new(opened.document.clone());
+    block_on(bench.a.subscribe_document(channel)).expect("subscribed");
 
     let polls = {
         let a = Arc::clone(&bench.a);
-        let channel = channel.clone();
-        poll_loop(move || a.poll_document(channel.clone()))
+        poll_loop(move || a.poll_documents())
     };
-    // The poll is parked on the live feed before the host dies.
-    std::thread::sleep(Duration::from_millis(200));
-
-    bench.restart();
-    // Something asks, the wire reconnects, the reborn host answers
-    // the resume.
-    block_on(bench.a.connect()).expect("reconnected");
-
-    // THE LAW, half one: the poll must resolve — any answer at all —
-    // when its connection dies. A lane that never hears never re-opens.
-    assert!(
-        polls.recv_timeout(TEN).is_ok(),
-        "the document poll is FROZEN across the restart"
-    );
-
-    // THE LAW, half two: the re-armed poll is LIVE, not a black
-    // hole. The disk survived, the resume re-subscribed the channel
-    // on the reborn host — so an edit dispatched by a second client
-    // must reach the standing poll loop.
-    let b = Arc::new(WireHost::at(
-        ahp_wire::wire::test_runtime(),
-        himark_plugins::test_connector(),
-        bench.url(),
-    ));
-    block_on(b.connect()).expect("b connected");
-    let reopened =
-        block_on(b.open_document(Some(bench.file_uri("shared.md")), None)).expect("b reopened");
-    assert_eq!(
-        ChannelUri::new(reopened.document.clone()),
-        channel,
-        "one document, one channel — the mint is stable across the restart"
-    );
-    let snapshot = block_on(b.subscribe_document(channel.clone())).expect("b subscribed");
-    let before = text::text::Text::from_string_exact(&snapshot.text);
-    let mut builder = operation::builder::OperationBuilder::new();
-    builder.push_insert("fresh ".to_owned());
-    builder.push_retain(before.byte_count() as u32);
-    b.dispatch_document(
-        &channel,
-        himark_ahp_ext_types::documents::DocumentApplied {
-            base: snapshot.version,
-            operation: ahp_docsync::codec::wire_operation(&before, &builder.finish()),
-            id: himark_ahp_ext_types::documents::Uid(42),
-            origin: None,
-        },
-    );
-    // The edit APPLIED: b's own poll hears its echo — so whatever a
-    // misses below, it is a's standing feed that is dead, not the
-    // edit, not the host.
-    let echoed = ahp_wire::wire::test_runtime().block_on({
-        let b = Arc::clone(&b);
-        let channel = channel.clone();
-        async move {
-            tokio::time::timeout(TEN, async move {
-                loop {
-                    if !b.poll_document(channel.clone()).await.is_empty() {
-                        return;
+    let next = |polls: &std::sync::mpsc::Receiver<Vec<DocumentsNews>>, what: &str| {
+        let deadline = Instant::now() + TEN;
+        loop {
+            match polls.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(batch) => {
+                    if let Some(news) = batch.into_iter().last() {
+                        return news;
                     }
                 }
-            })
-            .await
+                Err(_) => panic!("{what}"),
+            }
         }
-    });
-    assert!(echoed.is_ok(), "b's edit never applied on the reborn host");
+    };
+    match next(&polls, "the opened document was never announced") {
+        DocumentsNews::Value(value) => {
+            assert_eq!(value.host, before.host, "one life of the host");
+            assert!(
+                value
+                    .documents
+                    .iter()
+                    .any(|row| row.document == opened.document),
+                "the opened document is listed"
+            );
+        }
+        DocumentsNews::Gap => panic!("no reconnect happened yet"),
+    }
 
-    let deadline = Instant::now() + TEN;
-    loop {
-        match polls.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(batch) if !batch.is_empty() => break,
-            Ok(_) => continue,
-            Err(_) => panic!(
-                "the re-armed document poll never saw b's edit — the \
-                 channel on the reborn host is a black hole for the \
-                 client that held it across the restart"
-            ),
+    bench.restart();
+    // Something asks, the wire reconnects, the reborn host answers.
+    block_on(bench.a.connect()).expect("reconnected");
+
+    match next(&polls, "the documents poll is silent across the restart") {
+        DocumentsNews::Gap => {}
+        DocumentsNews::Value(value) => {
+            assert_ne!(value.host, before.host, "another life of the host");
+            assert!(value.documents.is_empty(), "the reborn host holds nothing");
         }
     }
 }

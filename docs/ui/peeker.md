@@ -124,8 +124,9 @@ The DEFAULT rows are the RECENT PLACES (`RecentLocations`,
 [navigation.md](navigation.md)), not the open documents — recency is remembered
 separately from keeping documents around. Every location row resolves
 one way: an open document previews and picks through the registry; a
-released or never-opened one fetches (registered at display, adopted
-on pick). Workspace finds list below, deduplicated against the
+released or never-opened one fetches: the preview is the text that
+was read, registered at no location, and the pick opens the file
+through the ordinary open. Workspace finds list below, deduplicated against the
 recents. Scratches carry scratch:// identities ([documents.md](../editor/documents.md)) —
 they list and recur like any open, live through displacement, and die
 only to cmd-w.

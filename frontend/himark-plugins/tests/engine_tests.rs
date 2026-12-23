@@ -297,6 +297,12 @@ fn hosted_engine_with_language_servers(
 /// same state dir, the standing connection cut — what a crash or an
 /// update does to a live workbench. The engine's wire reconnects to
 /// the reborn host on its next ask.
+/// Whether the open document stands on a document channel now.
+fn on_channel(engine: &HimarkEngine, document: documents::DocumentId) -> bool {
+    documents::OpenDocuments::location(engine.store(), engine.sole_documents(), document)
+        .is_some_and(|location| ahp_docsync::SyncClients::live(engine.store(), &location))
+}
+
 fn restart_backend(
     fs: &HostedFs,
     probe: &common::probe::Probe,
@@ -321,6 +327,15 @@ fn hosted_engine_probed(
     language_servers: Vec<agent_host::server::LanguageServer>,
     probe: Option<Arc<common::probe::Probe>>,
 ) -> (Hosted, HimarkEngine, himark::bridge::ViewBridgeId, HostedFs) {
+    hosted_engine_configured(language_servers, probe, |_| {})
+}
+
+/// `configure` changes the configuration that the host is built from.
+fn hosted_engine_configured(
+    language_servers: Vec<agent_host::server::LanguageServer>,
+    probe: Option<Arc<common::probe::Probe>>,
+    configure: impl FnOnce(&mut agent_host::server::HostConfig),
+) -> (Hosted, HimarkEngine, himark::bridge::ViewBridgeId, HostedFs) {
     let host = HOSTED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -331,7 +346,7 @@ fn hosted_engine_probed(
 
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
-    let config = agent_host::server::HostConfig {
+    let mut config = agent_host::server::HostConfig {
         abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
         documents: true,
         agents: Vec::new(),
@@ -346,6 +361,7 @@ fn hosted_engine_probed(
         ceh: None,
         language_servers,
     };
+    configure(&mut config);
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -2483,10 +2499,7 @@ fn external_edits_reach_documents_through_the_channel() {
                     .is_some_and(|location| !documents::is_synthetic(location))
             })
             .is_some_and(|(id, entity)| {
-                // Mode one against the real host: the channel is the
-                // reload road; the client holds NO file watch.
-                documents::OpenDocuments::host_synced(engine.store(), engine.sole_documents(), id)
-                    && entity.watch().is_none()
+                on_channel(engine, id)
             })
     });
 
@@ -2535,10 +2548,7 @@ fn an_external_edit_merges_into_unsaved_typing() {
                     .is_some_and(|location| !documents::is_synthetic(location))
             })
             .is_some_and(|(id, entity)| {
-                // Mode one against the real host: the channel is the
-                // reload road; the client holds NO file watch.
-                documents::OpenDocuments::host_synced(engine.store(), engine.sole_documents(), id)
-                    && entity.watch().is_none()
+                on_channel(engine, id)
             })
     });
 
@@ -3099,6 +3109,64 @@ fn saving_a_scratch_runs_save_as_and_re_points() {
             .contains(&picked),
         "the recents follow the re-point"
     );
+}
+
+/// A scratch saved over a file that exists: the scratch's text wins
+/// (nothing of the old file is loaded into it), and from the store on
+/// the document is the document of that file — it stands on a channel
+/// and follows what others write.
+#[test]
+fn a_scratch_saved_over_a_file_becomes_the_document_of_that_file() {
+    let (_host, mut engine, window, fs) = hosted_engine();
+    fs.write(&["notes", "kept.md"], "the old file\nwith two lines\n");
+
+    assert!(engine.text_input(window, "hello scratch"));
+    assert!(engine.perform_command_at(Some(window), "file.save"));
+    settle(&mut engine);
+    let (request, _) = save_pick_request(&mut engine, &_host.seat);
+    let picked = fs.doc(&["notes", "kept.md"]);
+    assert!(engine.host_picked_folder(request, Some(picked.clone())));
+
+    let kept = |engine: &HimarkEngine| {
+        documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+            .into_iter()
+            .find(|(_, entity)| entity.location() == Some(&picked))
+            .map(|(id, _)| id)
+    };
+    let text_of = |engine: &HimarkEngine, id| {
+        documents::OpenDocuments::document_ref(engine.store(), engine.sole_documents(), id).map(
+            |document| {
+                let mut view = document.text().view();
+                let end = view.byte_count().min(u32::MAX as usize) as u32;
+                view.substring(0..end)
+            },
+        )
+    };
+    settle_until(&mut engine, "the stored scratch took a channel", |engine| {
+        fs.read(&["notes", "kept.md"]).as_deref() == Some("hello scratch")
+            && kept(engine).is_some_and(|id| on_channel(engine, id))
+    });
+    let id = kept(&engine).expect("the re-pointed document");
+    assert_eq!(
+        text_of(&engine, id).as_deref(),
+        Some("hello scratch"),
+        "nothing of the file that was there came into the document"
+    );
+    let entity = documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+        .into_iter()
+        .find(|(entry, _)| *entry == id)
+        .map(|(_, entity)| entity)
+        .expect("listed");
+    assert_eq!(
+        entity.saved_revision(),
+        entity.document().revision(),
+        "taking the channel left the document saved"
+    );
+
+    fs.write(&["notes", "kept.md"], "hello scratch\nand an agent\n");
+    settle_until(&mut engine, "the file's change arrived", |engine| {
+        text_of(engine, id).as_deref() == Some("hello scratch\nand an agent\n")
+    });
 }
 
 #[test]
@@ -8026,11 +8094,7 @@ fn a_hosted_documents_disk_change_arrives_through_the_channel() {
             .into_iter()
             .any(|(id, entity)| {
                 entity.name() == "agent.md"
-                    && documents::OpenDocuments::host_synced(
-                        engine.store(),
-                        engine.sole_documents(),
-                        id,
-                    )
+                    && on_channel(engine, id)
             })
     });
     let document_id = documents::OpenDocuments::list(engine.store(), engine.sole_documents())
@@ -8038,14 +8102,6 @@ fn a_hosted_documents_disk_change_arrives_through_the_channel() {
         .find(|(_, entity)| entity.name() == "agent.md")
         .map(|(id, _)| id)
         .expect("the open");
-    assert_eq!(
-        documents::OpenDocuments::entity(engine.store(), engine.sole_documents(), document_id)
-            .expect("registered")
-            .watch(),
-        None,
-        "no client-side file watch in mode one"
-    );
-
     // The agent writes the file behind everyone's back.
     fs.write(&["agent.md"], "alpha\nAGENT\nbeta\n");
 
@@ -8079,11 +8135,7 @@ fn repeated_external_saves_land_exactly_once_each() {
             .into_iter()
             .any(|(id, entity)| {
                 entity.name() == "emacs.md"
-                    && documents::OpenDocuments::host_synced(
-                        engine.store(),
-                        engine.sole_documents(),
-                        id,
-                    )
+                    && on_channel(engine, id)
             })
     });
     let document_id = documents::OpenDocuments::list(engine.store(), engine.sole_documents())
@@ -8170,11 +8222,7 @@ fn a_reopened_document_types_exactly_once() {
             .into_iter()
             .find(|(id, entity)| {
                 entity.name() == "cycle.md"
-                    && documents::OpenDocuments::host_synced(
-                        engine.store(),
-                        engine.sole_documents(),
-                        *id,
-                    )
+                    && on_channel(engine, *id)
             })
             .map(|(id, _)| id)
     };
@@ -8320,11 +8368,7 @@ fn a_diff_opened_before_the_editor_does_not_double_reloads() {
             .into_iter()
             .any(|(id, entity)| {
                 entity.name() == "live.md"
-                    && documents::OpenDocuments::host_synced(
-                        engine.store(),
-                        engine.sole_documents(),
-                        id,
-                    )
+                    && on_channel(engine, id)
             })
     });
 
@@ -9096,7 +9140,7 @@ fn published_diagnostics_squiggle_the_open_document() {
     settle_until(&mut engine, "the document synced to the host", |engine| {
         documents::OpenDocuments::by_location(engine.store(), engine.sole_documents(), &file)
             .is_some_and(|id| {
-                documents::OpenDocuments::host_synced(engine.store(), engine.sole_documents(), id)
+                on_channel(engine, id)
             })
     });
     assert!(engine.text_input(window, "x"));
@@ -10266,6 +10310,285 @@ fn squiggles_follow_the_language_server_across_a_host_restart() {
         "the post-restart edit grows a squiggle from the reborn server",
         |engine| squiggles(engine) > 0,
     );
+}
+
+/// The host lost a document that this client holds (a restart here;
+/// a long disconnect does the same). The open document must hear it
+/// and follow its file again — a text that no channel feeds stays
+/// as it was while the file changes (2026-12-22).
+#[test]
+fn an_open_document_follows_its_file_after_the_host_lost_it() {
+    let probe = Arc::new(common::probe::Probe::default());
+    let (_host, mut engine, window, fs) =
+        hosted_engine_probed(Vec::new(), Some(Arc::clone(&probe)));
+    open_picked(
+        &mut engine,
+        &_host.seat,
+        window,
+        &fs,
+        &["watched.md"],
+        "alpha\n",
+    );
+    let synced = |engine: &HimarkEngine| {
+        documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+            .into_iter()
+            .find(|entity| {
+                entity
+                    .1
+                    .location()
+                    .is_some_and(|location| !documents::is_synthetic(location))
+            })
+            .is_some_and(|(id, _)| {
+                on_channel(engine, id)
+            })
+    };
+    settle_until(&mut engine, "the document channel went live", |engine| {
+        synced(engine)
+    });
+
+    restart_backend(&fs, &probe, 1, Vec::new());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut round = 0;
+    loop {
+        round += 1;
+        fs.write(&["watched.md"], &format!("alpha\nAFTER {round}\n"));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        let showing = engine
+            .substring(
+                window,
+                HimarkRange {
+                    start: 0,
+                    length: u32::MAX,
+                },
+            )
+            .is_some_and(|text| text.contains("AFTER"));
+        if showing {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the document stayed at its old text while the file changed"
+        );
+    }
+
+    // Restored: the document asked the reborn host for a channel
+    // again, and the host feeds it as before.
+    settle_until(&mut engine, "the document attached to the reborn host", |engine| {
+        synced(engine)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        fs.write(&["watched.md"], "alpha\nATTACHED AGAIN\n");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        let showing = engine
+            .substring(
+                window,
+                HimarkRange {
+                    start: 0,
+                    length: u32::MAX,
+                },
+            )
+            .is_some_and(|text| text.contains("ATTACHED AGAIN"));
+        if showing {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the restored document does not follow its file"
+        );
+    }
+    assert!(synced(&engine), "the host feeds the restored document");
+}
+
+/// A host without the Documents extension: the client serves the
+/// document itself over reading, watching and writing the resource,
+/// and the open document cannot tell. It follows its file, merges
+/// the file's change into unsaved typing, and saves.
+#[test]
+fn a_host_without_documents_is_served_by_the_client() {
+    let (_host, mut engine, window, fs) =
+        hosted_engine_configured(Vec::new(), None, |config| config.documents = false);
+    open_picked(
+        &mut engine,
+        &_host.seat,
+        window,
+        &fs,
+        &["plain.md"],
+        "alpha\nbeta\n",
+    );
+    let entity = |engine: &HimarkEngine| {
+        documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+            .into_iter()
+            .find(|(_, entity)| entity.name() == "plain.md")
+    };
+    let text = |engine: &mut HimarkEngine| {
+        engine
+            .substring(
+                window,
+                HimarkRange {
+                    start: 0,
+                    length: u32::MAX,
+                },
+            )
+            .unwrap_or_default()
+    };
+    settle_until(&mut engine, "the document has a channel", |engine| {
+        entity(engine).is_some_and(|(id, entity)| {
+            on_channel(engine, id)
+        })
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        fs.write(&["plain.md"], "alpha\nbeta\ngamma\n");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        if text(&mut engine).contains("gamma") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the document does not follow its file"
+        );
+    }
+
+    assert!(workbench_shell::test_driver::type_text(
+        &mut engine,
+        "MINE "
+    ));
+    settle(&mut engine);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        fs.write(&["plain.md"], "alpha\nbeta\nEXTERNAL\n");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        let showing = text(&mut engine);
+        if showing.contains("MINE") && showing.contains("EXTERNAL") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the file's change never merged into the unsaved typing: {showing:?}"
+        );
+    }
+
+    assert!(engine.perform_command_at(Some(window), "file.save"));
+    settle_until(&mut engine, "the save landed on disk", |engine| {
+        fs.read(&["plain.md"])
+            .is_some_and(|stored| stored.contains("MINE") && stored.contains("EXTERNAL"))
+            && entity(engine).is_some_and(|(_, entity)| !entity.modified())
+    });
+}
+
+/// A document with unsaved typing, lost by the host: it asks the
+/// reborn host for a document again at once. The host's text — the
+/// file as it is now — becomes the confirmed text, and the typing
+/// since the last save goes to the host on top of it, still unsaved.
+#[test]
+fn unsaved_typing_survives_the_host_losing_the_document() {
+    let probe = Arc::new(common::probe::Probe::default());
+    let (_host, mut engine, window, fs) =
+        hosted_engine_probed(Vec::new(), Some(Arc::clone(&probe)));
+    open_picked(
+        &mut engine,
+        &_host.seat,
+        window,
+        &fs,
+        &["typed.md"],
+        "alpha\nbeta\n",
+    );
+    let synced = |engine: &HimarkEngine| {
+        documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+            .into_iter()
+            .find(|(_, entity)| entity.name() == "typed.md")
+            .is_some_and(|(id, _)| {
+                on_channel(engine, id)
+            })
+    };
+    let text = |engine: &mut HimarkEngine| {
+        engine
+            .substring(
+                window,
+                HimarkRange {
+                    start: 0,
+                    length: u32::MAX,
+                },
+            )
+            .unwrap_or_default()
+    };
+    settle_until(&mut engine, "the document channel went live", |engine| {
+        synced(engine)
+    });
+
+    assert!(workbench_shell::test_driver::type_text(
+        &mut engine,
+        "MINE "
+    ));
+    settle(&mut engine);
+
+    restart_backend(&fs, &probe, 1, Vec::new());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        fs.write(&["typed.md"], "alpha\nEXTERNAL\n");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        let showing = text(&mut engine);
+        if showing.contains("MINE") && showing.contains("EXTERNAL") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the file's change never merged into the unsaved typing: {showing:?}"
+        );
+    }
+    assert!(
+        synced(&engine),
+        "the document is the host's again, unsaved typing and all"
+    );
+    assert!(
+        fs.read(&["typed.md"])
+            .is_some_and(|stored| !stored.contains("MINE")),
+        "the typing is still unsaved"
+    );
+    let (_, entity) = documents::OpenDocuments::list(engine.store(), engine.sole_documents())
+        .into_iter()
+        .find(|(_, entity)| entity.name() == "typed.md")
+        .expect("the document");
+    assert!(entity.modified(), "the document still has unsaved edits");
+
+    // The caret stayed where the typing left it.
+    assert!(workbench_shell::test_driver::type_text(&mut engine, "TOO "));
+    settle(&mut engine);
+    assert!(
+        text(&mut engine).contains("MINE TOO "),
+        "the caret moved: {:?}",
+        text(&mut engine)
+    );
+
+    // The save goes through the host's new document.
+    assert!(engine.perform_command_at(Some(window), "file.save"));
+    settle_until(&mut engine, "the save landed on disk", |_| {
+        fs.read(&["typed.md"])
+            .is_some_and(|stored| stored.contains("MINE TOO ") && stored.contains("EXTERNAL"))
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        fs.write(&["typed.md"], "ATTACHED AGAIN\n");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        settle(&mut engine);
+        if text(&mut engine).contains("ATTACHED AGAIN") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the restored document does not follow its file"
+        );
+    }
 }
 
 /// The watch law, end to end, across a HOST RESTART: the watch died

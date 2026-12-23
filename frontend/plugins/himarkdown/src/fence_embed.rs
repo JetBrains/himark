@@ -41,13 +41,16 @@ const SCRIPT_SCHEME: &str = "himark:";
 
 struct Prepared {
     document: Document,
+    /// Keeps the channel that the host opened for the file until the
+    /// document is registered at the location.
+    channel: Option<documents::ChannelGuard>,
     layout: editor::document_layout::DocumentLayout,
 }
 
 #[derive(Clone)]
 pub(crate) struct EmbedPending {
     location: ResourceLocation,
-    content: String,
+    content: Text,
     language: String,
     lines: Option<(u32, u32)>,
 
@@ -233,20 +236,36 @@ async fn derive(input: &EnrichInput, cx: &EnrichCx<'_>) -> Enrichment {
             continue;
         };
 
-        let content = match cx
-            .caller
-            .call(FetchDocumentEffect {
-                location: location.clone(),
-            })
-            .await
-        {
-            Some(Some(content)) => content,
-            _ => continue,
+        // An embed of a file shows the document of that file: the host
+        // opens it. Any other resource is read.
+        let opens = ahp_wire::fs::opens_as_document(&location);
+        let (content, channel) = if opens {
+            match cx
+                .caller
+                .call(documents::OpenDocumentEffect {
+                    location: location.clone(),
+                })
+                .await
+            {
+                Some(Ok(opened)) => (opened.text, opened.channel),
+                _ => continue,
+            }
+        } else {
+            match cx
+                .caller
+                .call(FetchDocumentEffect {
+                    location: location.clone(),
+                })
+                .await
+            {
+                Some(Some(content)) => (Text::from_string_exact(&content), None),
+                _ => continue,
+            }
         };
 
         let document = cx.measure.with_ctx(|store, ui| {
             build_document(
-                &content,
+                content.clone(),
                 &fence.language,
                 cx.languages.as_deref(),
                 store,
@@ -282,6 +301,7 @@ async fn derive(input: &EnrichInput, cx: &EnrichCx<'_>) -> Enrichment {
                     window,
                     prepared: std::sync::Arc::new(std::sync::Mutex::new(Some(Prepared {
                         document,
+                        channel,
                         layout,
                     }))),
                 },
@@ -319,17 +339,21 @@ fn install(
         // (synthetic embed locations fall to the local session).
         let home = ahp_session::session::state::Hosts::home_of_location(store, &embed.location);
         let documents = ahp_session::session::state::Hosts::ensure_state(store, &home).documents();
+        let prepared = embed
+            .prepared
+            .lock()
+            .ok()
+            .and_then(|mut prepared| prepared.take());
         let (id, prebuilt, carried_window) =
             match OpenDocuments::by_location(store, documents, &embed.location) {
                 Some(id) => (id, None, None),
                 None => {
-                    let prepared = embed
-                        .prepared
-                        .lock()
-                        .ok()
-                        .and_then(|mut prepared| prepared.take());
                     match prepared {
-                        Some(Prepared { document, layout }) => {
+                        Some(Prepared {
+                            document,
+                            layout,
+                            channel,
+                        }) => {
                             let revision = document.revision();
                             let id = OpenDocuments::register(
                                 store,
@@ -339,12 +363,13 @@ fn install(
                                 embed.location.name().to_owned(),
                                 revision,
                             );
+                            drop(channel);
                             (id, Some(layout), embed.window.clone())
                         }
 
                         None => {
                             let document = build_document(
-                                &embed.content,
+                                embed.content.clone(),
                                 &embed.language,
                                 languages.as_deref(),
                                 store,
@@ -524,14 +549,13 @@ pub(crate) fn resolve(base: &ResourceLocation, path: &str) -> Option<ResourceLoc
 }
 
 fn build_document(
-    content: &str,
+    text: Text,
     language: &str,
     languages: Option<&SyntaxLanguages>,
     store: &imba::store::Store,
     ui: &imba::ui::UiCtx,
     theme: &editor::theme::Theme,
 ) -> Document {
-    let text = Text::from_string_exact(content);
     if let Some(languages) = languages {
         if languages.knows(language) {
             return Document::from_language(text, language, languages, store, ui, theme);

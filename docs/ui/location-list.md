@@ -386,7 +386,8 @@ a master–detail pair:
   location's document — resolved through the peeker's exact recipe
   (docs/ui/peeker.md, docs/ui/navigation.md): an open document
   previews through the registry; a released one fetches once, builds
-  a temp document, registers at display, **adopts on pick**. Only the
+  a temp document registered at no location, and a pick **opens the
+  file** through the ordinary open. Only the
   selected location's document is ever fetched.
 
 Interaction: up/down move the master cursor (detail follows), Enter

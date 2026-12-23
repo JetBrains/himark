@@ -88,7 +88,6 @@ pub(crate) fn save_all(
         let revision = document.revision();
         let end = document.text().byte_count().min(u32::MAX as usize) as u32;
         let text = document.text().view().substring(0..end);
-        let snapshot = document.text().clone();
         let previous = entity.save_token();
         let token = fx.push(AnyEffect::new(StoreDocumentEffect { location, text }).map(
             move |stored| {
@@ -97,7 +96,6 @@ pub(crate) fn save_all(
                     documents::DocumentsCommand::Stored {
                         document: id,
                         revision,
-                        snapshot,
                         stored,
                     },
                 )
@@ -129,9 +127,6 @@ impl HimarkCommand for SyncWatches {
         let Some(state) = crate::engine::bound_session(self.id(), bound) else {
             return;
         };
-        fx.scope(himark::app::AppCommand::Verb, |fx| {
-            documents::lanes::sync_document_watches(store, state.documents(), fx)
-        });
         fx.scope(himark::app::AppCommand::Verb, |fx| {
             documents::lanes::sync_stripe_bases(store, state.documents(), ui, fx)
         });

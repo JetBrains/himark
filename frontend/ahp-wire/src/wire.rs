@@ -219,6 +219,10 @@ pub struct WireHost {
     last_seen: Arc<std::sync::atomic::AtomicI64>,
 
     connector: Arc<dyn crate::transport::Connector>,
+
+    /// The documents that this client serves itself, over the
+    /// resources of a host without the Documents extension.
+    own_documents: Arc<crate::resource_documents::ResourceDocuments>,
 }
 
 #[derive(Clone, Default)]
@@ -230,6 +234,10 @@ struct Attempts {
 /// How long a poll waits, with no connection to park on, before it
 /// re-arms and the re-arm dials again.
 const RECONNECT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The wire's own word on the feed of the documents channel: a
+/// reconnect lost operations (`DocumentsNews::Gap`). Never on the wire.
+const DOCUMENTS_GAP: &str = "wire/documentsGap";
 
 struct Active {
     client: ahp::Client,
@@ -253,12 +261,20 @@ struct Active {
     os: Option<String>,
     identity: Option<String>,
 
+    /// The extensions that the host serves, as `initialize` listed
+    /// them (`_meta.extensions`).
+    extensions: Vec<String>,
+
     root: Mutex<Option<Arc<RootFeed>>>,
 
     agents: Mutex<Vec<AgentInfo>>,
 }
 
 impl Active {
+    fn serves(&self, extension: &str) -> bool {
+        self.extensions.iter().any(|listed| listed == extension)
+    }
+
     fn die(&self) {
         self.dead.store(true, std::sync::atomic::Ordering::Relaxed);
         self.died.notify_waiters();
@@ -317,12 +333,22 @@ impl WireHost {
             next_turn: Arc::new(AtomicU64::new(1)),
             dialing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             discovery,
-            runtime,
             tag,
             client_id: uuid_v4(),
             last_seen: Arc::new(std::sync::atomic::AtomicI64::new(0)),
             connector,
+            own_documents: crate::resource_documents::ResourceDocuments::new(
+                runtime.clone(),
+                uuid_v4(),
+            ),
+            runtime,
         }
+    }
+
+    /// This host's resources, for the documents that the client
+    /// serves over them.
+    fn resources(&self) -> Arc<dyn ResourceClient> {
+        Arc::new(self.twin())
     }
 
     fn discover_url(&self) -> Result<String, String> {
@@ -413,6 +439,7 @@ impl WireHost {
             client_id: self.client_id.clone(),
             last_seen: Arc::clone(&self.last_seen),
             connector: Arc::clone(&self.connector),
+            own_documents: Arc::clone(&self.own_documents),
         }
     }
 
@@ -775,11 +802,23 @@ impl WireHost {
                         .map(str::to_owned)
                 };
                 let identity = (meta_word("hostName"), meta_word("os"), meta_word("hostId"));
-                Ok::<_, String>((client, initialized.default_directory, identity))
+                let extensions: Vec<String> = initialized
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get(himark_ahp_ext_types::EXTENSIONS_KEY))
+                    .and_then(|listed| listed.as_array())
+                    .map(|listed| {
+                        listed
+                            .iter()
+                            .filter_map(|name| name.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Ok::<_, String>((client, initialized.default_directory, identity, extensions))
             })
             .await
         };
-        let (client, default_directory, (machine, os, identity)) = match client {
+        let (client, default_directory, (machine, os, identity), extensions) = match client {
             Ok(outcome) => outcome?,
             Err(_) => {
                 tracing::error!(
@@ -817,6 +856,7 @@ impl WireHost {
             machine,
             os,
             identity,
+            extensions,
             root: Mutex::new(root),
             agents: Mutex::new(agents),
         });
@@ -979,6 +1019,21 @@ impl WireHost {
                     snapshots = snapshot.snapshots.len(),
                     "reconnect replay TOO OLD — fresh snapshots, the gap is lost"
                 );
+                // A document is a chain of operations, and the gap is
+                // a hole in every chain. The subscriber of the
+                // documents channel hears it and attaches its
+                // documents anew.
+                let documents = active
+                    .feeds
+                    .lock()
+                    .expect("wire feeds")
+                    .get(himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL)
+                    .cloned();
+                if let Some(feed) = documents {
+                    feed.tell(StateAction::Unknown(
+                        serde_json::json!({ "type": DOCUMENTS_GAP }),
+                    ));
+                }
             }
         }
         for (sub, feed) in attached {
@@ -1835,6 +1890,8 @@ impl AnnotationsClient for WireHost {
     }
 }
 
+use crate::resource_documents::ResourceDocuments as OwnDocuments;
+
 impl DocumentsClient for WireHost {
     fn open_document(
         &self,
@@ -1842,27 +1899,47 @@ impl DocumentsClient for WireHost {
         text: Option<String>,
     ) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>> {
         let root = ROOT.to_owned();
-        let uri = uri.map(crate::client::ResourceUri::into_string);
-        Box::pin(self.run_ask(move |active| async move {
-            active
-                .client
-                .request(
-                    "openDocument",
-                    himark_ahp_ext_types::documents::OpenDocumentParams {
-                        channel: root,
-                        uri,
-                        text,
-                    },
-                )
-                .await
-                .map_err(|error| format!("openDocument: {error}"))
-        }))
+        let asked = {
+            let uri = uri.clone().map(crate::client::ResourceUri::into_string);
+            let text = text.clone();
+            self.run_ask(move |active| async move {
+                if !active.serves(himark_ahp_ext_types::extension::DOCUMENTS) {
+                    return Ok(None);
+                }
+                active
+                    .client
+                    .request(
+                        "openDocument",
+                        himark_ahp_ext_types::documents::OpenDocumentParams {
+                            channel: root,
+                            uri,
+                            text,
+                        },
+                    )
+                    .await
+                    .map(Some)
+                    .map_err(|error| format!("openDocument: {error}"))
+            })
+        };
+        let (own, resources) = (Arc::clone(&self.own_documents), self.resources());
+        Box::pin(async move {
+            match asked.await? {
+                Some(opened) => Ok(opened),
+                // The host serves no documents: the client does.
+                None => own.open_document(resources, uri, text).await,
+            }
+        })
     }
 
     fn subscribe_document(
         &self,
         channel: crate::client::ChannelUri,
     ) -> ClientFuture<Result<himark_ahp_ext_types::documents::DocumentState, String>> {
+        if OwnDocuments::serves(&channel) {
+            return Box::pin(std::future::ready(
+                self.own_documents.subscribe_document(&channel),
+            ));
+        }
         let channel = channel.into_string();
         // The pump MUST advance `last_seen` (via `pump_channel`, like
         // every other channel) — a bespoke pump that ignored it left
@@ -1886,6 +1963,9 @@ impl DocumentsClient for WireHost {
         &self,
         channel: crate::client::ChannelUri,
     ) -> ClientFuture<Vec<himark_ahp_ext_types::documents::DocumentApplied>> {
+        if OwnDocuments::serves(&channel) {
+            return Box::pin(Arc::clone(&self.own_documents).poll_document(channel));
+        }
         let channel = channel.into_string();
         let poll = self.poll_channel(channel);
         Box::pin(async move {
@@ -1908,6 +1988,9 @@ impl DocumentsClient for WireHost {
         channel: &crate::client::ChannelUri,
         action: himark_ahp_ext_types::documents::DocumentApplied,
     ) {
+        if OwnDocuments::serves(channel) {
+            return self.own_documents.dispatch_document(channel, action);
+        }
         let channel = channel.as_str().to_owned();
         let _ = self.run_ask(move |active| async move {
             let mut value = serde_json::to_value(&action).expect("an action serializes");
@@ -1928,6 +2011,13 @@ impl DocumentsClient for WireHost {
         channel: crate::client::ChannelUri,
         uri: crate::client::ResourceUri,
     ) -> ClientFuture<Result<(), String>> {
+        if OwnDocuments::serves(&channel) {
+            return Box::pin(Arc::clone(&self.own_documents).store_document(
+                self.resources(),
+                channel,
+                uri,
+            ));
+        }
         let channel = channel.into_string();
         let uri = uri.into_string();
         Box::pin(self.run_ask(move |active| async move {
@@ -1943,7 +2033,71 @@ impl DocumentsClient for WireHost {
         }))
     }
 
+    fn subscribe_documents(
+        &self,
+    ) -> ClientFuture<Result<himark_ahp_ext_types::documents::DocumentsState, String>> {
+        let channel = himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL.to_owned();
+        let last_seen = Arc::clone(&self.last_seen);
+        let tag = self.tag.clone();
+        let asked = self.run_subscribe(move |active| {
+            let (channel, last_seen, tag) = (channel.clone(), Arc::clone(&last_seen), tag.clone());
+            async move {
+                if !active.serves(himark_ahp_ext_types::extension::DOCUMENTS) {
+                    return Ok(None);
+                }
+                let result = WireHost::subscribe_ext(&active, channel, last_seen, tag).await?;
+                serde_json::from_value(result["snapshot"]["state"].clone())
+                    .map(Some)
+                    .map_err(|error| format!("documents snapshot: {error}"))
+            }
+        });
+        let own = Arc::clone(&self.own_documents);
+        Box::pin(async move {
+            // The host serves no documents: the client's own
+            // collection is the one to follow.
+            Ok(asked.await?.unwrap_or_else(|| own.subscribe_documents()))
+        })
+    }
+
+    fn poll_documents(&self) -> ClientFuture<Vec<crate::client::DocumentsNews>> {
+        // The same question as every documents call: does the host
+        // of this connection list the extension. With no connection
+        // the poll parks like any other and asks again when one
+        // stands.
+        if self.try_active().is_some_and(|active| {
+            !active.serves(himark_ahp_ext_types::extension::DOCUMENTS)
+        }) {
+            return Box::pin(Arc::clone(&self.own_documents).poll_documents());
+        }
+        let polled =
+            self.poll_channel(himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL.to_owned());
+        Box::pin(async move {
+            polled
+                .await
+                .into_iter()
+                .filter_map(|action| match action {
+                    StateAction::Unknown(value) if value["type"] == DOCUMENTS_GAP => {
+                        Some(crate::client::DocumentsNews::Gap)
+                    }
+                    StateAction::Unknown(value)
+                        if value["type"]
+                            == himark_ahp_ext_types::documents::DOCUMENTS_CHANGED =>
+                    {
+                        serde_json::from_value(value)
+                            .ok()
+                            .map(crate::client::DocumentsNews::Value)
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
     fn unsubscribe_document(&self, channel: &crate::client::ChannelUri) -> ClientFuture<()> {
+        if OwnDocuments::serves(channel) {
+            self.own_documents.unsubscribe_document(channel);
+            return Box::pin(std::future::ready(()));
+        }
         let ask = self.unsubscribe_channel(channel.as_str().to_owned());
         Box::pin(async move {
             let _ = ask.await;
@@ -2794,6 +2948,13 @@ impl Feed {
         state.landed = server_seq;
         Self::land(&mut state, action);
         true
+    }
+
+    /// News of the wire's own, not of the host: it has no sequence
+    /// number and always lands.
+    fn tell(&self, action: StateAction) {
+        let mut state = self.state.lock().expect("feed state");
+        Self::land(&mut state, action);
     }
 
     /// A replayed action: landed unless a copy of it already has.

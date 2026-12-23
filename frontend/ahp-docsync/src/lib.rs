@@ -41,6 +41,16 @@ use editor::edit_log::EditIdentity;
 #[doc(hidden)]
 #[derive(Clone)]
 struct Client {
+    /// The document's channel on the host.
+    channel: himark_ahp_ext_types::Uri,
+
+    server: Arc<dyn DocumentsClient>,
+
+    /// Whether the documents channel of the host has listed the
+    /// document. A document that was listed and is listed no more is
+    /// lost; one that was never listed is only newer than the value.
+    listed: bool,
+
     edits: mpsc::UnboundedSender<Local<SyncEdit>>,
 
     stop: mpsc::UnboundedSender<()>,
@@ -56,6 +66,11 @@ struct Client {
 #[derive(Clone)]
 struct Reopen {
     client: Arc<dyn DocumentsClient>,
+
+    /// The host lost the document that the draining life held. The
+    /// next life takes the host's new document as the confirmed text
+    /// and sends the edits made since the last save on top of it.
+    lost: bool,
 }
 
 #[derive(Clone)]
@@ -193,14 +208,90 @@ impl SyncClients {
     }
 
     fn queue_reopen(store: &mut Store, location: &ResourceLocation, reopen: Reopen) {
-        if Self::draining(store, location) {
-            Self::put(
-                store,
-                location.clone(),
-                ClientState::Draining {
-                    reopen: Some(reopen),
-                },
-            );
+        let Some(ClientState::Draining { reopen: queued }) = Self::of(store).clients.get(location).cloned()
+        else {
+            return;
+        };
+        // A lost document stays lost whoever asks next: its base is
+        // the last save, not the text of the moment.
+        let lost = reopen.lost || queued.is_some_and(|queued| queued.lost);
+        Self::put(
+            store,
+            location.clone(),
+            ClientState::Draining {
+                reopen: Some(Reopen { lost, ..reopen }),
+            },
+        );
+    }
+
+    /// Compare the live documents of one host with what its
+    /// documents channel says. Each life that no longer stands on a
+    /// document of the host is told to stop, and `Drained` asks the
+    /// host for the document again:
+    ///
+    /// - the value lists the document: it is marked listed;
+    /// - a listed document is listed no more, or the host began a new
+    ///   life (`reborn`): the host lost it, and with it every edit
+    ///   since the last save;
+    /// - no value (`None`): the link lost operations. The host still
+    ///   has the documents, each with every edit it confirmed; only
+    ///   this client's chain is broken, so it takes the host's text
+    ///   as it is.
+    fn reconcile(
+        store: &mut Store,
+        authority: &editor::location::Authority,
+        value: Option<&himark_ahp_ext_types::documents::DocumentsState>,
+        reborn: bool,
+        host: &Arc<dyn DocumentsClient>,
+    ) {
+        let live: Vec<(ResourceLocation, Client)> = Self::of(store)
+            .clients
+            .iter()
+            .filter(|(location, _)| location.authority() == authority)
+            .filter_map(|(location, state)| match state {
+                ClientState::Live(client) => Some((location.clone(), client.clone())),
+                _ => None,
+            })
+            .collect();
+        for (location, client) in live {
+            let there = value.map(|value| {
+                value
+                    .documents
+                    .iter()
+                    .any(|row| row.document == client.channel)
+            });
+            let lost = match there {
+                None => Some(false),
+                Some(there) if reborn || (client.listed && !there) => Some(true),
+                Some(_) => None,
+            };
+            if let Some(lost) = lost {
+                tracing::warn!(
+                    document = %client.channel,
+                    lost,
+                    "docsync: the life no longer stands on the host's document — opening it again"
+                );
+                let _ = client.stop.send(());
+                Self::put(
+                    store,
+                    location,
+                    ClientState::Draining {
+                        reopen: Some(Reopen {
+                            client: Arc::clone(host),
+                            lost,
+                        }),
+                    },
+                );
+            } else if there == Some(true) && !client.listed {
+                Self::put(
+                    store,
+                    location,
+                    ClientState::Live(Client {
+                        listed: true,
+                        ..client
+                    }),
+                );
+            }
         }
     }
 
@@ -212,9 +303,50 @@ impl SyncClients {
         retired
     }
 
+    /// Whether the document at `location` stands on a channel now.
+    #[doc(hidden)]
+    pub fn live(store: &Store, location: &ResourceLocation) -> bool {
+        Self::client(store, location).is_some()
+    }
+
     #[doc(hidden)]
     pub fn count(store: &Store) -> usize {
         Self::of(store).clients.size()
+    }
+}
+
+/// What the documents channel of each host said last: the
+/// collection that `OpenDocuments` is a subscriber of
+/// (docs/ahp/ahp-documents.md §8).
+#[derive(Clone, Default)]
+pub struct HostDocuments {
+    values: rpds::HashTrieMapSync<
+        editor::location::Authority,
+        himark_ahp_ext_types::documents::DocumentsState,
+    >,
+}
+
+impl HostDocuments {
+    /// The life of the host that the last value named.
+    fn life(store: &Store, authority: &editor::location::Authority) -> Option<String> {
+        store
+            .get::<HostDocuments>()?
+            .values
+            .get(authority)
+            .map(|value| value.host.clone())
+    }
+
+    fn put(
+        store: &mut Store,
+        authority: editor::location::Authority,
+        value: himark_ahp_ext_types::documents::DocumentsState,
+    ) {
+        let mut known = store
+            .get::<HostDocuments>()
+            .map(|known| known.clone())
+            .unwrap_or_default();
+        known.values.insert_mut(authority, value);
+        store.put(known);
     }
 }
 
@@ -262,7 +394,89 @@ struct ChannelState {
     /// The save routes: a watch per location so a save can outwait
     /// the connecting window; `Some(handle)` once the channel
     /// adopted.
-    stores: rpds::HashTrieMapSync<ResourceLocation, watch::Sender<Option<StoreHandle>>>,
+    stores: rpds::HashTrieMapSync<ResourceLocation, watch::Sender<StoreState>>,
+
+    /// The hosts whose documents channel is being listened to.
+    listening: rpds::HashTrieSetSync<editor::location::Authority>,
+
+    /// The locations whose closed document still unsubscribes. An
+    /// open of one waits: its subscription would be the one that the
+    /// unsubscribe takes away.
+    draining: rpds::HashTrieSetSync<ResourceLocation>,
+
+    /// The documents that the host opened and that no registered
+    /// document stands on yet.
+    pending: rpds::HashTrieMapSync<ResourceLocation, PendingChannel>,
+}
+
+/// How a save reaches the document at a location.
+#[derive(Clone)]
+enum StoreState {
+    /// A channel is being asked for: the save waits, so that it
+    /// cannot slip under a channel that is being adopted.
+    Connecting,
+    /// The host gave no channel when last asked, and will be asked
+    /// again: the save writes the resource. Whoever serves the
+    /// channel later reads the resource as it is then.
+    NoChannel,
+    Ready(StoreHandle),
+}
+
+/// A document of the host that this client subscribed to: its
+/// channel, and the text and version of the subscription's snapshot.
+#[derive(Clone)]
+struct SubscribedDocument {
+    server: Arc<dyn DocumentsClient>,
+    opened: himark_ahp_ext_types::documents::OpenDocumentResult,
+    /// The snapshot of the subscription, as a rope: built once, by
+    /// the task that subscribed, and shared from there on.
+    text: text::text::Text,
+    version: Uid,
+}
+
+/// A channel that an open asked the host for, before the document
+/// that will stand on it is registered at the location.
+#[derive(Clone)]
+enum PendingChannel {
+    /// The host is being asked.
+    BeingOpened,
+    /// The host opened it and the client subscribed. Released when
+    /// the last `PendingChannelGuard` drops before a document was
+    /// registered.
+    Unclaimed(SubscribedDocument, std::sync::Weak<PendingChannelGuard>),
+    /// The document was registered; its life begins.
+    Claimed,
+}
+
+/// Keeps a pending channel while the document that will stand on it
+/// is built. Dropped before the document was registered, it releases
+/// the subscription.
+pub struct PendingChannelGuard {
+    channels: Arc<DocumentChannels>,
+    location: ResourceLocation,
+}
+
+impl Drop for PendingChannelGuard {
+    fn drop(&mut self) {
+        let abandoned = self.channels.update(|state| match state.pending.get(&self.location) {
+            Some(PendingChannel::Unclaimed(opened, _)) => {
+                let opened = opened.clone();
+                state.pending.remove_mut(&self.location);
+                Some(opened)
+            }
+            _ => None,
+        });
+        if let Some(opened) = abandoned {
+            self.channels.runtime.spawn(async move {
+                opened
+                    .server
+                    .unsubscribe_document(&ahp_wire::client::ChannelUri::new(
+                        opened.opened.document,
+                    ))
+                    .await;
+            });
+        }
+    }
 }
 
 pub struct DocumentChannels {
@@ -272,6 +486,9 @@ pub struct DocumentChannels {
 
     salt: u128,
     state: std::sync::Mutex<ChannelState>,
+
+    /// Rung when a location stops draining.
+    drained: tokio::sync::Notify,
 }
 
 impl DocumentChannels {
@@ -296,6 +513,7 @@ impl DocumentChannels {
             runtime,
             salt,
             state: std::sync::Mutex::new(ChannelState::default()),
+            drained: tokio::sync::Notify::new(),
         })
     }
 
@@ -305,16 +523,20 @@ impl DocumentChannels {
     }
 
     fn store_connecting(&self, location: &ResourceLocation) {
-        let (route, _) = watch::channel(None);
+        let (route, _) = watch::channel(StoreState::Connecting);
         self.update(|state| state.stores.insert_mut(location.clone(), route));
     }
 
-    fn store_ready(&self, location: &ResourceLocation, handle: StoreHandle) {
+    fn set_store_state(&self, location: &ResourceLocation, to: StoreState) {
         if let Some(route) = self.update(|state| state.stores.get(location).cloned()) {
             // send_replace: a plain send is DROPPED while no save is
-            // subscribed, and the handle must outwait its receivers.
-            route.send_replace(Some(handle));
+            // subscribed, and the route must outwait its receivers.
+            route.send_replace(to);
         }
+    }
+
+    fn store_ready(&self, location: &ResourceLocation, handle: StoreHandle) {
+        self.set_store_state(location, StoreState::Ready(handle));
     }
 
     pub(crate) fn forget_store(&self, location: &ResourceLocation) {
@@ -323,23 +545,147 @@ impl DocumentChannels {
         });
     }
 
-    /// `None`: no document channel — the resource itself is the
-    /// truth, store it directly. `Some`: the host mirrors this
-    /// document and the save must flow through the channel. Waits
-    /// out the connecting window so a save cannot slip UNDER a
-    /// channel being adopted.
+    /// `None`: no document channel at the location — the text is
+    /// written to the resource. `Some`: the document stands on a
+    /// channel and the save must flow through it. Waits out the
+    /// connecting window so a save cannot slip UNDER a channel being
+    /// adopted.
     pub async fn store_handle(&self, location: &ResourceLocation) -> Option<StoreHandle> {
         let mut route = self
             .update(|state| state.stores.get(location).cloned())?
             .subscribe();
         loop {
-            if let Some(handle) = route.borrow().clone() {
-                return Some(handle);
+            match route.borrow().clone() {
+                StoreState::Ready(handle) => return Some(handle),
+                StoreState::NoChannel => return None,
+                StoreState::Connecting => {}
             }
             if route.changed().await.is_err() {
                 return None;
             }
         }
+    }
+
+    /// Ask the host for the document of `location`: open it and
+    /// subscribe. The answer is the host's text, and a `PendingChannelGuard` that
+    /// keeps the subscription until a document is registered at the
+    /// location and takes it over (`DocsyncHook::opened`).
+    ///
+    /// `Ok(None)`: a document already stands at the location, or is
+    /// about to. Nothing is asked: whoever registers will find it.
+    pub async fn open(
+        self: &Arc<Self>,
+        location: ResourceLocation,
+        client: Arc<dyn DocumentsClient>,
+    ) -> Result<Option<(text::text::Text, Arc<PendingChannelGuard>)>, String> {
+        enum Found {
+            Shared(text::text::Text, Arc<PendingChannelGuard>),
+            Held,
+            Ask,
+        }
+        loop {
+            let drained = self.drained.notified();
+            tokio::pin!(drained);
+            drained.as_mut().enable();
+            if !self.update(|state| state.draining.contains(&location)) {
+                break;
+            }
+            drained.await;
+        }
+        let found = self.update(|state| {
+            if state.stores.contains_key(&location) {
+                return Found::Held;
+            }
+            match state.pending.get(&location) {
+                Some(PendingChannel::Unclaimed(opened, guard)) => match guard.upgrade() {
+                    Some(guard) => Found::Shared(opened.text.clone(), guard),
+                    None => Found::Held,
+                },
+                Some(_) => Found::Held,
+                None => {
+                    state.pending.insert_mut(location.clone(), PendingChannel::BeingOpened);
+                    Found::Ask
+                }
+            }
+        });
+        match found {
+            Found::Shared(text, guard) => return Ok(Some((text, guard))),
+            Found::Held => return Ok(None),
+            Found::Ask => {}
+        }
+        let asked = async {
+            let opened = client
+                .open_document(Some(self.uris.uri_of(&location)), None)
+                .await?;
+            let channel = ahp_wire::client::ChannelUri::new(opened.document.clone());
+            match client.subscribe_document(channel.clone()).await {
+                Ok(snapshot) => Ok((opened, snapshot)),
+                Err(error) => {
+                    client.unsubscribe_document(&channel).await;
+                    Err(error)
+                }
+            }
+        }
+        .await;
+        let (opened, snapshot) = match asked {
+            Ok(asked) => asked,
+            Err(error) => {
+                self.update(|state| state.pending.remove_mut(&location));
+                return Err(error);
+            }
+        };
+        let text = text::text::Text::from_string_exact(&snapshot.text);
+        let guard = Arc::new(PendingChannelGuard {
+            channels: Arc::clone(self),
+            location: location.clone(),
+        });
+        self.update(|state| {
+            state.pending.insert_mut(
+                location,
+                PendingChannel::Unclaimed(
+                    SubscribedDocument {
+                        server: client,
+                        opened,
+                        text: text.clone(),
+                        version: snapshot.version,
+                    },
+                    Arc::downgrade(&guard),
+                ),
+            )
+        });
+        Ok(Some((text, guard)))
+    }
+
+    /// The document of `location` was registered: take the channel
+    /// that is pending for it.
+    fn claim(&self, location: &ResourceLocation) -> Option<SubscribedDocument> {
+        self.update(|state| match state.pending.get(location) {
+            Some(PendingChannel::Unclaimed(opened, _)) => {
+                let opened = opened.clone();
+                state
+                    .pending
+                    .insert_mut(location.clone(), PendingChannel::Claimed);
+                Some(opened)
+            }
+            _ => None,
+        })
+    }
+
+    fn draining(&self, location: &ResourceLocation) {
+        self.update(|state| state.draining.insert_mut(location.clone()));
+    }
+
+    fn drained(&self, location: &ResourceLocation) {
+        self.update(|state| {
+            state.draining.remove_mut(location);
+        });
+        self.drained.notify_waiters();
+    }
+
+    fn forget_pending(&self, location: &ResourceLocation) {
+        self.update(|state| {
+            state.pending.remove_mut(location);
+        });
     }
 
     fn mint(&self) -> Uid {
@@ -350,20 +696,73 @@ impl DocumentChannels {
         Uid(self.salt ^ u128::from(minted))
     }
 
-    /// Ensure the channel for a document the hook just registered —
-    /// the hook holds the collection, so every landing of this life
-    /// carries it (docs/entities.md law 3).
-    pub fn ensure(
+    /// Put a registered document on a channel of the host: the one
+    /// that an open `subscribed` for it, or — a document that was stored to
+    /// a resource it was not opened from (Save As) — one that is
+    /// asked for now. The hook holds the collection, so every
+    /// landing of this life carries it (docs/entities.md law 3).
+    fn attach(
         self: &Arc<Self>,
         documents: imba::store::Id<documents::OpenDocuments>,
         location: ResourceLocation,
         client: Arc<dyn DocumentsClient>,
+        base: BaseRevision,
+        subscribed: Option<SubscribedDocument>,
     ) {
+        self.listen(location.authority().clone(), Arc::clone(&client));
         self.post(EnsureSync {
             channels: Arc::clone(self),
             documents,
             location,
             client,
+            base,
+            subscribed,
+        });
+    }
+
+    /// Subscribe to the documents channel of a host, once: every
+    /// value it sends is compared with the documents that this client
+    /// holds there. The lane ends when the host cannot be asked; the
+    /// next document that is ensured starts it again.
+    fn listen(
+        self: &Arc<Self>,
+        authority: editor::location::Authority,
+        client: Arc<dyn DocumentsClient>,
+    ) {
+        let started = self.update(|state| {
+            let fresh = !state.listening.contains(&authority);
+            state.listening.insert_mut(authority.clone());
+            fresh
+        });
+        if !started {
+            return;
+        }
+        let channels = Arc::clone(self);
+        self.runtime.spawn(async move {
+            match client.subscribe_documents().await {
+                Ok(value) => {
+                    channels.post(ReconcileHostDocuments {
+                        authority: authority.clone(),
+                        news: ahp_wire::client::DocumentsNews::Value(value),
+                        host: Arc::clone(&client),
+                    });
+                    loop {
+                        for news in client.poll_documents().await {
+                            channels.post(ReconcileHostDocuments {
+                                authority: authority.clone(),
+                                news,
+                                host: Arc::clone(&client),
+                            });
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "docsync: no documents channel");
+                    channels.update(|state| {
+                        state.listening.remove_mut(&authority);
+                    });
+                }
+            }
         });
     }
 
@@ -381,14 +780,16 @@ fn connect(
     documents: imba::store::Id<documents::OpenDocuments>,
     location: &ResourceLocation,
     client: &Arc<dyn DocumentsClient>,
+    base: BaseRevision,
+    subscribed: Option<SubscribedDocument>,
 ) {
     channels.store_connecting(location);
-    let since = Some(documents)
-        .and_then(|documents| {
-            documents::OpenDocuments::by_location(store, documents, location)
-                .and_then(|id| documents::OpenDocuments::document_ref(store, documents, id))
+    let since = documents::OpenDocuments::by_location(store, documents, location)
+        .and_then(|id| documents::OpenDocuments::entity(store, documents, id))
+        .map(|entity| match base {
+            BaseRevision::Current => entity.document().revision(),
+            BaseRevision::LastSave => entity.saved_revision(),
         })
-        .map(|document| document.revision())
         .unwrap_or_default();
     let (stop, stopped) = mpsc::unbounded_channel();
     channels.runtime.spawn(channel_life(
@@ -396,6 +797,7 @@ fn connect(
         documents,
         location.clone(),
         Arc::clone(client),
+        subscribed,
         stopped,
     ));
     SyncClients::put(
@@ -405,6 +807,19 @@ fn connect(
     );
 }
 
+/// The revision of the client's document that the host's document is
+/// compared with when a life begins. The edits after it are the
+/// client's own, and go to the host on top of its snapshot.
+#[derive(Clone, Copy)]
+enum BaseRevision {
+    /// The text was just read from the resource, or every edit so far
+    /// was confirmed by a channel that still stands.
+    Current,
+    /// The host lost the document, and with it every edit since the
+    /// last save. The client's text is the only copy of them.
+    LastSave,
+}
+
 type Seeded = (SyncState, Uid, mpsc::UnboundedReceiver<Local<SyncEdit>>);
 
 async fn channel_life(
@@ -412,9 +827,10 @@ async fn channel_life(
     documents: imba::store::Id<documents::OpenDocuments>,
     location: ResourceLocation,
     server: Arc<dyn DocumentsClient>,
+    subscribed: Option<SubscribedDocument>,
     mut stopped: mpsc::UnboundedReceiver<()>,
 ) {
-    life(&channels, documents, &location, server, &mut stopped).await;
+    life(&channels, documents, &location, server, subscribed, &mut stopped).await;
     // The last word, ALWAYS: whatever road ended the life, the
     // subscription is gone by now, so a queued reopen may connect.
     channels.post(Drained {
@@ -424,53 +840,73 @@ async fn channel_life(
     });
 }
 
+/// How long a life waits before it asks the host for its document
+/// again: at first, and at most.
+const RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(1);
+const RETRY_LAST: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn life(
     channels: &Arc<DocumentChannels>,
     documents: imba::store::Id<documents::OpenDocuments>,
     location: &ResourceLocation,
     server: Arc<dyn DocumentsClient>,
+    subscribed: Option<SubscribedDocument>,
     stopped: &mut mpsc::UnboundedReceiver<()>,
 ) {
     let uri = channels.uris.uri_of(location);
-    let opened = tokio::select! {
-        biased;
-        // Stopped before the subscribe was ever sent: nothing to
-        // release — an open at most mints (or re-finds) the channel.
-        _ = stopped.recv() => return,
-        opened = server.open_document(Some(uri), None) => match opened {
-            Ok(opened) => opened,
-            Err(error) => {
-                tracing::warn!(%error, "docsync: could not reach the channel");
-                channels.post(GiveUp {
-                    channels: Arc::clone(channels),
-                    documents,
-                    location: location.clone(),
-                });
-                return;
-            }
-        },
-    };
-    // From here the subscription exists (or may): EVERY exit below
-    // unsubscribes, awaited — the one subscription dies with the life
-    // that made it. A leaked subscription re-subscribes later and
-    // every broadcast arrives twice: the character-doubling bug.
-    let snapshot = match server
-        .subscribe_document(ahp_wire::client::ChannelUri::new(opened.document.clone()))
-        .await
-    {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            tracing::warn!(%error, "docsync: could not subscribe the channel");
-            server
-                .unsubscribe_document(&ahp_wire::client::ChannelUri::new(opened.document.clone()))
-                .await;
-            channels.post(GiveUp {
-                channels: Arc::clone(channels),
-                documents,
-                location: location.clone(),
-            });
-            return;
+    // The host could not be asked, or could not read the resource
+    // just now: the document was asked to be open, so the host is
+    // asked again, ever less often. Nothing else is tried.
+    let mut patience = RETRY_FIRST;
+    let (opened, snapshot, version) = loop {
+        // The open already asked, and holds the subscription.
+        if let Some(subscribed) = subscribed {
+            break (subscribed.opened, subscribed.text, subscribed.version);
         }
+        channels.set_store_state(location, StoreState::Connecting);
+        let asked = tokio::select! {
+            biased;
+            // Stopped before the subscribe was ever sent: nothing to
+            // release — an open at most mints (or re-finds) the channel.
+            _ = stopped.recv() => return,
+            opened = server.open_document(Some(uri.clone()), None) => opened,
+        };
+        let failed = match asked {
+            // From here the subscription exists (or may): EVERY exit
+            // below unsubscribes, awaited — the one subscription dies
+            // with the life that made it. A leaked subscription
+            // re-subscribes later and every broadcast arrives twice:
+            // the character-doubling bug.
+            Ok(opened) => match server
+                .subscribe_document(ahp_wire::client::ChannelUri::new(opened.document.clone()))
+                .await
+            {
+                Ok(snapshot) => {
+                    break (
+                        opened,
+                        text::text::Text::from_string_exact(&snapshot.text),
+                        snapshot.version,
+                    )
+                }
+                Err(error) => {
+                    server
+                        .unsubscribe_document(&ahp_wire::client::ChannelUri::new(
+                            opened.document.clone(),
+                        ))
+                        .await;
+                    error
+                }
+            },
+            Err(error) => error,
+        };
+        tracing::warn!(error = %failed, ?patience, "docsync: the host gave no document — asking again");
+        channels.set_store_state(location, StoreState::NoChannel);
+        tokio::select! {
+            biased;
+            _ = stopped.recv() => return,
+            () = tokio::time::sleep(patience) => {}
+        }
+        patience = (patience * 2).min(RETRY_LAST);
     };
     if stopped.try_recv().is_ok() {
         server
@@ -479,17 +915,40 @@ async fn life(
         return;
     }
 
-    let (seeded, mut seed) = mpsc::channel::<Seeded>(1);
-    channels.post(AdoptSnapshot {
+    // The difference between the document and the snapshot is found
+    // here, off the UI thread: the UI thread hands over the rope of
+    // the document at its base revision, and takes the answer back.
+    let (based, mut base) = mpsc::channel::<(u64, text::text::Text)>(1);
+    channels.post(CaptureBaseText {
         channels: Arc::clone(channels),
         documents,
-        server: Arc::clone(&server),
-        document: opened.document.clone(),
         location: location.clone(),
-        snapshot: snapshot.text.clone(),
-        version: snapshot.version,
-        seeded,
+        based,
     });
+    let base = tokio::select! {
+        biased;
+        _ = stopped.recv() => None,
+        base = base.recv() => base,
+    };
+    let (seeded, mut seed) = mpsc::channel::<Seeded>(1);
+    if let Some((since, at_base)) = base {
+        // A patch, not a picture: the minimal exact edit
+        // (docs/editor/diff.md §9, decision 1).
+        let adopt = myersdiff::diff(&at_base, &snapshot);
+        channels.post(AdoptSnapshot {
+            channels: Arc::clone(channels),
+            documents,
+            server: Arc::clone(&server),
+            document: opened.document.clone(),
+            location: location.clone(),
+            since,
+            base_len: at_base.byte_count().min(u32::MAX as usize) as u32,
+            snapshot,
+            adopt,
+            version,
+            seeded,
+        });
+    }
     let adopted = tokio::select! {
         biased;
         _ = stopped.recv() => None,
@@ -589,6 +1048,8 @@ struct EnsureSync {
     documents: imba::store::Id<documents::OpenDocuments>,
     location: ResourceLocation,
     client: Arc<dyn DocumentsClient>,
+    base: BaseRevision,
+    subscribed: Option<SubscribedDocument>,
 }
 
 impl imba::command::DynamicCommand for EnsureSync {
@@ -605,6 +1066,7 @@ impl imba::command::DynamicCommand for EnsureSync {
                 &self.location,
                 Reopen {
                     client: Arc::clone(&self.client),
+                    lost: false,
                 },
             );
             return;
@@ -618,7 +1080,11 @@ impl imba::command::DynamicCommand for EnsureSync {
             self.documents,
             &self.location,
             &self.client,
+            self.base,
+            self.subscribed.clone(),
         );
+        // The save route of the life stands for the location now.
+        self.channels.forget_pending(&self.location);
     }
 }
 
@@ -638,7 +1104,8 @@ impl imba::command::DynamicCommand for Drained {
     fn name(&self) -> String {
         "Retire Document Channel".to_owned()
     }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut imba::command::Fx<'_>) {
+    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut imba::command::Fx<'_>) {
+        self.channels.drained(&self.location);
         match SyncClients::retire(store, &self.location) {
             Some(ClientState::Draining {
                 reopen: Some(reopen),
@@ -649,25 +1116,27 @@ impl imba::command::DynamicCommand for Drained {
                     self.documents,
                     &self.location,
                     &reopen.client,
+                    if reopen.lost {
+                        BaseRevision::LastSave
+                    } else {
+                        BaseRevision::Current
+                    },
+                    None,
                 );
             }
-            Some(ClientState::Live(_)) => {
-                // The life died on its own (the wire went away): fall
-                // back to mode two — the client watches and reloads
-                // the resource itself.
-                self.channels.forget_store(&self.location);
-                {
-                    let documents = self.documents;
-                    if let Some(document) =
-                        documents::OpenDocuments::by_location(store, documents, &self.location)
-                    {
-                        documents::OpenDocuments::set_host_synced(
-                            store, documents, document, false, fx,
-                        );
-                        documents::lanes::sync_document_watches(store, documents, fx);
-                        documents::lanes::refetch_document(store, documents, document, fx);
-                    }
-                }
+            Some(ClientState::Live(client)) => {
+                // The life ended on its own: its text and the host's
+                // may have parted. Ask for the document again and take
+                // the host's text as it is.
+                connect(
+                    &self.channels,
+                    store,
+                    self.documents,
+                    &self.location,
+                    &client.server,
+                    BaseRevision::Current,
+                    None,
+                );
             }
             _ => {
                 self.channels.forget_store(&self.location);
@@ -676,13 +1145,58 @@ impl imba::command::DynamicCommand for Drained {
     }
 }
 
+/// The first half of an attach: the rope of the document at the
+/// revision that the host's snapshot is compared with. Persistent
+/// ropes make this a hand-over, not a copy.
+struct CaptureBaseText {
+    channels: Arc<DocumentChannels>,
+    documents: imba::store::Id<documents::OpenDocuments>,
+    location: ResourceLocation,
+    based: mpsc::Sender<(u64, text::text::Text)>,
+}
+
+impl imba::command::DynamicCommand for CaptureBaseText {
+    fn id(&self) -> &'static str {
+        "docsync.base"
+    }
+    fn name(&self) -> String {
+        "Base Text for Document Channel".to_owned()
+    }
+    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut imba::command::Fx<'_>) {
+        let Some((_, since)) = SyncClients::connecting(store, &self.location) else {
+            return;
+        };
+        let document = documents::OpenDocuments::by_location(store, self.documents, &self.location)
+            .and_then(|id| documents::OpenDocuments::document_ref(store, self.documents, id));
+        let Some(document) = document else {
+            SyncClients::detach(store, &self.location);
+            self.channels.forget_store(&self.location);
+            return;
+        };
+        let log = document.log();
+        let since = since.min(log.revision());
+        let at_base = match log.compose_since(since) {
+            Some(meanwhile) => document.text().edit(&meanwhile.invert()),
+            None => document.text().clone(),
+        };
+        let _ = self.based.try_send((since, at_base));
+    }
+}
+
+/// The second half: everything that is linear in the text — the rope
+/// of the snapshot, the difference `adopt` from the base to it — was
+/// made by the channel's task.
 struct AdoptSnapshot {
     channels: Arc<DocumentChannels>,
     documents: imba::store::Id<documents::OpenDocuments>,
     server: Arc<dyn DocumentsClient>,
     document: himark_ahp_ext_types::Uri,
     location: ResourceLocation,
-    snapshot: String,
+    /// The base revision that `adopt` was computed from.
+    since: u64,
+    base_len: u32,
+    snapshot: text::text::Text,
+    adopt: operation::operation::Operation,
     version: Uid,
     seeded: mpsc::Sender<Seeded>,
 }
@@ -714,39 +1228,57 @@ impl imba::command::DynamicCommand for AdoptSnapshot {
             return;
         };
         let log = document.log();
-        let since = since.min(log.revision());
-
-        let at_open = match log.compose_since(since) {
-            Some(meanwhile) => document.text().edit(&meanwhile.invert()),
-            None => document.text().clone(),
-        };
-        let snapshot = text::text::Text::from_string_exact(&self.snapshot);
-        let mut history = log.as_of(since);
-        // A patch, not a picture: the minimal exact edit
-        // (docs/editor/diff.md §9, decision 1).
-        let adopt = myersdiff::diff(&at_open, &snapshot);
-        let adopted = !rules::is_identity(&adopt);
-        if adopted {
-            let old_len = at_open.byte_count().min(u32::MAX as usize) as u32;
-            history.record(&adopt, old_len);
+        // The life that asked for the base is the life that lands:
+        // another base means another life took the location over.
+        if since.min(log.revision()) != self.since {
+            return;
         }
-        let committed = SyncState::new(snapshot, history);
+        let since = self.since;
+        let mut history = log.as_of(since);
+        let adopted = !rules::is_identity(&self.adopt);
+        if adopted {
+            history.record(&self.adopt, self.base_len);
+        }
+        let committed = SyncState::new(self.snapshot.clone(), history);
 
+        // The client's own edits since `since`. When the host's text
+        // differs from the one they were made on, they are carried
+        // over the difference here, exactly as the driver carries an
+        // edit over what it had not seen: `shown` is then the text
+        // that the document must show, and the driver starts from the
+        // same edits under the same identities. An edit that the
+        // difference leaves nothing of is not sent, and not counted.
+        let own = (since..)
+            .zip(log.entries_since(since))
+            .map(|(revision, (identity, op))| {
+                SyncEdit::captured(log.as_of(revision), op.clone(), identity)
+            });
+        let mut shown = committed.clone();
+        let mut dissolved = 0;
+        let own: Vec<SyncEdit> = if adopted {
+            own.filter_map(|edit| {
+                let carried = rebase::Action::apply(edit, &mut shown);
+                dissolved += u64::from(carried.is_none());
+                carried
+            })
+            .collect()
+        } else {
+            own.collect()
+        };
         let (edits, edits_rx) = mpsc::unbounded_channel();
-        for (revision, (identity, op)) in (since..).zip(log.entries_since(since)) {
-            let _ = edits.send(Local::Edit(SyncEdit::captured(
-                log.as_of(revision),
-                op.clone(),
-                identity,
-            )));
+        for edit in own {
+            let _ = edits.send(Local::Edit(edit));
         }
         SyncClients::put(
             store,
             self.location.clone(),
             ClientState::Live(Client {
+                channel: self.document.clone(),
+                server: Arc::clone(&self.server),
+                listed: false,
                 edits: edits.clone(),
                 stop,
-                attached_at: since,
+                attached_at: since + dissolved,
                 taken: 0,
                 applied: None,
             }),
@@ -759,19 +1291,14 @@ impl imba::command::DynamicCommand for AdoptSnapshot {
                 channel: self.document.clone(),
             },
         );
-        // The host is the source of truth from here: it watches the
-        // file and broadcasts reloads as its own edits; this client
-        // stops watching (docs: agents edit files, clients edit
-        // documents).
-        documents::OpenDocuments::set_host_synced(store, documents, document_id, true, fx);
 
         if adopted {
-            let shown = document.text().byte_count().min(u32::MAX as usize) as u32;
+            let length = document.text().byte_count().min(u32::MAX as usize) as u32;
             let base_revision = document.revision();
-            let landing = committed
+            let landing = shown
                 .slice_from(document.log())
-                .filter(|slice| !rules::is_identity(slice) && slice.old_len() == shown)
-                .and_then(|slice| Some((committed.log.head()?, slice)));
+                .filter(|slice| !rules::is_identity(slice) && slice.old_len() == length)
+                .and_then(|slice| Some((shown.log.head()?, slice)));
             if let Some((identity, slice)) = landing {
                 SyncClients::expect(store, &self.location, identity);
                 let applied = fx.scope(
@@ -804,34 +1331,32 @@ impl imba::command::DynamicCommand for AdoptSnapshot {
     }
 }
 
-struct GiveUp {
-    channels: Arc<DocumentChannels>,
-    documents: imba::store::Id<documents::OpenDocuments>,
-    location: ResourceLocation,
+/// News of the documents channel of one host, landed on the store.
+struct ReconcileHostDocuments {
+    authority: editor::location::Authority,
+    news: ahp_wire::client::DocumentsNews,
+    host: Arc<dyn DocumentsClient>,
 }
 
-impl imba::command::DynamicCommand for GiveUp {
+impl imba::command::DynamicCommand for ReconcileHostDocuments {
     fn id(&self) -> &'static str {
-        "docsync.give-up"
+        "docsync.reconcile"
     }
     fn name(&self) -> String {
-        "Release Document Channel".to_owned()
+        "ReconcileHostDocuments Documents".to_owned()
     }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut imba::command::Fx<'_>) {
-        if SyncClients::connecting(store, &self.location).is_some() {
-            SyncClients::detach(store, &self.location);
-        }
-        self.channels.forget_store(&self.location);
-        // Mode two: no document channel — this client subscribes to
-        // the resource itself and reloads on its own.
-        {
-            let documents = self.documents;
-            if let Some(document) =
-                documents::OpenDocuments::by_location(store, documents, &self.location)
-            {
-                documents::OpenDocuments::set_host_synced(store, documents, document, false, fx);
-                documents::lanes::sync_document_watches(store, documents, fx);
-                documents::lanes::refetch_document(store, documents, document, fx);
+    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut imba::command::Fx<'_>) {
+        match &self.news {
+            ahp_wire::client::DocumentsNews::Value(value) => {
+                // Another life of the host: every channel name of the
+                // old one is void, whatever the new value lists.
+                let reborn = HostDocuments::life(store, &self.authority)
+                    .is_some_and(|life| life != value.host);
+                SyncClients::reconcile(store, &self.authority, Some(value), reborn, &self.host);
+                HostDocuments::put(store, self.authority.clone(), value.clone());
+            }
+            ahp_wire::client::DocumentsNews::Gap => {
+                SyncClients::reconcile(store, &self.authority, None, false, &self.host);
             }
         }
     }
@@ -948,23 +1473,67 @@ impl documents::DocumentHook for DocsyncHook {
         _document: documents::DocumentId,
         location: Option<&editor::location::ResourceLocation>,
     ) {
-        // The invariant (2026-09-15): every located document that
-        // talks to the outside world is registered in OpenDocuments —
-        // so registration is where its document channel gets ensured.
         let Some(location) = location else {
             return;
         };
         if documents::is_synthetic(location) || !location.kind().is_document() {
             return;
         }
+        // A document stands on a channel when it was opened from
+        // the host (`DocumentChannels::open`): the channel waits for
+        // this registration. A document that was only built from a
+        // resource's text is registered without one, and stays a
+        // text of its own.
+        let Some(subscribed) = self.channels.claim(location) else {
+            return;
+        };
+        self.channels.attach(
+            documents,
+            location.clone(),
+            Arc::clone(&subscribed.server),
+            BaseRevision::Current,
+            Some(subscribed),
+        );
+    }
+
+    fn relocated(
+        &self,
+        store: &mut Store,
+        _documents: imba::store::Id<documents::OpenDocuments>,
+        _document: documents::DocumentId,
+        from: &editor::location::ResourceLocation,
+    ) {
+        self.release(store, from);
+    }
+
+    fn stored(
+        &self,
+        store: &mut Store,
+        documents: imba::store::Id<documents::OpenDocuments>,
+        _document: documents::DocumentId,
+        location: &editor::location::ResourceLocation,
+    ) {
+        // A document that stands on no channel was stored to a
+        // resource: a scratch saved as a file, a document saved under
+        // another name. It is the document of that resource now, so
+        // the host is asked for one, and this text stands on it. The
+        // host reads what was just written; the edits made since are
+        // the client's own.
+        if SyncClients::known(store, location)
+            || documents::is_synthetic(location)
+            || !location.kind().is_document()
+        {
+            return;
+        }
         let Some(client) = ahp_wire::fs::client_of(&self.directory, location) else {
             return;
         };
-        DocumentChannels::ensure(
-            &self.channels,
+        self.channels.attach(
             documents,
             location.clone(),
             client.documents,
+            BaseRevision::LastSave,
+            None,
         );
     }
 
@@ -977,11 +1546,22 @@ impl documents::DocumentHook for DocsyncHook {
         _doc: &editor::document::Document,
     ) {
         // The row leaves the collection right after this hook — no
-        // flag writes back into it; the release already unsubscribes
-        // its watch.
+        // flag writes back into it.
         if let Some(location) = location {
-            SyncClients::detach(store, location);
-            self.channels.forget_store(location);
+            self.release(store, location);
         }
+    }
+}
+
+impl DocsyncHook {
+    /// The document at `location` leaves its channel: the life is
+    /// told to stop, and an open of the location waits until it has
+    /// unsubscribed.
+    fn release(&self, store: &mut Store, location: &ResourceLocation) {
+        if SyncClients::known(store, location) {
+            self.channels.draining(location);
+        }
+        SyncClients::detach(store, location);
+        self.channels.forget_store(location);
     }
 }

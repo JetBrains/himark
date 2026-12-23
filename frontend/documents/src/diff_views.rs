@@ -46,8 +46,12 @@ impl Effect for OpenDiffPairEffect {
 pub enum DiffSideInput {
     /// Already a registered document — use it as-is.
     Open(crate::DocumentId),
-    /// Closed — the handler fetches and builds it, the landing registers.
-    Fetch(ResourceLocation),
+    /// Not registered — the handler gets its text and builds it, the
+    /// landing registers. A file of a host is opened
+    /// (`OpenDocumentEffect`): that side is the file's document and
+    /// follows it. A revision of a file, or an empty side, is read
+    /// (`FetchDocumentEffect`) and stays the text it was.
+    Closed(ResourceLocation),
 }
 
 impl DiffSideInput {
@@ -58,7 +62,7 @@ impl DiffSideInput {
     ) -> Self {
         match OpenDocuments::by_location(store, documents, &location) {
             Some(document) => DiffSideInput::Open(document),
-            None => DiffSideInput::Fetch(location),
+            None => DiffSideInput::Closed(location),
         }
     }
 }
@@ -81,6 +85,9 @@ pub enum DiffSide {
     Built {
         location: ResourceLocation,
         document: crate::BuiltDocument,
+        /// The host's channel of an opened side, kept until the
+        /// landing has registered it.
+        channel: Option<crate::ChannelGuard>,
     },
 }
 
@@ -476,7 +483,12 @@ fn register_or_reuse(
 ) -> crate::DocumentId {
     match side {
         DiffSide::Open(id) => id,
-        DiffSide::Built { location, document } => {
+        // `_channel` is dropped after the registration below.
+        DiffSide::Built {
+            location,
+            document,
+            channel: _channel,
+        } => {
             match OpenDocuments::by_location(store, documents, &location) {
                 Some(id) => id,
                 None => {
