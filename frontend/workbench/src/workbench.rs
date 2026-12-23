@@ -434,17 +434,17 @@ impl View for Workbench {
         store: &'w Store,
         ui: &'w UiCtx,
     ) -> imba::focus::FocusData<'w, WorkbenchCommand> {
-        let root = self.root.focus_data(store, ui).map(WorkbenchCommand::Node);
+        // The chat column and the tree stand side by side, and one of
+        // them has the keyboard. Only that one answers: the other is
+        // not on the focused path, so its keys, its commands and its
+        // text seat stay out. (With both merged, Enter at a terminal
+        // ran the composer's newline, and the input method was handed
+        // the composer.)
         match &self.chat {
-            Some(chat) => {
-                let chat_takes = self.chat_focused || self.root.is_vacant();
-                let chat = chat.node.focus_data(store, ui).map(WorkbenchCommand::Chat);
-                match chat_takes {
-                    true => chat.merge_over(root),
-                    false => root.merge_over(chat),
-                }
+            Some(chat) if self.chat_focused || self.root.is_vacant() => {
+                chat.node.focus_data(store, ui).map(WorkbenchCommand::Chat)
             }
-            None => root,
+            _ => self.root.focus_data(store, ui).map(WorkbenchCommand::Node),
         }
     }
 

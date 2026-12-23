@@ -421,6 +421,165 @@ fn the_chat_docks_left_when_the_window_is_wide() {
     assert!(slot_filled(&app), "the chat owns the workbench again");
 }
 
+/// A panel that takes no text (a terminal, a diff) has the keyboard
+/// beside the chat column: what is typed, and what the input method
+/// commits, must not land in the composer that stands unfocused.
+#[test]
+fn a_focused_panel_keeps_the_keyboard_from_the_composer_beside_it() {
+    let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
+    let _ = app.add_window();
+    let window = app.sole_window();
+    let mut wide = gfx_raster::raster_tuple((3200, 1000)).expect("surface");
+    app.draw_window(window, &wide.canvas());
+
+    struct EnterSession;
+    impl himark::commands::HimarkCommand for EnterSession {
+        fn id(&self) -> &'static str {
+            "test.enter-session"
+        }
+        fn name(&self) -> String {
+            String::new()
+        }
+        fn perform(
+            &self,
+            store: &mut Store,
+            _ui: &imba::ui::UiCtx,
+            bound: &imba::focus::Bindings,
+            fx: &mut himark::app::AppFx<'_>,
+        ) {
+            let Some(window) = workbench_shell::app::bound_window(self.id(), bound) else {
+                return;
+            };
+            let target = ahp_wire::SessionId {
+                host: ahp_wire::client::HostId::LOCAL,
+                session: ahp_wire::client::SessionUri::new("ahp-session:/volatile"),
+            };
+            workbench_shell::app::switch_session(store, window, target, fx)
+        }
+    }
+    assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
+        window,
+        Arc::new(EnterSession)
+    )]));
+    let uri = ahp_wire::client::ChatUri::new("ahp-chat:/volatile");
+    let home = ahp_wire::SessionId {
+        host: ahp_wire::client::HostId::LOCAL,
+        session: ahp_wire::client::SessionUri::new("ahp-session:/volatile"),
+    };
+    let chats =
+        ahp_session::session::state::Hosts::ensure_state(&mut app.store_mut(), &home).chats();
+    let panel = ahp_chat::chat::ChatPanel::new(
+        app.store(),
+        &app.ui_ctx(),
+        ahp_wire::client::HostId::LOCAL,
+        "ahp-session:/volatile",
+        chats,
+        uri.clone(),
+        ahp_chat::chats::Chats::catalog(app.store(), chats)
+            .unwrap_or_else(ahp_chat::chats::Catalog::noop),
+    );
+    ahp_chat::chats::Chats::put(&mut app.store_mut(), chats, uri.clone(), panel);
+    settle(&mut app, &mut wide);
+
+    let composed = |app: &mut Himark| -> Option<String> {
+        app.with_ime_client(app.sole_origin(), |client| {
+            client.substring_utf16(0, u32::MAX).unwrap_or_default()
+        })
+    };
+
+    assert!(app.perform_registered(window, "chat.composer"));
+    settle(&mut app, &mut wide);
+    assert_eq!(
+        composed(&mut app).as_deref(),
+        Some(""),
+        "the composer has the keyboard and is empty"
+    );
+
+    /// A panel that takes no text and no key.
+    #[derive(Clone)]
+    struct Mute;
+    impl View for Mute {
+        type Command = imba::dyn_view::DynCommand;
+        fn perform(
+            &mut self,
+            _store: &mut Store,
+            _ui: &UiCtx,
+            _command: Self::Command,
+            _fx: &mut imba::effect::Effects<'_, Self::Command>,
+        ) {
+        }
+        fn display<'a>(
+            &'a self,
+            _arena: &'a imba::arena::Arena,
+            _store: &'a Store,
+            _ui: &'a UiCtx,
+        ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
+            imba::layout::Fill::new()
+        }
+    }
+    impl hikit::panel::PanelView for Mute {
+        type Place = hikit::navigation::NoPlace;
+        fn title(&self, _store: &Store) -> String {
+            "mute".to_owned()
+        }
+        fn dismantle(&mut self, _store: &mut Store) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    struct OpenMute;
+    impl himark::commands::HimarkCommand for OpenMute {
+        fn id(&self) -> &'static str {
+            "test.open-mute"
+        }
+        fn name(&self) -> String {
+            String::new()
+        }
+        fn perform(
+            &self,
+            store: &mut Store,
+            ui: &imba::ui::UiCtx,
+            bound: &imba::focus::Bindings,
+            fx: &mut himark::app::AppFx<'_>,
+        ) {
+            let Some(window) = workbench_shell::app::bound_window(self.id(), bound) else {
+                return;
+            };
+            let mut entity = ::workbench::window::Windows::window(store, window).expect("window");
+            fx.scope(himark::app::AppCommand::Verb, |fx| {
+                entity.open_panel(store, ui, Box::new(Mute), fx)
+            });
+            entity.workbench_mut().focus_chat(false);
+            ::workbench::window::Windows::put(store, window, entity);
+        }
+    }
+    assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
+        window,
+        Arc::new(OpenMute)
+    )]));
+    settle(&mut app, &mut wide);
+    let held = ::workbench::window::Windows::window_ref(app.store(), window).expect("window");
+    assert!(held.workbench().chat().is_some(), "the chat stands beside");
+    assert!(!held.workbench().chat_focused(), "the panel has the keyboard");
+
+    assert_eq!(
+        composed(&mut app),
+        None,
+        "the input method finds no text to edit: the focused panel has none"
+    );
+    let _ = test_driver::type_text(&mut app, "typed at the panel");
+    let _ = test_driver::key(&mut app, Key::Enter, Default::default());
+    settle(&mut app, &mut wide);
+
+    assert!(app.perform_registered(window, "chat.composer"));
+    settle(&mut app, &mut wide);
+    assert_eq!(
+        composed(&mut app).as_deref(),
+        Some(""),
+        "nothing that was typed at the panel reached the composer"
+    );
+}
+
 /// `HIMARK_SHOT=<dir> cargo test -p himark dump_chat_narrow_screenshot -- --ignored`
 /// — the squeezed case: a document open in a window too narrow
 /// for both; the panel must win the whole workbench.
