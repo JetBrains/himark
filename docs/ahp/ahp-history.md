@@ -23,12 +23,16 @@ interpreted as described in RFC 2119.
 
 ## 1. Availability
 
-There is no capability advertisement. `initialize` negotiates only
-the protocol version string (`"0.7.0"`); absence is the gate: a
-server that does not serve history answers subscriptions of unknown
-channels with `-32001`, and a client arms its history features on
-the discovery entries below, which a server without the extension
-simply never publishes.
+A host lists the extensions that it serves in the answer to
+`initialize`, under `_meta.extensions`: an array of names —
+`"documents"`, `"search"`, `"lsp"`, `"history"`, `"locations"`. A
+host whose answer has no such key serves none of them. A client
+decides by the list, once for each connection, before it asks for
+anything; it does not find out from a failed call.
+
+This extension is `"history"`. A host that does not serve it answers
+subscriptions of unknown channels with `-32001` and never publishes
+the discovery entries below.
 
 ## 2. Discovery: the changeset catalog
 

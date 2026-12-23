@@ -10,6 +10,8 @@ fn lsp_backend() -> (tempfile::TempDir, Arc<ClientDirectory>, std::path::PathBuf
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),

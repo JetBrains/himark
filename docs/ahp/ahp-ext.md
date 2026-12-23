@@ -31,15 +31,18 @@ The load-bearing decisions, up front:
    the LSP asks each route by the location's AUTHORITY — the fs
    precedent, verbatim. Nothing downstream can tell; the door is the
    authority, not the caller.
-2. **Absence is the gate.** There is no capability negotiation: the
-   initialize handshake checks the protocol version string and
-   nothing else. A seat that does not serve an extension answers the
-   error its default method answers; an unknown method answers
-   JSON-RPC method-not-found; the client's extension arms are gated
-   by resource authority (an `ahp`-scoped location implies a seat
-   that serves the surface). Both ends live in one workspace and move
-   in one commit — the version that matters is the protocol
-   version, pinned and intersected at initialize.
+2. **A host lists its extensions.** The answer to `initialize`
+   carries `_meta.extensions`, the names of the extensions that the
+   host serves (`documents`, `search`, `lsp`, `history`,
+   `locations`); a host without the key serves none. The client
+   decides by the list, once for each connection, and never from a
+   failed call: a call that fails is a host that could not answer,
+   not a host of another kind. An unserved method still answers
+   JSON-RPC method-not-found. The client reads the list for
+   documents — over a host without them it serves the document
+   channels itself (docs/ahp/ahp-documents.md §9); its search, LSP,
+   history and locations arms are still gated by resource authority
+   alone.
 3. **A document is a CHANNEL.** State = `{text, version}`; the fold
    has ONE action kind — an operation, a set of replaces — and
    folding it is applying it. Every client of a session shares its

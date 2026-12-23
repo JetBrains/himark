@@ -272,6 +272,8 @@ fn host_config(
     ceh: agent_host::ceh::CehConfig,
 ) -> agent_host::server::HostConfig {
     agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.join("data"),
         claude_binary: "false".to_owned(),
@@ -539,6 +541,8 @@ async fn the_intellij_server_of_a_configured_root_answers() {
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),

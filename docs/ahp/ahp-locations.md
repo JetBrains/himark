@@ -22,10 +22,16 @@ interpreted as described in RFC 2119.
 
 ## 1. Availability
 
-There is no capability advertisement. `initialize` negotiates only
-the protocol version string (`"0.7.0"`); absence is the gate: a
-server that does not serve these methods answers the standard
-JSON-RPC *Method not found* error.
+A host lists the extensions that it serves in the answer to
+`initialize`, under `_meta.extensions`: an array of names —
+`"documents"`, `"search"`, `"lsp"`, `"history"`, `"locations"`. A
+host whose answer has no such key serves none of them. A client
+decides by the list, once for each connection, before it asks for
+anything; it does not find out from a failed call.
+
+This extension is `"locations"`. A host that does not serve it
+answers these methods with the standard JSON-RPC *Method not found*
+error.
 
 ## 2. The channel
 

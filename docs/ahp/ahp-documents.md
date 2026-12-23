@@ -21,12 +21,18 @@ interpreted as described in RFC 2119.
 
 ## 1. Availability
 
-There is no capability advertisement. `initialize` negotiates only
-the protocol version string (`"0.7.0"`); absence is the gate: a
-server that does not serve `openDocument` or `storeDocument` answers
-the standard JSON-RPC *Method not found* error, and a client arms its
-document features on the resource authority it connects to, not on an
-advertised flag.
+A host lists the extensions that it serves in the answer to
+`initialize`, under `_meta.extensions`: an array of names —
+`"documents"`, `"search"`, `"lsp"`, `"history"`, `"locations"`. A
+host whose answer has no such key serves none of them. A client
+decides by the list, once for each connection, before it asks for
+anything; it does not find out from a failed call.
+
+This extension is `"documents"`. A host that does not serve it
+answers `openDocument` and `storeDocument` with the standard JSON-RPC
+*Method not found* error. Over such a host the reference client
+serves the same channels itself, on top of reading, watching and
+writing the resource (§9).
 
 ## 2. Concepts
 
@@ -42,8 +48,8 @@ where `<seq>` is a server-assigned sequence number. The scheme is
 server-defined and opaque; clients never mint document URIs. A
 document's state is a text and a version. A document belongs to
 the host, not to a session (docs/ahp/host-and-session.md): a file
-has one mirror, whoever opened it, and a document lives while a
-client is subscribed to it (§4.4).
+has one mirror, whoever opened it. How long a document lives is the
+host's policy (§4.4); a client never assumes that it still exists.
 
 ### 2.2 Version
 
@@ -401,19 +407,34 @@ is no snapshot-replacement action and no reload event.
 
 ### 4.4 Lifecycle
 
-A document lives at least as long as it has subscribers. When the
-last subscriber unsubscribes (or disconnects), the server disposes
-the document: the channel state, the mirror association, and the
-mirror's file watch are removed. Disposal emits no action (there is
-nobody to hear it); a subsequent `openDocument` creates a new
-document at a fresh channel URI. There is no close action on the
-channel.
+A document is a text that the host was asked to hold. The host MAY
+dispose it — the channel state, the mirror association and the
+mirror's file watch — when it judges that nobody needs it, and it
+loses every document when it restarts. Disposal emits no action; a
+subsequent `openDocument` creates a new document at a fresh channel
+URI. There is no close action on the channel.
+
+The policy of this host:
+
+- The last subscriber sends `unsubscribe`: the client said that it
+  is done, and the document is disposed at once.
+- The connection of the last subscriber closes: the client lost the
+  link and said nothing. The document is kept, and reloaded from
+  disk as before, for one hour. A `reconnect` or a `subscribe` in
+  that time finds it; after it, the document is disposed.
+
+**The client's side.** A document can be gone whenever the client
+looks: after the hour, after a restart of the host, or because the
+host's policy changed. The client learns it from the documents
+channel (§8), never from the document's own channel, and the holder
+of the document decides what follows (§8.3). It never goes on with a
+text that no channel feeds.
 
 ## 5. Client synchronization (non-normative)
 
 The contract in §3.3 and §4 is the protocol's write-ahead pattern
 applied to text. The reference client
-(`frontend/hiahp/src/docsync.rs`):
+(`frontend/ahp-docsync`):
 
 - keeps **stable** — the last text confirmed by the channel, at its
   version identifier — plus a **pending** tail of its own operations
@@ -495,3 +516,138 @@ defined as silent discards (§3.3).
 | dispatched `base` not the document's current version (lost the race) | **not a fault** — silently discarded; outcome observed on the stream (§3.3) |
 | malformed operation | silently discarded — a client defect; every constraint is client-checkable |
 | dispatch against an unknown / disposed document | silently discarded |
+
+## 8. The documents channel
+
+The documents that a host holds are themselves a channel,
+`ahp-documents://`. Its value is the collection:
+
+```json
+{
+  "host": "6f1c…",
+  "documents": [
+    { "document": "ahp-document:/67", "uri": "file:///repo/src/a.rs" },
+    { "document": "ahp-document:/68" }
+  ]
+}
+```
+
+- `host` names one life of the host process. It is minted when the
+  process starts and never repeats. Document channels are numbered
+  per life, so a channel URI means nothing across lives: when `host`
+  differs from the one a client saw last, every document channel
+  that the client knows is gone, whatever the list says under the
+  same name.
+- `documents` has one row for each document, in the order they were
+  opened. `uri` is the mirrored resource; a document opened from
+  `text` has none.
+
+The value lists every document of the host, not only those that the
+subscriber opened: knowing of a document and having opened it are
+different things, and only the second is a claim on it.
+
+### 8.1 Subscribe and snapshot
+
+`subscribe` to `ahp-documents://` answers the usual snapshot
+(`resource`, `state`, `fromSeq`) with the value as `state`. The
+channel always exists; a host without the Documents extension
+answers `-32001`.
+
+### 8.2 Action: `documents/changed`
+
+```json
+{ "type": "documents/changed", "host": "6f1c…", "documents": [ … ] }
+```
+
+The one action of the channel carries the whole new value; the
+reducer replaces the state with it. The host emits it:
+
+- when `openDocument` creates a document;
+- when a document is disposed (§4.4);
+- after every `reconnect` of a subscriber of the channel, whether
+  the gap was replayed or not, and whether the value changed or not.
+  A client that comes back therefore always receives the value as it
+  is now, after any replayed actions.
+
+A collection is small and changes rarely, so there are no row
+actions.
+
+### 8.3 The client's claim (non-normative)
+
+The reference client opens a file with `openDocument` and nothing
+else: the text that it shows first is the snapshot of the channel that
+came back, and the document is registered at the file's location
+standing on that channel. A file that cannot be opened is an error,
+and no document appears. Reading a resource (`resourceRead`) is a
+different act — a preview, a pinned revision — and what is built from
+it is never registered at a file's location.
+
+For each location that it opened, the client keeps an entry of its
+open documents; the entry outlives any channel
+(`frontend/ahp-docsync`). A document that came to a file's location
+without an open — a scratch saved under a new name — takes a channel
+when its store lands, with the stored text as the common ground. It subscribes to the documents channel of
+each host that it has documents on, and on every value compares:
+
+- a document whose channel was in an earlier value and is not in
+  this one is **lost**;
+- when `host` differs from the last value, every document it has on
+  that host is lost.
+
+When the wire reports that a reconnect could not replay the gap (the
+client-side `Gap`), nothing is lost — the host still has the documents
+and every edit that reached it — but a chain of operations with a hole
+is worth nothing: the client subscribes to each of its channels again
+and takes the snapshot against its text of the moment.
+
+A lost document keeps its identity and its text. Because the client
+was asked to open the location — that is its claim on the collection
+— it asks the host for a document again at once with `openDocument`,
+and the entry attaches to the new channel. It reads no file and
+watches none.
+
+What the host lost with the document is every edit since the last
+save; the client's text is the only copy of them. So the new life
+does not begin from the client's text of the moment but from its
+text at the last save: the difference between that and the host's
+snapshot is what the file became meanwhile, and lands on the
+document as the host's edit; the client's edits since the save are
+carried over that difference and dispatched on top of the snapshot,
+as pending operations of §5. They stay unsaved. A document without
+unsaved edits is the same case with nothing to carry.
+
+Nothing that is linear in the text runs on the UI thread. The task
+that subscribed builds the rope of the snapshot, once; an open hands
+that rope to whoever builds the document. An attach is two steps: the
+UI thread hands over the rope of the document at its base revision
+(ropes are persistent, so this costs the edits since that revision),
+the channel's task finds the difference to the snapshot, and the UI
+thread lands the difference — unless the base moved meanwhile, and
+then the attach is declined and the next life makes it.
+
+## 9. Documents served by the client (non-normative)
+
+Over a host that does not list `"documents"` the reference client
+serves this extension itself (`frontend/ahp-wire`,
+`resource_documents.rs`), on what every host has: `resourceRead`,
+`resourceWrite` and a resource watch. Nothing above the wire can
+tell: `openDocument`, the document channel, `storeDocument` and the
+documents channel answer as §3, §4 and §8 say.
+
+- The client is the party that orders the document's operations. It
+  runs the host's own document (`himark_ahp_ext_types::mirror`): a
+  dispatch whose `base` is the current version is applied and
+  echoed, any other is discarded.
+- `openDocument` asks for the watch first and reads the resource
+  second, so no change falls between the two. A watch event reads the
+  resource again, and the difference — three-way over the last text that the
+  resource and the document agreed on (§6) — goes out as one
+  `document/applied`. A watch that died with its connection is asked
+  for again, and the resource is read once more for what changed
+  meanwhile.
+- `storeDocument` writes the resource.
+- The channels are named `client-document:/<n>` and never reach the
+  host. The collection's `host` names the client's own process, so
+  these documents outlive a restart of the host.
+- There is one subscriber, so `unsubscribe` disposes the document.
+

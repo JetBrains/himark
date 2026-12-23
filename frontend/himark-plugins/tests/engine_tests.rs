@@ -332,6 +332,8 @@ fn hosted_engine_probed(
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),
@@ -5821,6 +5823,8 @@ fn two_wire_clients_converge_on_one_document() {
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),
@@ -6054,6 +6058,8 @@ fn two_wire_clients_share_annotations() {
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),
@@ -6210,6 +6216,8 @@ fn two_engines_sync_a_live_document() {
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),
@@ -6387,6 +6395,8 @@ fn a_late_joiner_adopts_a_document_edited_before_it_opened() {
     let socket = dir.path().join("backend.sock");
     let serving = socket.clone();
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: "false".to_owned(),
@@ -6588,6 +6598,8 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
     let serving = socket.clone();
 
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         data_dir: dir.path().join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir.path()),
         codex_binary: agent_host::testing::fake_codex_command(dir.path()),
@@ -6757,6 +6769,8 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
     let serving = socket.clone();
     let data_dir = dir.path().join("data");
     let config = agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         data_dir: data_dir.clone(),
         claude_binary: agent_host::testing::fake_cli_command(dir.path()),
         claude_home: dir.path().join("dot-claude"),

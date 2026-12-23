@@ -96,6 +96,19 @@ pub struct HostConfig {
     /// The Code Engine Host; `None` = the built-in `language_servers`
     /// table serves every path (docs/code-engine.md §3).
     pub ceh: Option<crate::ceh::CehConfig>,
+
+    /// How long the channels of a closed connection are kept without
+    /// a subscriber, for the client that reconnects.
+    pub abandoned_patience: std::time::Duration,
+
+    /// Whether this host serves the Documents extension. A host
+    /// without it does not list it, and answers its methods and
+    /// channels as a host that never heard of them.
+    pub documents: bool,
+}
+
+impl HostConfig {
+    pub const ABANDONED_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 }
 
 /// TEST SUPPORT: no production caller outside this crate.
@@ -139,6 +152,8 @@ impl Default for HostConfig {
                 .unwrap_or_else(|| PathBuf::from(".himark-agent-host"))
                 .join("fsp"),
             ceh: crate::ceh::CehConfig::discover(),
+            abandoned_patience: Self::ABANDONED_PATIENCE,
+            documents: true,
         }
     }
 }
@@ -393,6 +408,7 @@ fn subscribe_outbox(state: &mut State, channel: &Uri, connection: u64, outbox: &
     }
     rows.push_back_mut((connection, outbox.clone()));
     state.subscribers.insert_mut(channel.clone(), rows);
+    state.abandoned.remove_mut(channel);
 }
 
 /// A channel's last subscriber left — by `unsubscribe` or by its
@@ -422,8 +438,64 @@ fn dispose_unsubscribed(state: &mut State, channel: &Uri) -> Vec<(Vec<String>, U
             state.mirrors.remove_mut(&resource);
             closed.push((working_directories(state), resource));
         }
+        announce_documents(state);
     }
     closed
+}
+
+/// The value of the documents channel: every document that the host
+/// holds, in the order of their opening
+/// (docs/ahp/ahp-documents.md §8).
+fn documents_value(state: &State) -> himark_ahp_ext_types::documents::DocumentsState {
+    let mut rows: Vec<(u64, himark_ahp_ext_types::documents::DocumentRow)> = state
+        .documents
+        .iter()
+        .map(|(channel, entry)| {
+            let seq = channel[crate::documents::CHANNEL_PREFIX.len()..]
+                .parse()
+                .unwrap_or(u64::MAX);
+            (
+                seq,
+                himark_ahp_ext_types::documents::DocumentRow {
+                    document: channel.clone(),
+                    uri: entry.uri.clone(),
+                },
+            )
+        })
+        .collect();
+    rows.sort_by_key(|(seq, _)| *seq);
+    himark_ahp_ext_types::documents::DocumentsState {
+        host: state.life.to_string(),
+        documents: rows.into_iter().map(|(_, row)| row).collect(),
+    }
+}
+
+/// Tell the subscribers of the documents channel its value: a
+/// document was opened or disposed, or a client came back and must
+/// compare what it holds with what there is.
+fn announce_documents(state: &mut State) {
+    let channel = himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL.to_owned();
+    let mut value = serde_json::to_value(documents_value(state)).expect("a wire value");
+    value["type"] =
+        Value::String(himark_ahp_ext_types::documents::DOCUMENTS_CHANGED.to_owned());
+    state.server_seq += 1;
+    let envelope = ahp_types::actions::ActionEnvelope {
+        channel: channel.clone(),
+        action: StateAction::Unknown(value),
+        server_seq: state.server_seq as u64,
+        origin: None,
+        rejection_reason: None,
+    };
+    let line = rpc::line(&rpc::notification("action", &envelope));
+    if let Some(subscribers) = state.subscribers.get(&channel) {
+        for (_, outbox) in subscribers.iter() {
+            let _ = outbox.send(line.clone());
+        }
+    }
+    state.replay.enqueue_mut(envelope);
+    if state.replay.len() > REPLAY_DEPTH {
+        state.replay.dequeue_mut();
+    }
 }
 
 /// The working directories of every session, without repeats: where
@@ -689,6 +761,13 @@ struct State {
     /// disk reloads for mirrors (documents/reload.rs) and broadcasts
     /// them as its own edits.
     mirror_watches: rpds::HashTrieMapSync<Uri, WatchEntry>,
+
+    /// Names this life of the host process on the documents channel.
+    life: Arc<str>,
+
+    /// The channels that lost their last subscriber to a closed
+    /// connection, and when. A subscriber takes a channel out.
+    abandoned: rpds::HashTrieMapSync<Uri, std::time::Instant>,
 
     contents: rpds::HashTrieMapSync<Uri, String>,
 
@@ -1105,6 +1184,8 @@ impl Host {
                     locations: rpds::HashTrieMapSync::new_sync(),
                     watches: rpds::HashTrieMapSync::new_sync(),
                     mirror_watches: rpds::HashTrieMapSync::new_sync(),
+                    life: Arc::from(crate::uuid_v4()),
+                    abandoned: rpds::HashTrieMapSync::new_sync(),
                     contents: rpds::HashTrieMapSync::new_sync(),
                     replay: rpds::QueueSync::new_sync(),
                     next_connection: 0,
@@ -1380,7 +1461,8 @@ impl Host {
         }
     }
 
-    pub(crate) fn close_connection(&self, connection: u64) {
+    pub(crate) fn close_connection(self: &Arc<Self>, connection: u64) {
+        let mut abandoned: Vec<Uri> = Vec::new();
         let search = self.update(|state| {
             let channels: Vec<Uri> = state.subscribers.keys().cloned().collect();
             let mut touched: Vec<Uri> = Vec::new();
@@ -1414,21 +1496,23 @@ impl Host {
                 state.subscribers.remove_mut(&channel);
             }
 
-            // A dying connection is its subscriptions' unsubscribe:
-            // every channel it leaves subscriber-less is disposed
-            // exactly as `unsubscribe` would — its watches used to
-            // outlive it for the host's lifetime (2026-11-13).
-            // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
+            // A dying connection is NOT its subscriptions' unsubscribe:
+            // the client did not say that it is done, it lost the
+            // link, and `reconnect` asks for the same channels again.
+            // Every channel that the connection leaves without a
+            // subscriber is kept for `abandoned_patience` and is
+            // disposed then, unless somebody subscribed meanwhile
+            // (2026-12-22: a document dropped at once left the client
+            // with a text that nothing fed).
+            let now = std::time::Instant::now();
             for channel in &touched {
                 let emptied = state
                     .subscribers
                     .get(channel)
                     .is_none_or(|rows| rows.is_empty());
-                if !emptied {
-                    continue;
-                }
-                for (dirs, uri) in dispose_unsubscribed(state, channel) {
-                    let _ = self.doc_feed.send(DocumentFeed::Close { dirs, uri });
+                if emptied {
+                    state.abandoned.insert_mut(channel.clone(), now);
+                    abandoned.push(channel.clone());
                 }
             }
 
@@ -1442,6 +1526,7 @@ impl Host {
         if let Some(search) = search {
             search.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        self.dispose_abandoned_later(abandoned);
         // The dying connection may have been a session's last
         // subscriber: its folders leave the FSP registry.
         self.fsp_sync_folders();
@@ -1589,6 +1674,9 @@ impl Host {
                 Err(error) => rpc::failure(id, INVALID_PARAMS, error.to_string()),
             },
             "reconnect" => self.reconnect(connection, outbox, id, params),
+            method @ ("openDocument" | "storeDocument") if !self.serves_documents() => {
+                rpc::failure(id, METHOD_NOT_FOUND, format!("Method not found: {method}"))
+            }
             "openDocument" => self.open_document(id, params),
             "storeDocument" => self.store_document(id, params),
             method if method.starts_with("lsp/") => {
@@ -1684,7 +1772,14 @@ impl Host {
                 // machine's name and its OS (the drawer reads
                 // "studio · macOS"). Extension keys, as the protocol
                 // reserves `_meta` for.
-                meta: Some(host_identity_meta()),
+                meta: Some({
+                    let mut meta = host_identity_meta();
+                    meta.insert(
+                        himark_ahp_ext_types::EXTENSIONS_KEY.to_owned(),
+                        Value::from(self.extensions()),
+                    );
+                    meta
+                }),
             },
         )
     }
@@ -1723,6 +1818,7 @@ impl Host {
             self.update(|state| {
                 for channel in &channels {
                     let known = channel == ROOT
+                        || channel == himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL
                         || state.sessions.contains_key(channel)
                         || state.chats.contains_key(channel)
                         || state.terminals.contains_key(channel)
@@ -1750,6 +1846,15 @@ impl Host {
                         })
                         .cloned(),
                 );
+                // A client that comes back hears what there is now:
+                // the documents it holds may be gone, and a host that
+                // was restarted has nothing to replay.
+                if channels
+                    .iter()
+                    .any(|channel| channel == himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL)
+                {
+                    announce_documents(state);
+                }
             });
             return rpc::success(
                 id,
@@ -1767,7 +1872,12 @@ impl Host {
             // is re-subscribing the outbox so live broadcasts resume
             // — the client keeps its own replica and ignores the
             // snapshot payload on this path.
-            if channel.starts_with(crate::documents::CHANNEL_PREFIX) {
+            if channel == himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL {
+                self.update(|state| {
+                    subscribe_outbox(state, channel, connection, outbox);
+                    announce_documents(state);
+                });
+            } else if channel.starts_with(crate::documents::CHANNEL_PREFIX) {
                 let _ = self.subscribe_document(connection, outbox, id, channel);
             } else if crate::history::channel_folder(channel).is_some() {
                 let _ = self.subscribe_history(connection, outbox, id, channel);
@@ -1801,6 +1911,10 @@ impl Host {
             return self.subscribe_history(connection, outbox, id, channel);
         }
 
+        if channel == himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL && self.serves_documents()
+        {
+            return self.subscribe_documents(connection, outbox, id);
+        }
         if channel.starts_with(crate::documents::CHANNEL_PREFIX) {
             return self.subscribe_document(connection, outbox, id, channel);
         }
@@ -2924,6 +3038,70 @@ impl Host {
         if errored {
             self.purge_queue(chat);
         }
+    }
+
+    /// The channels that a closed connection left without a
+    /// subscriber are disposed after `abandoned_patience`, each one
+    /// only when nobody subscribed to it since.
+    fn dispose_abandoned_later(self: &Arc<Self>, channels: Vec<Uri>) {
+        if channels.is_empty() {
+            return;
+        }
+        let patience = self.config.abandoned_patience;
+        let Some(runtime) = &self.runtime else {
+            self.dispose_abandoned(&channels, patience);
+            return;
+        };
+        let host = Arc::downgrade(self);
+        runtime.spawn(async move {
+            tokio::time::sleep(patience).await;
+            if let Some(host) = host.upgrade() {
+                host.dispose_abandoned(&channels, patience);
+            }
+        });
+    }
+
+    fn dispose_abandoned(self: &Arc<Self>, channels: &[Uri], patience: std::time::Duration) {
+        self.update(|state| {
+            for channel in channels {
+                // A later close of another connection restarts the
+                // wait: its own timer disposes the channel.
+                let due = state
+                    .abandoned
+                    .get(channel)
+                    .is_some_and(|since| since.elapsed() >= patience);
+                if !due {
+                    continue;
+                }
+                state.abandoned.remove_mut(channel);
+                // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
+                for (dirs, uri) in dispose_unsubscribed(state, channel) {
+                    let _ = self.doc_feed.send(DocumentFeed::Close { dirs, uri });
+                }
+            }
+        });
+        // A disposed session's folders leave the FSP registry.
+        self.fsp_sync_folders();
+    }
+
+    fn serves_documents(&self) -> bool {
+        self.config.documents
+    }
+
+    /// The extensions that this host serves, as `initialize` lists
+    /// them (docs/ahp/ahp-ext.md, decision 2).
+    fn extensions(&self) -> Vec<&'static str> {
+        use himark_ahp_ext_types::extension;
+        [
+            extension::DOCUMENTS,
+            extension::SEARCH,
+            extension::LSP,
+            extension::HISTORY,
+            extension::LOCATIONS,
+        ]
+        .into_iter()
+        .filter(|name| *name != extension::DOCUMENTS || self.serves_documents())
+        .collect()
     }
 
     /// A question to the user waits `question_patience` and is then
@@ -4053,6 +4231,7 @@ impl Host {
                 state.mirrors.insert_mut(uri.clone(), channel.clone());
             }
             state.document_seq = seq;
+            announce_documents(state);
             // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
             if let Some((dirs, uri)) = &feed {
                 let _ = self.doc_feed.send(DocumentFeed::Open {
@@ -4137,39 +4316,18 @@ impl Host {
         let feed = self.update(|state| {
             let mut entry = state.documents.get(channel)?.clone();
             let mut document = entry.document.clone();
-            let current = himark_ahp_ext_types::text::materialize(document.text());
-            let base = entry.disk_text.clone().unwrap_or_else(|| current.clone());
-            if fetched == base {
-                return None;
-            }
-            let target = match current == base {
-                true => fetched.clone(),
-                false => crate::documents::reload::merged(&base, &current, &fetched),
-            };
-            let spans = crate::documents::reload::spans(&current, &target);
-            entry.disk_text = Some(fetched.clone());
-            if spans.is_empty() {
+            let mut disk = entry.disk_text.clone();
+            let mut seq = state.document_seq;
+            let action = document.reload(&mut disk, fetched.clone(), || {
+                seq += 1;
+                crate::documents::mint(seq)
+            });
+            state.document_seq = seq;
+            entry.disk_text = disk;
+            let Some(action) = action else {
                 state.documents.insert_mut(channel.clone(), entry);
                 return None;
-            }
-            let seq = state.document_seq + 1;
-            state.document_seq = seq;
-            if std::env::var_os("HIHOST_TRACE").is_some() {
-                eprintln!(
-                    "[hihost] reload_mirror {channel}: {} span(s), base v{}",
-                    spans.len(),
-                    document.version(),
-                );
-            }
-            let action = himark_ahp_ext_types::documents::DocumentApplied {
-                base: document.version(),
-                operation: himark_ahp_ext_types::text::wire_of(document.text(), &spans),
-                id: crate::documents::mint(seq),
-                origin: None,
             };
-            if !document.dispatch(&action) {
-                return None;
-            }
             let uri = entry.uri.clone();
             let dirs = Some(working_directories(state));
             entry.document = document;
@@ -4208,6 +4366,22 @@ impl Host {
             Some(())
         });
         let _ = feed;
+    }
+
+    /// The documents channel: the subscriber gets the value now and
+    /// every later one (docs/ahp/ahp-documents.md §8).
+    fn subscribe_documents(&self, connection: u64, outbox: &Outbox, id: u64) -> JsonRpcMessage {
+        let channel = himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL.to_owned();
+        let snapshot = self.update(|state| {
+            let snapshot = serde_json::json!({
+                "resource": channel,
+                "state": documents_value(state),
+                "fromSeq": state.server_seq,
+            });
+            subscribe_outbox(state, &channel, connection, outbox);
+            snapshot
+        });
+        rpc::success(id, serde_json::json!({ "snapshot": snapshot }))
     }
 
     fn subscribe_document(

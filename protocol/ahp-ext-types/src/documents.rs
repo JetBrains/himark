@@ -124,6 +124,33 @@ pub struct DocumentApplied {
 
 pub const DOCUMENT_APPLIED: &str = "document/applied";
 
+/// The channel of the host's documents (docs/ahp/ahp-documents.md §8).
+pub const DOCUMENTS_CHANNEL: &str = "ahp-documents://";
+
+/// The one action of the documents channel: its whole new value.
+pub const DOCUMENTS_CHANGED: &str = "documents/changed";
+
+/// The value of the documents channel: every document that the host
+/// holds now.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentsState {
+    /// Names one life of the host process. A document channel of
+    /// another life is gone, whatever this value lists under its name.
+    pub host: String,
+    pub documents: Vec<DocumentRow>,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentRow {
+    /// The document's channel.
+    pub document: Uri,
+    /// The resource that the document mirrors, if it mirrors one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<Uri>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,20 +1,20 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The host-side disk reload for mirrored documents. The host is the
-//! SOURCE OF TRUTH for a mirrored document: when the file changes
-//! underneath (the agent edited it), the host diffs the mirror
-//! against the disk — three-way against the last disk text it knew
-//! when clients hold unflushed edits — and issues the result as the
-//! HOST's own edit, broadcast to every subscriber. Clients never
+//! The disk reload of a mirrored document. Whoever orders the
+//! document's operations is the SOURCE OF TRUTH for it: when the file
+//! changes underneath (the agent edited it), that party diffs the
+//! mirror against the disk — three-way against the last disk text it
+//! knew when the document holds unflushed edits — and issues the
+//! result as its own edit, to every subscriber. The subscribers never
 //! reload mirrored files themselves.
 
 /// One replacement: `start..end` bytes of the OLD text become `text`.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Hunk {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) text: String,
+pub struct Hunk {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
 }
 
 fn lines(text: &str) -> Vec<&str> {
@@ -42,7 +42,7 @@ const CELL_CAP: usize = 1_000_000;
 /// Line-level diff as byte hunks over the OLD text. Common prefix and
 /// suffix trimmed first; the middle resolved by Myers on lines, or as
 /// one replacement when the edit distance blows the cap.
-pub(crate) fn hunks(old: &str, new: &str) -> Vec<Hunk> {
+pub fn hunks(old: &str, new: &str) -> Vec<Hunk> {
     let old_lines = lines(old);
     let new_lines = lines(new);
 
@@ -176,7 +176,7 @@ fn lcs_steps(old: &[&str], new: &[&str]) -> Option<Vec<Step>> {
 /// mirror (ours — clients' unflushed edits) and the fresh disk
 /// (theirs — the agent's write). Shared hunks land once; genuine
 /// conflicts keep both sides' bytes, ours first.
-pub(crate) fn merged(base: &str, ours: &str, theirs: &str) -> String {
+pub fn merged(base: &str, ours: &str, theirs: &str) -> String {
     let mine = hunks(base, ours);
     let disk = hunks(base, theirs);
     let mut out = String::new();
@@ -251,10 +251,10 @@ pub(crate) fn merged(base: &str, ours: &str, theirs: &str) -> String {
 }
 
 /// The wire spans that turn `old` into `new`.
-pub(crate) fn spans(old: &str, new: &str) -> Vec<himark_ahp_ext_types::text::Span> {
+pub fn spans(old: &str, new: &str) -> Vec<crate::text::Span> {
     hunks(old, new)
         .into_iter()
-        .map(|hunk| himark_ahp_ext_types::text::Span {
+        .map(|hunk| crate::text::Span {
             start: hunk.start,
             end: hunk.end,
             text: hunk.text,

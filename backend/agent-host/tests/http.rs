@@ -10,6 +10,8 @@ use tokio::net::{TcpStream, UnixStream};
 
 fn host_at(dir: &std::path::Path) -> Arc<agent_host::server::Host> {
     agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir),

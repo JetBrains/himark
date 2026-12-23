@@ -138,7 +138,13 @@ impl Client {
 }
 
 fn host_at(dir: &Path) -> Arc<agent_host::server::Host> {
-    agent_host::server::Host::new(agent_host::server::HostConfig {
+    agent_host::server::Host::new(config_at(dir))
+}
+
+fn config_at(dir: &Path) -> agent_host::server::HostConfig {
+    agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir),
@@ -150,7 +156,7 @@ fn host_at(dir: &Path) -> Arc<agent_host::server::Host> {
         fsp_binary: None,
         fsp_data_dir: dir.join("fsp"),
         ceh: None,
-    })
+    }
 }
 
 async fn open_session(client: &mut Client, dir: &Path) -> (String, String) {
@@ -185,6 +191,8 @@ async fn open_session(client: &mut Client, dir: &Path) -> (String, String) {
 
 fn codex_host_at(dir: &Path) -> Arc<agent_host::server::Host> {
     agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         data_dir: dir.join("codex-data"),
         claude_binary: "false".to_owned(),
         codex_binary: agent_host::testing::fake_codex_command(dir),
@@ -486,6 +494,8 @@ async fn a_model_pick_from_the_other_harness_switches_provider() {
     // Both harnesses live, and the DEFAULT agent cards name their
     // models — the flip resolves the picked id to its provider there.
     let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         data_dir: dir.path().join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir.path()),
         codex_binary: agent_host::testing::fake_codex_command(dir.path()),
@@ -3444,17 +3454,155 @@ async fn a_file_has_one_mirror_whoever_opens_it() {
     assert_eq!(diagnostics[0], diagnostics[1]);
 }
 
-/// A connection that dies without unsubscribing is the last
-/// subscriber leaving all the same: its document, the mirror's file
-/// watch and its resource watch are disposed (ahp-documents.md §4.4).
-/// They used to outlive the connection for the host's lifetime — 350
-/// stranded watchers after a week of app restarts (2026-11-13).
+/// `initialize` lists the extensions that the host serves, and a
+/// host without one answers its methods as unknown.
 #[tokio::test]
-async fn a_closed_connection_disposes_its_documents_and_watches() {
+async fn a_host_lists_the_extensions_that_it_serves() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let initialize = json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"});
+
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    let answer = client.request("initialize", initialize.clone()).await;
+    assert_eq!(
+        answer["_meta"]["extensions"],
+        json!(["documents", "search", "lsp", "history", "locations"])
+    );
+
+    let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        documents: false,
+        data_dir: dir.path().join("data-without-documents"),
+        ..config_at(dir.path())
+    });
+    let mut client = Client::connect(host.clone()).await;
+    let answer = client.request("initialize", initialize).await;
+    assert_eq!(
+        answer["_meta"]["extensions"],
+        json!(["search", "lsp", "history", "locations"])
+    );
+    let refused = client
+        .request_any("openDocument", json!({"channel": ROOT, "text": "x"}))
+        .await;
+    assert_eq!(refused["error"]["code"], json!(-32601), "{refused}");
+}
+
+/// The documents channel lists what the host holds: a subscriber
+/// gets the value, and a new one on every open and every dispose.
+#[tokio::test]
+async fn the_documents_channel_lists_the_documents_of_the_host() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("listed.md");
+    std::fs::write(&file, "# listed\n").unwrap();
+    let host = host_at(dir.path());
+    let uri = format!("file://{}", file.display());
+    let initialize = json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"});
+    let documents = "ahp-documents://";
+
+    let mut watcher = Client::connect(host.clone()).await;
+    watcher.request("initialize", initialize.clone()).await;
+    let snapshot = watcher
+        .request("subscribe", json!({"channel": documents}))
+        .await;
+    let life = snapshot["snapshot"]["state"]["host"]
+        .as_str()
+        .expect("the life of the host")
+        .to_owned();
+    assert!(!life.is_empty());
+    assert_eq!(
+        snapshot["snapshot"]["state"]["documents"],
+        json!([]),
+        "nothing is open yet"
+    );
+
+    let mut opener = Client::connect(host.clone()).await;
+    opener.request("initialize", initialize).await;
+    let opened = opener
+        .request("openDocument", json!({"channel": ROOT, "uri": uri}))
+        .await;
+    let document = opened["document"].as_str().expect("a channel").to_owned();
+    opener
+        .request("subscribe", json!({"channel": document}))
+        .await;
+
+    let changed = watcher.next_action(documents).await;
+    assert_eq!(changed["type"], "documents/changed");
+    assert_eq!(changed["host"], life.as_str());
+    assert_eq!(
+        changed["documents"],
+        json!([{"document": document, "uri": uri}])
+    );
+
+    // The opener says that it is done: the document is disposed.
+    opener
+        .send_raw(json!({
+            "jsonrpc": "2.0", "method": "unsubscribe",
+            "params": {"channel": document},
+        }))
+        .await;
+    let changed = watcher.next_action(documents).await;
+    assert_eq!(changed["documents"], json!([]), "{changed}");
+}
+
+/// A connection that closes did not say that it is done: its
+/// documents are kept for the reconnect, and the host goes on
+/// reloading them from disk meanwhile.
+#[tokio::test]
+async fn a_closed_connection_keeps_its_documents_for_the_reconnect() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("notes.md");
     std::fs::write(&file, "# notes\n").unwrap();
     let host = host_at(dir.path());
+    let uri = format!("file://{}", file.display());
+    let initialize = json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"});
+
+    let mut dying = Client::connect(host.clone()).await;
+    dying.request("initialize", initialize.clone()).await;
+    let opened = dying
+        .request("openDocument", json!({"channel": ROOT, "uri": uri}))
+        .await;
+    let document = opened["document"].as_str().expect("a channel").to_owned();
+    dying
+        .request("subscribe", json!({"channel": document}))
+        .await;
+    drop(dying);
+
+    // The link is down, and an agent writes the file.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    std::fs::write(&file, "# notes\nwritten while away\n").unwrap();
+
+    let mut back = Client::connect(host.clone()).await;
+    back.request("initialize", initialize).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let snapshot = back
+            .request_any("subscribe", json!({"channel": document}))
+            .await;
+        let text = snapshot["result"]["snapshot"]["state"]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the document is gone: {snapshot}"))
+            .to_owned();
+        if text.contains("written while away") {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the kept document missed the write: {text:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Nobody came back: after the patience of the host, what the closed
+/// connection left without a subscriber is disposed.
+#[tokio::test]
+async fn an_abandoned_connection_disposes_its_documents_and_watches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, "# notes\n").unwrap();
+    let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: std::time::Duration::from_millis(50),
+        ..config_at(dir.path())
+    });
     let uri = format!("file://{}", file.display());
     let initialize = json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"});
 
@@ -3480,9 +3628,9 @@ async fn a_closed_connection_disposes_its_documents_and_watches() {
     dying.request("subscribe", json!({"channel": watch})).await;
     drop(dying);
 
-    // Probe without subscribing — a probe that subscribes and leaves
-    // would dispose the channel itself. A live document reopens at
-    // its own channel; a disposed one reopens fresh.
+    // Probe without subscribing: a subscriber would keep the channel.
+    // A live document reopens at its own channel; a disposed one
+    // reopens fresh.
     let mut client = Client::connect(host.clone()).await;
     client.request("initialize", initialize).await;
     let mut reopened = String::new();
@@ -3499,14 +3647,14 @@ async fn a_closed_connection_disposes_its_documents_and_watches() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert_ne!(reopened, document, "the document outlived its connection");
-    // The close disposed everything in one step: the watch is gone too.
+    assert_ne!(reopened, document, "the document outlived the patience");
+    // The watch is disposed in the same step.
     let refused = client
         .request_any("subscribe", json!({"channel": watch}))
         .await;
     assert!(
         refused["error"]["code"].is_i64(),
-        "the watch outlived its connection: {refused}"
+        "the watch outlived the patience: {refused}"
     );
 }
 
@@ -3516,6 +3664,8 @@ async fn lsp_fixture(dir: &Path) -> (Arc<agent_host::server::Host>, Client, Stri
     let root = root.canonicalize().expect("canonical");
     std::fs::write(root.join("lib.rs"), "fn answer() -> u32 { 42 }\n").unwrap();
     let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.join("data"),
         claude_binary: "false".to_owned(),
@@ -3761,6 +3911,8 @@ async fn session_config_resolves_and_creation_honors_it() {
     let dir = tempfile::tempdir().expect("tempdir");
 
     let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         data_dir: dir.path().join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir.path()),
         claude_home: dir.path().join("dot-claude"),
@@ -5076,6 +5228,8 @@ async fn unflushed_client_edits_survive_the_hosts_file_reload() {
 
 fn fsp_host_at(dir: &Path) -> Arc<agent_host::server::Host> {
     agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir),
@@ -5580,6 +5734,8 @@ async fn fsp_real_server_parity() {
     std::fs::write(root.join("skip.png"), b"seek\x00binary").expect("write");
 
     let host = agent_host::server::Host::new(agent_host::server::HostConfig {
+        abandoned_patience: agent_host::server::HostConfig::ABANDONED_PATIENCE,
+        documents: true,
         agents: Vec::new(),
         data_dir: dir.path().join("data"),
         claude_binary: agent_host::testing::fake_cli_command(dir.path()),
