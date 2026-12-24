@@ -214,7 +214,8 @@ impl ahp_wire::client::DocumentsClient for Parked {
         &self,
         _channel: &ChannelUri,
         _action: himark_ahp_ext_types::documents::DocumentApplied,
-    ) {
+    ) -> ClientFuture<()> {
+        Box::pin(std::future::ready(()))
     }
     fn unsubscribe_document(&self, _channel: &ChannelUri) -> ClientFuture<()> {
         Box::pin(std::future::ready(()))

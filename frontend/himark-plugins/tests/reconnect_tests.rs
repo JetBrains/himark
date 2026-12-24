@@ -778,6 +778,36 @@ fn edit(
     }
 }
 
+/// The edits that the host applied to a document, as `seat` hears them.
+fn document_poller(seat: &Arc<WireHost>, channel: &ChannelUri) -> Poller {
+    let (seat, channel) = (Arc::clone(seat), channel.clone());
+    Poller::on(move || {
+        let poll = seat.poll_document(channel.clone());
+        Box::pin(async move {
+            poll.await
+                .into_iter()
+                .map(|applied| {
+                    StateAction::Unknown(serde_json::to_value(applied).expect("serializes"))
+                })
+                .collect()
+        })
+    })
+}
+
+fn edit_ids(actions: &[StateAction]) -> Vec<u128> {
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            StateAction::Unknown(value) => serde_json::from_value::<
+                himark_ahp_ext_types::documents::DocumentApplied,
+            >(value.clone())
+            .ok()
+            .map(|applied| applied.id.0),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The document channel rides the same pump: a cut socket, edits from
 /// another client while down, the replay fills the gap once and in
 /// order, live edits follow. (Edits chain on the host's version — one
@@ -793,52 +823,11 @@ fn a_document_channel_across_a_cut_replays_every_edit_once() {
     let channel = ChannelUri::new(opened.document);
     block_on(a.subscribe_document(channel.clone())).expect("a's document feed");
     let state = block_on(b.subscribe_document(channel.clone())).expect("b's document feed");
-    let poller = {
-        let a = Arc::clone(a);
-        let channel = channel.clone();
-        Poller::on(move || {
-            let poll = a.poll_document(channel.clone());
-            Box::pin(async move {
-                poll.await
-                    .into_iter()
-                    .map(|applied| {
-                        StateAction::Unknown(serde_json::to_value(applied).expect("serializes"))
-                    })
-                    .collect()
-            })
-        })
-    };
-    let witness = {
-        let b = Arc::clone(&b);
-        let channel = channel.clone();
-        Poller::on(move || {
-            let poll = b.poll_document(channel.clone());
-            Box::pin(async move {
-                poll.await
-                    .into_iter()
-                    .map(|applied| {
-                        StateAction::Unknown(serde_json::to_value(applied).expect("serializes"))
-                    })
-                    .collect()
-            })
-        })
-    };
-    let edit_ids = |actions: &[StateAction]| -> Vec<u128> {
-        actions
-            .iter()
-            .filter_map(|action| match action {
-                StateAction::Unknown(value) => serde_json::from_value::<
-                    himark_ahp_ext_types::documents::DocumentApplied,
-                >(value.clone())
-                .ok()
-                .map(|applied| applied.id.0),
-                _ => None,
-            })
-            .collect()
-    };
+    let poller = document_poller(a, &channel);
+    let witness = document_poller(&b, &channel);
     let mut version = state.version;
     let mut send = |index: u128| {
-        b.dispatch_document(&channel, edit(version, 1000 + index, "x"));
+        block_on(b.dispatch_document(&channel, edit(version, 1000 + index, "x")));
         version = himark_ahp_ext_types::documents::Uid(1000 + index);
         std::thread::sleep(Duration::from_millis(10));
     };
@@ -867,6 +856,43 @@ fn a_document_channel_across_a_cut_replays_every_edit_once() {
     assert_eq!(edit_ids(&poller.take(1, TEN)), vec![1021]);
     assert_eq!(probe.dials(), 2);
     assert_eq!(poller.stays_quiet(QUIET), Ok(()), "a second copy arrived");
+}
+
+/// The edits of a document leave in the order they were made, also
+/// when several wait at once. Each chains on the one before it: the
+/// host refuses an edit that arrives before its base, and every edit
+/// after it.
+#[test]
+fn edits_made_back_to_back_reach_the_host_in_their_order() {
+    let bench = bench();
+    let a = &bench.a;
+    let b = bench.other();
+    let opened =
+        block_on(a.open_document(None, Some(String::new()))).expect("an untitled document");
+    let channel = ChannelUri::new(opened.document);
+    block_on(a.subscribe_document(channel.clone())).expect("a's document feed");
+    let state = block_on(b.subscribe_document(channel.clone())).expect("b's document feed");
+    let poller = document_poller(a, &channel);
+    // One task of the client's runtime sends them all, as the task
+    // that carries the edits of a document does.
+    let sender = {
+        let b = Arc::clone(&b);
+        let channel = channel.clone();
+        let mut version = state.version;
+        ahp_wire::wire::test_runtime().spawn(async move {
+            for index in 1..=20u128 {
+                b.dispatch_document(&channel, edit(version, 1000 + index, "x"))
+                    .await;
+                version = himark_ahp_ext_types::documents::Uid(1000 + index);
+            }
+        })
+    };
+    block_on(Box::pin(sender)).expect("the sender");
+    assert_eq!(
+        edit_ids(&poller.take(20, TEN)),
+        (1..=20).map(|index| 1000 + index).collect::<Vec<u128>>(),
+        "the host applied every edit"
+    );
 }
 
 /// The session channel under a reconnect storm: forty working

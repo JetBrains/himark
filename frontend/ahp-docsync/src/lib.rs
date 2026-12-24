@@ -987,15 +987,19 @@ async fn life(
                 let Some(operation) = dispatch.action.operation() else {
                     continue;
                 };
-                server.dispatch_document(
-                    &channel,
-                    DocumentApplied {
-                        base: dispatch.base,
-                        operation: wire_operation(&dispatch.before.text, operation),
-                        id: dispatch.id,
-                        origin: None,
-                    },
-                );
+                // Awaited: the next edit chains on this one, and the
+                // host refuses an edit that arrives before its base.
+                server
+                    .dispatch_document(
+                        &channel,
+                        DocumentApplied {
+                            base: dispatch.base,
+                            operation: wire_operation(&dispatch.before.text, operation),
+                            id: dispatch.id,
+                            origin: None,
+                        },
+                    )
+                    .await;
             }
         });
     }

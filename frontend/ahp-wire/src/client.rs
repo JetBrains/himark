@@ -397,11 +397,16 @@ pub trait DocumentsClient: Send + Sync + 'static {
         Box::pin(std::future::pending())
     }
 
+    /// Send one edit of a document. The future resolves when the
+    /// edit is on its way to the host, behind every edit sent before
+    /// it. The edits of a document chain, each on the one before, so
+    /// the sender awaits one before it sends the next: the host
+    /// refuses an edit that arrives before its base.
     fn dispatch_document(
         &self,
         channel: &ChannelUri,
         action: himark_ahp_ext_types::documents::DocumentApplied,
-    );
+    ) -> ClientFuture<()>;
 
     /// documents@1 storeDocument: the host dumps the mirror — its own
     /// text, the source of truth — to the resource.
@@ -1061,7 +1066,7 @@ pub fn inert() -> Client {
             open_document(uri: Option<ResourceUri>, text: Option<String>) -> ClientFuture<Result<himark_ahp_ext_types::documents::OpenDocumentResult, String>>;
             subscribe_document(channel: ChannelUri) -> ClientFuture<Result<himark_ahp_ext_types::documents::DocumentState, String>>;
             poll_document(channel: ChannelUri) -> ClientFuture<Vec<himark_ahp_ext_types::documents::DocumentApplied>>;
-            dispatch_document(channel: &ChannelUri, action: himark_ahp_ext_types::documents::DocumentApplied) -> ();
+            dispatch_document(channel: &ChannelUri, action: himark_ahp_ext_types::documents::DocumentApplied) -> ClientFuture<()>;
             unsubscribe_document(channel: &ChannelUri) -> ClientFuture<()>;
         }
     }

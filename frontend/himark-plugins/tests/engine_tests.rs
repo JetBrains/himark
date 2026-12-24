@@ -4462,7 +4462,7 @@ fn a_document_channel_survives_reconnects() {
             at,
             insert,
         );
-        bob_seat.dispatch_document(&channel, action);
+        block_on_seat(bob_seat.dispatch_document(&channel, action));
         // Bob drains his own echo so his log settles.
         let echo = blk_try(bob_seat.poll_document(channel.clone()), 800);
         for a in &echo {
@@ -4518,7 +4518,7 @@ fn a_document_channel_survives_reconnects() {
         0,
         "C",
     );
-    bob_seat.dispatch_document(&channel, missed);
+    block_on_seat(bob_seat.dispatch_document(&channel, missed));
     for a in &blk_try(bob_seat.poll_document(channel.clone()), 800) {
         absorb(&mut bob, a);
     }
@@ -4559,7 +4559,7 @@ fn a_document_channel_survives_reconnects() {
         0,
         "Z",
     );
-    alice_seat.dispatch_document(&channel, from_alice);
+    block_on_seat(alice_seat.dispatch_document(&channel, from_alice));
     for a in &blk_try(alice_seat.poll_document(channel.clone()), 800) {
         absorb(&mut alice, a);
     }
@@ -6065,7 +6065,7 @@ fn two_wire_clients_converge_on_one_document() {
         0,
         "Alice: ",
     );
-    alice_seat.dispatch_document(&channel, from_alice);
+    block_on(alice_seat.dispatch_document(&channel, from_alice));
     let echoes = block_on(alice_seat.poll_document(channel.clone()));
     assert_eq!(echoes.len(), 1, "{echoes:?}");
     assert!(
@@ -6079,7 +6079,7 @@ fn two_wire_clients_converge_on_one_document() {
         6,
         " (edited)",
     );
-    bob_seat.dispatch_document(&channel, from_bob);
+    block_on(bob_seat.dispatch_document(&channel, from_bob));
     let seen = block_on(bob_seat.poll_document(channel.clone()));
     let mut redispatched = Vec::new();
     for action in &seen {
@@ -6090,7 +6090,7 @@ fn two_wire_clients_converge_on_one_document() {
         "bob's stale chain died and rebases: {seen:?}"
     );
     for action in redispatched {
-        bob_seat.dispatch_document(&channel, action);
+        block_on(bob_seat.dispatch_document(&channel, action));
     }
 
     loop {

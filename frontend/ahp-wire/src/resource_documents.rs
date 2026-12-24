@@ -467,8 +467,9 @@ impl DocumentsClient for ResourceDocumentsClient {
         Box::pin(Arc::clone(&self.documents).poll_documents())
     }
 
-    fn dispatch_document(&self, channel: &ChannelUri, action: DocumentApplied) {
+    fn dispatch_document(&self, channel: &ChannelUri, action: DocumentApplied) -> ClientFuture<()> {
         self.documents.dispatch_document(channel, action);
+        Box::pin(std::future::ready(()))
     }
 
     fn store_document(

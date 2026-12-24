@@ -1987,12 +1987,13 @@ impl DocumentsClient for WireHost {
         &self,
         channel: &crate::client::ChannelUri,
         action: himark_ahp_ext_types::documents::DocumentApplied,
-    ) {
+    ) -> ClientFuture<()> {
         if OwnDocuments::serves(channel) {
-            return self.own_documents.dispatch_document(channel, action);
+            self.own_documents.dispatch_document(channel, action);
+            return Box::pin(std::future::ready(()));
         }
         let channel = channel.as_str().to_owned();
-        let _ = self.run_ask(move |active| async move {
+        let sent = self.run_ask(move |active| async move {
             let mut value = serde_json::to_value(&action).expect("an action serializes");
             value["type"] = serde_json::Value::String(
                 himark_ahp_ext_types::documents::DOCUMENT_APPLIED.to_owned(),
@@ -2004,6 +2005,11 @@ impl DocumentsClient for WireHost {
                 .map(|_| ())
                 .map_err(|error| format!("dispatch: {error}"))
         });
+        // A failed send is logged by `run`; the edit stays unconfirmed
+        // on the client, which sends it again after the reconnect.
+        Box::pin(async move {
+            let _ = sent.await;
+        })
     }
 
     fn store_document(
