@@ -97,8 +97,21 @@
   Not verified on Linux yet. Test: `the_grid_is_monospace_when_the_system_has_none_of_the_theme_families`.
 - [x] push notifications design. agent questions and turns should ping user whenever they are. I have no idea how to do that yet. 
   Written: `docs/push-notifications.md`. Nothing is built.
-- [ ] tab symbol is rendered as box
-- [ ] enter in terminal inserts enter in chat composer WTF
-- [ ] timebomb for questions
 - [ ] progress indicators for LSP servers, their status
-- [ ] agent host connection status indication
+- [ ] sending code comments is broken
+- [x] tab symbol is rendered as box
+- [x] iOS uses some kind of a custom built native list to present session list. It must reuse the session widget as is, and work as burger menu (please add one at the left top), and be full-screen, not a popover
+
+- [x] enter in terminal inserts enter in chat composer WTF
+  The workbench merged the keys, the commands and the input-method seat of the chat column under the focused
+  pane. A terminal has no text seat, so Enter ran the newline of the composer beside it. Now only the side that
+  has the keyboard answers. Not verified in the app yet.
+  Test: `a_focused_panel_keeps_the_keyboard_from_the_composer_beside_it`.
+- [x] timebomb for questions. when agent asks a question, it should be declined after 15 minuts, user isn't there, agent must go on
+  Done in 4a5b4d8c: the host declines a question that nobody answered in fifteen minutes.
+- [x] agent host connection status indication - in sessions view and small colored dot at the right top corner (iOS too!)
+  Done in d9a50236: the link to an agent host shows as a dot.
+- [x] iOS uses some kind of a custob built native list to present session list. It must reuse the session widget as is, and work as burger menu (please add one at the left top), and be full-screen, not a popover
+  Done in 67671b93: the sessions view is the engine's, full screen behind a burger.
+- [ ] file git status in file tree and header + unsaved marker
+- [ ] un diff hunks and files there should be a way to revert it
