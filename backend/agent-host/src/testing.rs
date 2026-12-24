@@ -310,6 +310,22 @@ def send(message):
     sys.stdout.buffer.write(body)
     sys.stdout.buffer.flush()
 
+def offset(text, position):
+    lines = text.split("\n")
+    line = position["line"]
+    before = sum(len(held.encode()) + 1 for held in lines[:line])
+    return before + position["character"]
+
+def changed(text, change):
+    if "range" not in change:
+        return change.get("text", "")
+    held = text.encode()
+    start = offset(text, change["range"]["start"])
+    end = offset(text, change["range"]["end"])
+    return (held[:start] + change.get("text", "").encode() + held[end:]).decode()
+
+# The text of every open document, as a language server holds it.
+texts = {}
 parked = []
 while True:
     message = read()
@@ -318,6 +334,14 @@ while True:
     method = message.get("method")
     ident = message.get("id")
     params = message.get("params") or {}
+    uri = (params.get("textDocument") or {}).get("uri")
+    if method == "textDocument/didOpen":
+        texts[uri] = params["textDocument"].get("text") or ""
+    elif method == "textDocument/didChange" and uri in texts:
+        for change in params.get("contentChanges", []):
+            texts[uri] = changed(texts[uri], change)
+    elif method == "textDocument/didClose":
+        texts.pop(uri, None)
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": ident, "result": {"capabilities": {
             "positionEncoding": "utf-8",
@@ -338,6 +362,12 @@ while True:
                 "message": "v%s:%s" % (doc.get("version"), content[:40]),
             }],
         }})
+    elif method == "textDocument/hover":
+        # The text that the server holds, or null for a document that
+        # nobody opened on it.
+        held = texts.get(uri)
+        send({"jsonrpc": "2.0", "id": ident,
+              "result": None if held is None else {"contents": held}})
     elif method == "textDocument/definition":
         uri = (params.get("textDocument") or {}).get("uri")
         send({"jsonrpc": "2.0", "id": ident, "result": {

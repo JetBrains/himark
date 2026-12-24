@@ -216,8 +216,8 @@ defaults (`respectIgnoreFiles: true`, no excludes) — the same
 rules the `hifind` walk applies.
 
 **State discipline.** The engine follows the host's own rule: ONE
-persistent value (`EngineState` — rpds folder set, overlay
-versions, the connection behind an `Arc`, the demotion counter)
+persistent value (`EngineState` — rpds folder set, the
+connection behind an `Arc`, the demotion counter)
 behind a swap latch; readers snapshot, writers derive the next
 value; spawns happen OUTSIDE the latch, installed first-wins. The
 connection's plumbing is channels and oneshots — a writer thread
@@ -226,17 +226,23 @@ it), and the reader resolves requests through the one
 live-mutable end, an in-flight table on the `lsp_inflight`
 precedent.
 
-**Overlays ride the existing hooks.** `lsp_feed_open`/
-`lsp_feed_change` get FSP siblings (`fsp_feed_open/change`):
-document channel opens/ops mirror into `textDocument/
-didOpen`/`didChange` (replacements in reverse order, the `lsp.rs`
-recipe); `disposeSession` closes its mirrors' overlays. The host
+**Overlays are a subscription.** A connection to the search
+server follows the open documents as a client does: it subscribes
+to each document channel, gets the text of that moment as
+`textDocument/didOpen`, and every operation applied after it as
+`textDocument/didChange` (replacements in reverse order, the
+`lsp.rs` recipe). A connection that starts later subscribes then.
+A disposed document closes its overlay. A search request waits
+until the connection has heard every edit applied before it. The
+language servers follow the documents through the same code
+(`Follower` in `documents.rs`, ahp-lsp.md §3); a consumer adds only
+its four notifications (`TextDocumentSync`). The host
 initializes with `positionEncodings: ["utf-8"]` — AHP's pinned
 unit (ahp-lsp.md §4) — and the reference server grew the
 negotiation as part of this work (`Encoding` in its `textutil.rs`;
 utf-16 stays its default). Against a server that lands on `utf-16`
-anyway, the host downgrades overlay sync to whole-text changes and
-converts result columns using the match line's text, which FSP
+anyway, the host converts the columns of every change through its
+own copy of the document, a rope, and converts result columns using the match line's text, which FSP
 ships in every match — conversion is always possible, never
 guessed.
 

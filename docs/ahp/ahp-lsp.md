@@ -123,21 +123,34 @@ forwardable.
 
 Language servers see one text truth, maintained by the server:
 
-- A resource open as a document under the Documents extension is
-  synchronized from its **document channel**: the server sends
-  `textDocument/didOpen` when the document opens and
-  `textDocument/didChange` for every applied operation, with the
-  operation's replacements sent in reverse order (last range first),
-  so each LSP change addresses text untouched by the changes before
-  it in the same notification. Document versions are opaque
+- A language server follows an open document as a client does: it
+  subscribes to the **document channel**, gets the text and the
+  version of that moment as `textDocument/didOpen`, and every
+  operation applied after it as `textDocument/didChange`. A language
+  server that starts later subscribes then, and gets the text of then.
+  The operation's replacements are sent in reverse order (last range
+  first), so each LSP change addresses text untouched by the changes
+  before it in the same notification. Document versions are opaque
   identifiers while LSP versions are integers, so the server
   maintains its own monotonic integer version per synchronized URI
   and keeps the mapping; anything version-tagged coming back to
   clients (§6) carries the DOCUMENT VERSION IDENTIFIER, directly
   comparable to document channel state.
-- A forwarded request naming a URI not yet synchronized causes the
-  server to `didOpen` that file from disk (LSP version 0) before
-  forwarding.
+- Any number of language servers may subscribe to one document. The
+  working directories of the sessions decide which language server
+  answers a request, not which ones follow the document. The
+  subscription of a language server does not keep a document open:
+  when its last client leaves, the document is disposed and its
+  language servers get `textDocument/didClose`. A stored document
+  reaches them as `textDocument/didSave`.
+- A running language server follows every open document under its
+  root that is its to serve, from its start or from the open of the
+  document, whichever is later. The language server of a request
+  therefore follows the document that the request names.
+- A forwarded request is sent after every operation that the server
+  applied before the request came.
+- A forwarded request that names a resource that is open as no
+  document opens nothing: the language server reads the stored file.
 
 Clients never send text through this extension. A client whose edits
 should be visible to language services makes them through the

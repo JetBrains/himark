@@ -24,6 +24,8 @@ use fsp_types::jsonrpc::RawMessage;
 use fsp_types::protocol as wire;
 use serde_json::{json, Value};
 
+use crate::documents::{Follower, HeldDocument, TextDocumentSync};
+
 const INIT_ID: i64 = 0;
 /// Consecutive stillborn connections (spawn failed, or died before the
 /// handshake) after which the engine demotes for the host's lifetime.
@@ -102,9 +104,16 @@ pub(crate) fn indexable(dir: &Path) -> bool {
 
 // ------------------------------------------------------------- the engine
 
-/// Snapshot of every open document overlay: (resource uri, full text).
-/// Read at (re)spawn to replay `didOpen`s from state the host owns.
-pub(crate) type OverlaySource = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+/// What a connection to the search server tells the host of its
+/// follower: the host owns who follows which document.
+pub(crate) enum FollowerEvent {
+    /// A connection is the live one: it follows the open documents.
+    Started,
+    /// A connection is gone: its subscriptions end.
+    Ended(Follower),
+}
+
+pub(crate) type FollowerEvents = Arc<dyn Fn(FollowerEvent) + Send + Sync>;
 
 #[derive(Debug)]
 pub(crate) enum FspFailure {
@@ -148,9 +157,6 @@ struct EngineState {
     /// Registered search folders — the union of the listed sessions'
     /// working directories, reconciled whole (docs/file-search.md §5).
     folders: rpds::HashTrieSetSync<PathBuf>,
-    /// Overlay versions on the LIVE connection (fsp uri → version);
-    /// rebuilt from the replay at every spawn.
-    overlays: rpds::HashTrieMapSync<String, i64>,
     connection: Option<Arc<Connection>>,
     last_spawn: Option<std::time::Instant>,
     stillborn: u32,
@@ -277,7 +283,7 @@ fn ladder(state: &EngineState, binary: Option<&str>) -> Vec<Peer> {
 pub(crate) struct Engine {
     binary: Option<String>,
     data_dir: PathBuf,
-    overlay_source: OverlaySource,
+    followers: FollowerEvents,
     /// The swap latch — never a region to think inside.
     state: Mutex<Arc<EngineState>>,
 }
@@ -286,16 +292,15 @@ impl Engine {
     pub(crate) fn new(
         binary: Option<String>,
         data_dir: PathBuf,
-        overlay_source: OverlaySource,
+        followers: FollowerEvents,
         ceh: CehSearch,
     ) -> Arc<Engine> {
         Arc::new(Engine {
             binary,
             data_dir,
-            overlay_source,
+            followers,
             state: Mutex::new(Arc::new(EngineState {
                 folders: rpds::HashTrieSetSync::new_sync(),
-                overlays: rpds::HashTrieMapSync::new_sync(),
                 connection: None,
                 last_spawn: None,
                 stillborn: 0,
@@ -402,10 +407,9 @@ impl Engine {
         // Spawn OUTSIDE the latch; install first-wins — a losing spawn
         // drops its senders, the child reads EOF and exits.
         let folders: Vec<PathBuf> = self.snapshot().folders.iter().cloned().collect();
-        let overlays = (self.overlay_source)();
-        let spawned = Connection::spawn(self, &folders, &overlays);
-        self.update(|state| match spawned {
-            Some((connection, versions)) => {
+        let spawned = Connection::spawn(self, &folders);
+        let connection = self.update(|state| match spawned {
+            Some(connection) => {
                 state.last_spawn = Some(std::time::Instant::now());
                 if state.demoted {
                     return None;
@@ -414,7 +418,6 @@ impl Engine {
                     return Some(held);
                 }
                 state.connection = Some(Arc::clone(&connection));
-                state.overlays = versions;
                 Some(connection)
             }
             None => {
@@ -422,66 +425,18 @@ impl Engine {
                 count_stillborn(state);
                 None
             }
-        })
+        })?;
+        // After the connection is the live one: a document that opens
+        // from here on finds it (`follower`), and the ones that are
+        // open already are followed now.
+        (self.followers)(FollowerEvent::Started);
+        Some(connection)
     }
 
-    // ---------------------------------------------------------- overlays
-
-    pub(crate) fn feed_open(&self, uri: &str, text: &str) {
-        let Some(fsp_uri) = fsp_uri(uri) else { return };
-        self.update(|state| {
-            let Some(connection) = live(state) else {
-                return;
-            };
-            if state.overlays.contains_key(&fsp_uri) {
-                return;
-            }
-            state.overlays.insert_mut(fsp_uri.clone(), 1);
-            connection.overlay_open(&fsp_uri, 1, text);
-        });
-    }
-
-    pub(crate) fn feed_change(
-        &self,
-        uri: &str,
-        operation: &himark_ahp_ext_types::documents::TextOperation,
-    ) {
-        let Some(fsp_uri) = fsp_uri(uri) else { return };
-        // Non-utf-8 servers get whole-text sync: incremental ranges in
-        // byte columns would land wrong (docs/file-search.md §5).
-        let full = |connection: &Connection| {
-            (self.overlay_source)()
-                .into_iter()
-                .find(|(open, _)| open == uri)
-                .map(|(_, text)| text)
-                .filter(|_| !connection.utf8())
-        };
-        self.update(|state| {
-            let Some(connection) = live(state) else {
-                return;
-            };
-            let Some(version) = state.overlays.get(&fsp_uri).map(|held| held + 1) else {
-                return;
-            };
-            state.overlays.insert_mut(fsp_uri.clone(), version);
-            match full(&connection) {
-                Some(text) => connection.overlay_replace(&fsp_uri, version, &text),
-                None => connection.overlay_change(&fsp_uri, version, operation),
-            }
-        });
-    }
-
-    pub(crate) fn feed_close(&self, uri: &str) {
-        let Some(fsp_uri) = fsp_uri(uri) else { return };
-        self.update(|state| {
-            let Some(connection) = live(state) else {
-                return;
-            };
-            if state.overlays.contains_key(&fsp_uri) {
-                state.overlays.remove_mut(&fsp_uri);
-                connection.overlay_close(&fsp_uri);
-            }
-        });
+    /// The live connection as a subscriber: a document that opens is
+    /// followed by it.
+    pub(crate) fn follower(&self) -> Option<Follower> {
+        live(&self.snapshot()).map(|connection| connection.follower.clone())
     }
 
     // ---------------------------------------------------------- searches
@@ -649,6 +604,8 @@ async fn call(
     progress: Option<ProgressSink>,
     leash: Arc<AtomicBool>,
 ) -> Result<Value, FspFailure> {
+    // The search follows the edits that came before it.
+    let _ = connection.follower.caught_up().await;
     let (id, answer) = connection.request(method, params, progress);
     let watcher = tokio::spawn({
         let connection = Arc::clone(connection);
@@ -703,20 +660,16 @@ pub(crate) struct Connection {
     callers: Mutex<std::collections::HashMap<i64, Caller>>,
     utf8: AtomicBool,
     dead: AtomicBool,
+    follower: Follower,
 }
 
 impl Connection {
     /// Opens the first peer of the ladder that answers: a dial of the
     /// shared daemon, else a private server. Writes `initialize`
-    /// (current folders), queues
-    /// the overlay replay behind the handshake, and starts the writer,
-    /// reaper and reader threads. Answers the connection and the
-    /// replayed overlay versions.
-    fn spawn(
-        engine: &Arc<Engine>,
-        folders: &[PathBuf],
-        overlays: &[(String, String)],
-    ) -> Option<(Arc<Connection>, rpds::HashTrieMapSync<String, i64>)> {
+    /// (current folders) and starts the writer, reaper, reader and
+    /// listener threads. What the connection sends before the
+    /// handshake ends queues behind it.
+    fn spawn(engine: &Arc<Engine>, folders: &[PathBuf]) -> Option<Arc<Connection>> {
         // The first step of the ladder that opens wins.
         let (peer, transport) = ladder(&engine.snapshot(), engine.binary.as_deref())
             .into_iter()
@@ -774,6 +727,7 @@ impl Connection {
             })
             .ok()?;
 
+        let (follower, lines) = Follower::new();
         let connection = Arc::new(Connection {
             peer,
             out,
@@ -781,16 +735,9 @@ impl Connection {
             callers: Mutex::new(std::collections::HashMap::new()),
             utf8: AtomicBool::new(false),
             dead: AtomicBool::new(false),
+            follower,
         });
-        let mut versions = rpds::HashTrieMapSync::new_sync();
-        for (uri, text) in overlays {
-            if let Some(fsp_uri) = fsp_uri(uri) {
-                if !versions.contains_key(&fsp_uri) {
-                    connection.overlay_open(&fsp_uri, 1, text);
-                    versions.insert_mut(fsp_uri, 1);
-                }
-            }
-        }
+        lines.listen(Arc::downgrade(&connection)).ok()?;
         std::thread::Builder::new()
             .name("fsp-reader".to_owned())
             .spawn({
@@ -799,7 +746,7 @@ impl Connection {
                 move || reader_loop(&connection, engine, stdout)
             })
             .ok()?;
-        Some((connection, versions))
+        Some(connection)
     }
 
     pub(crate) fn notify(&self, method: &str, params: Value) {
@@ -847,65 +794,56 @@ impl Connection {
         );
     }
 
-    fn overlay_open(&self, fsp_uri: &str, version: i64, text: &str) {
-        self.notify(
-            "textDocument/didOpen",
-            json!({ "textDocument": { "uri": fsp_uri, "version": version, "text": text } }),
-        );
+    fn utf8(&self) -> bool {
+        self.utf8.load(Ordering::Relaxed)
+    }
+}
+
+/// The overlays of a connection are the open documents as its
+/// follower hears them. What it sends before the handshake ends
+/// queues behind it.
+impl TextDocumentSync for Connection {
+    fn utf16(&self) -> bool {
+        !self.utf8()
     }
 
-    fn overlay_change(
+    fn did_open(&self, uri: &str, held: &HeldDocument) {
+        if let Some(fsp_uri) = fsp_uri(uri) {
+            self.notify(
+                "textDocument/didOpen",
+                json!({ "textDocument": {
+                    "uri": fsp_uri,
+                    "version": held.version,
+                    "text": himark_ahp_ext_types::text::materialize(held.document.text()),
+                }}),
+            );
+        }
+    }
+
+    fn did_change(
         &self,
-        fsp_uri: &str,
+        uri: &str,
         version: i64,
         operation: &himark_ahp_ext_types::documents::TextOperation,
     ) {
-        // Replacements in reverse order: each LSP-style change addresses
-        // text untouched by the changes before it (the lsp.rs recipe).
-        let changes: Vec<Value> = operation
-            .replacements
-            .iter()
-            .rev()
-            .map(|replacement| {
-                json!({
-                    "range": {
-                        "start": { "line": replacement.range.start.line,
-                                    "character": replacement.range.start.character },
-                        "end": { "line": replacement.range.end.line,
-                                  "character": replacement.range.end.character },
-                    },
-                    "text": replacement.text,
-                })
-            })
-            .collect();
-        self.notify(
-            "textDocument/didChange",
-            json!({
-                "textDocument": { "uri": fsp_uri, "version": version },
-                "contentChanges": changes,
-            }),
-        );
+        if let Some(fsp_uri) = fsp_uri(uri) {
+            self.notify(
+                "textDocument/didChange",
+                crate::documents::did_change(&fsp_uri, version, operation),
+            );
+        }
     }
 
-    fn overlay_replace(&self, fsp_uri: &str, version: i64, text: &str) {
-        self.notify(
-            "textDocument/didChange",
-            json!({
-                "textDocument": { "uri": fsp_uri, "version": version },
-                "contentChanges": [ { "text": text } ],
-            }),
-        );
-    }
+    fn did_save(&self, _uri: &str) {}
 
-    fn overlay_close(&self, fsp_uri: &str) {
-        self.notify(
-            "textDocument/didClose",
-            json!({ "textDocument": { "uri": fsp_uri } }),
-        );
-    }
-
-    fn utf8(&self) -> bool {
-        self.utf8.load(Ordering::Relaxed)
+    /// The overlay dies with the document: disk is truth again.
+    fn did_close(&self, uri: &str) {
+        if let Some(fsp_uri) = fsp_uri(uri) {
+            self.notify(
+                "textDocument/didClose",
+                json!({ "textDocument": { "uri": fsp_uri } }),
+            );
+        }
     }
 }
 
@@ -975,6 +913,9 @@ fn reader_loop(
     // toward demotion.
     connection.dead.store(true, Ordering::Relaxed);
     eprintln!("[fsp] the search server connection closed");
+    if let Some(engine) = engine.upgrade() {
+        (engine.followers)(FollowerEvent::Ended(connection.follower.clone()));
+    }
     let drained: Vec<Caller> = {
         let mut callers = connection.callers.lock().expect("fsp callers");
         callers.drain().map(|(_, caller)| caller).collect()
@@ -1323,7 +1264,7 @@ mod tests {
         let engine = Engine::new(
             Some("own".to_owned()),
             std::env::temp_dir().join("fsp-none"),
-            Arc::new(Vec::new),
+            Arc::new(|_| {}),
             CehSearch::Pending,
         );
         let steps = |engine: &Engine| ladder(&engine.snapshot(), engine.binary.as_deref());
@@ -1353,7 +1294,7 @@ mod tests {
         let none = Engine::new(
             None,
             std::env::temp_dir().join("fsp-none"),
-            Arc::new(Vec::new),
+            Arc::new(|_| {}),
             CehSearch::absent(),
         );
         assert!(!none.available());
@@ -1364,7 +1305,7 @@ mod tests {
         let engine = Engine::new(
             Some("false".to_owned()),
             std::env::temp_dir().join("fsp-none"),
-            Arc::new(Vec::new),
+            Arc::new(|_| {}),
             CehSearch::absent(),
         );
         let a = PathBuf::from("/w/a");

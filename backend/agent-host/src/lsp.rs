@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
 use himark_ahp_ext_types::documents::{TextOperation, Uid};
+use himark_ahp_ext_types::text;
 use serde_json::{json, Value};
 
+use crate::documents::{Follower, HeldDocument, TextDocumentSync};
 use crate::lsp_positions::{self, Direction, Texts};
 
 const INIT_ID: i64 = 0;
@@ -226,10 +228,13 @@ impl Pool {
             .extend(std::iter::repeat_n(std::time::Instant::now(), times));
     }
 
-    /// The already-running server of a key — a close must never
-    /// spawn one.
-    pub(crate) fn live(&self, key: &ServerKey) -> Option<Arc<Server>> {
-        self.servers.lock().expect("lsp pool").get(key).cloned()
+    pub(crate) fn running(&self) -> Vec<Arc<Server>> {
+        self.servers
+            .lock()
+            .expect("lsp pool")
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// The process of `server` ended: its slot is free for the next
@@ -297,7 +302,10 @@ pub(crate) struct Server {
     pending: Mutex<HashMap<i64, PendingSlot>>,
     ready: Mutex<ReadyState>,
 
-    synced: Mutex<HashMap<String, SyncedDocument>>,
+    /// The server as a subscriber of document channels, with the
+    /// documents as it holds them: the source of the position
+    /// conversion, and of the `didOpen` that a late handshake sends.
+    pub(crate) follower: Follower,
 
     capabilities: Mutex<Option<Value>>,
     child: Mutex<std::process::Child>,
@@ -326,16 +334,6 @@ struct Readiness {
     announced: bool,
     notified: bool,
     fired: bool,
-}
-
-#[derive(Clone)]
-pub(crate) struct SyncedDocument {
-    pub(crate) version: i64,
-    pub(crate) uid: Uid,
-    language: String,
-    /// The text as the server holds it: the source of the position
-    /// conversion, and of the `didOpen` that a late handshake sends.
-    text: String,
 }
 
 struct Outbox {
@@ -398,7 +396,9 @@ impl Server {
             launch = launch.report.as_ref().map(|report| report.launch_id.as_str()).unwrap_or(""),
             "language server started"
         );
+        let (follower, heard) = Follower::new();
         let server = Arc::new(Server {
+            follower,
             outbox: Mutex::new(Outbox {
                 stdin,
                 ready: false,
@@ -407,7 +407,6 @@ impl Server {
             next_id: AtomicI64::new(INIT_ID + 1),
             pending: Mutex::new(HashMap::new()),
             ready: Mutex::new(ReadyState::Waiting(Vec::new())),
-            synced: Mutex::new(HashMap::new()),
             capabilities: Mutex::new(None),
             child: Mutex::new(child),
             pid,
@@ -477,6 +476,7 @@ impl Server {
             .name("lsp-reader".to_owned())
             .spawn(move || reader_loop(reader_server, stdout, events))
             .ok()?;
+        heard.listen(Arc::downgrade(&server)).ok()?;
         Some(server)
     }
 
@@ -485,112 +485,13 @@ impl Server {
     }
 
     pub(crate) fn uid_of(&self, uri: &str, version: Option<i64>) -> Option<Uid> {
-        let synced = self.synced.lock().expect("lsp synced");
-        let document = synced.get(uri)?;
-        match version {
-            Some(version) if version == document.version => Some(document.uid),
-            None => Some(document.uid),
-            _ => None,
-        }
-    }
-
-    /// `language` is the LSP language id of the routing; empty = the
-    /// built-in guess from the file name.
-    pub(crate) fn document_opened(&self, uri: &str, language: &str, text: &str, uid: Uid) {
-        let mut synced = self.synced.lock().expect("lsp synced");
-        if synced.contains_key(uri) {
-            return;
-        }
-        let document = SyncedDocument {
-            version: 1,
-            uid,
-            language: match language {
-                "" => language_of(uri).to_owned(),
-                language => language.to_owned(),
-            },
-            text: text.to_owned(),
-        };
-        // Before the handshake nothing is sent: `finish_handshake`
-        // opens every synced document with the text it has by then.
-        if self.handshaken() {
-            self.notify("textDocument/didOpen", did_open(uri, &document));
-        }
-        synced.insert(uri.to_owned(), document);
-    }
-
-    pub(crate) fn document_changed(&self, uri: &str, operation: &TextOperation, uid: Uid) {
-        let mut synced = self.synced.lock().expect("lsp synced");
-        let Some(document) = synced.get_mut(uri) else {
-            return;
-        };
-        document.version += 1;
-        document.uid = uid;
-        // Every range addresses the text before the operation.
-        let starts = lsp_positions::line_starts(&document.text);
-        let utf16 = self.utf16.load(Ordering::Relaxed);
-        let column = |line: u64, character: u64| {
-            lsp_positions::line_of(&document.text, &starts, line as usize)
-                .filter(|_| utf16)
-                .map_or(character, |content| {
-                    lsp_positions::utf8_to_utf16(content, character as usize) as u64
-                })
-        };
-        let changes: Vec<Value> = operation
-            .replacements
-            .iter()
-            .rev()
-            .map(|replacement| {
-                let (start, end) = (replacement.range.start, replacement.range.end);
-                json!({
-                    "range": {
-                        "start": { "line": start.line,
-                                    "character": column(start.line, start.character) },
-                        "end": { "line": end.line,
-                                  "character": column(end.line, end.character) },
-                    },
-                    "text": replacement.text,
-                })
-            })
-            .collect();
-        let offset = |line: u64, character: u64| {
-            let start = starts
-                .get(line as usize)
-                .copied()
-                .unwrap_or(document.text.len());
-            let mut at = (start + character as usize).min(document.text.len());
-            while !document.text.is_char_boundary(at) {
-                at -= 1;
+        self.follower.held(|held| {
+            let held = held.get(uri)?;
+            match version {
+                Some(version) if version != held.version => None,
+                _ => Some(held.document.version()),
             }
-            at
-        };
-        let mut splices: Vec<(usize, usize, &str)> = operation
-            .replacements
-            .iter()
-            .map(|replacement| {
-                let (start, end) = (replacement.range.start, replacement.range.end);
-                let from = offset(start.line, start.character);
-                (
-                    from,
-                    offset(end.line, end.character).max(from),
-                    replacement.text.as_str(),
-                )
-            })
-            .collect();
-        splices.sort_by_key(|(from, _, _)| std::cmp::Reverse(*from));
-        let mut text = document.text.clone();
-        for (from, to, replacement) in splices {
-            text.replace_range(from..to.min(text.len()), replacement);
-        }
-        document.text = text;
-        if self.handshaken() {
-            self.notify(
-                "textDocument/didChange",
-                json!({
-                    "textDocument": { "uri": uri, "version": document.version },
-                    "contentChanges": changes,
-                }),
-            );
-        }
+        })
     }
 
     fn handshaken(&self) -> bool {
@@ -600,13 +501,11 @@ impl Server {
     /// The text of a document as the server holds it, else the stored
     /// file: the source of the position conversion.
     fn text_of(&self, uri: &str) -> Option<Arc<str>> {
-        let synced = self
-            .synced
-            .lock()
-            .expect("lsp synced")
-            .get(uri)
-            .map(|document| Arc::from(document.text.as_str()));
-        synced.or_else(|| {
+        let held = self.follower.held(|held| {
+            held.get(uri)
+                .map(|held| Arc::from(text::materialize(held.document.text())))
+        });
+        held.or_else(|| {
             let path = crate::uris::file_path(uri)?;
             (std::fs::metadata(&path).ok()?.len() <= TEXT_READ_CAP)
                 .then(|| std::fs::read_to_string(&path).ok())
@@ -741,36 +640,13 @@ impl Server {
         }
     }
 
-    /// The host dumped the mirror to disk: tell the server, so a
-    /// save-triggered pass (rust-analyzer's cargo check) runs and
-    /// publishes the workspace's real diagnostics.
-    pub(crate) fn document_saved(&self, uri: &str) {
-        let synced = self.synced.lock().expect("lsp synced");
-        if !synced.contains_key(uri) {
-            return;
+    /// A document step for the server. Before the handshake nothing
+    /// is sent: `finish_handshake` opens every held document with
+    /// the text it has by then.
+    fn synchronize(&self, method: &str, params: Value) {
+        if self.handshaken() {
+            self.notify(method, params);
         }
-        if !self.handshaken() {
-            return;
-        }
-        self.notify(
-            "textDocument/didSave",
-            json!({ "textDocument": { "uri": uri } }),
-        );
-    }
-
-    /// The mirror is gone: `didClose` hands the document back to the
-    /// server's own file watching — an open document's text shadows
-    /// the disk until then, so a kept entry would serve stale
-    /// positions forever.
-    pub(crate) fn document_closed(&self, uri: &str) {
-        let mut synced = self.synced.lock().expect("lsp synced");
-        if synced.remove(uri).is_none() || !self.handshaken() {
-            return;
-        }
-        self.notify(
-            "textDocument/didClose",
-            json!({ "textDocument": { "uri": uri } }),
-        );
     }
 
     fn notify(&self, method: &str, params: Value) {
@@ -846,12 +722,12 @@ impl Server {
         *self.capabilities.lock().expect("lsp capabilities") = capabilities;
         let initialized =
             frame(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
-        {
-            // The lock order of the document feed: synced, then outbox.
-            let synced = self.synced.lock().expect("lsp synced");
+        // The lock order of the follower: its documents, then the
+        // outbox.
+        self.follower.held(|held| {
             let mut outbox = self.outbox.lock().expect("lsp outbox");
             let _ = outbox.stdin.write_all(&initialized);
-            for (uri, document) in synced.iter() {
+            for (uri, document) in held.iter() {
                 let _ = outbox.stdin.write_all(&frame(&json!({
                     "jsonrpc": "2.0",
                     "method": "textDocument/didOpen",
@@ -863,7 +739,7 @@ impl Server {
             }
             let _ = outbox.stdin.flush();
             outbox.ready = true;
-        }
+        });
         let waiting = {
             let mut ready = self.ready.lock().expect("lsp ready");
             std::mem::replace(&mut *ready, ReadyState::Ready)
@@ -893,6 +769,41 @@ impl Server {
                 waker.wake();
             }
         }
+    }
+}
+
+impl TextDocumentSync for Server {
+    fn utf16(&self) -> bool {
+        self.utf16.load(Ordering::Relaxed)
+    }
+
+    fn did_open(&self, uri: &str, held: &HeldDocument) {
+        self.synchronize("textDocument/didOpen", did_open(uri, held));
+    }
+
+    fn did_change(&self, uri: &str, version: i64, operation: &TextOperation) {
+        self.synchronize(
+            "textDocument/didChange",
+            crate::documents::did_change(uri, version, operation),
+        );
+    }
+
+    /// A save-triggered pass (rust-analyzer's cargo check) runs and
+    /// publishes the real diagnostics of the workspace.
+    fn did_save(&self, uri: &str) {
+        self.synchronize(
+            "textDocument/didSave",
+            json!({ "textDocument": { "uri": uri } }),
+        );
+    }
+
+    /// The server reads the stored file again: the text of an open
+    /// document shadows it until then.
+    fn did_close(&self, uri: &str) {
+        self.synchronize(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        );
     }
 }
 
@@ -1082,12 +993,17 @@ fn prune_logs(directory: &Path) {
     }
 }
 
-fn did_open(uri: &str, document: &SyncedDocument) -> Value {
+/// `language` is the LSP language id of the routing; empty = the
+/// built-in guess from the file name.
+fn did_open(uri: &str, held: &HeldDocument) -> Value {
     json!({ "textDocument": {
         "uri": uri,
-        "languageId": document.language,
-        "version": document.version,
-        "text": document.text,
+        "languageId": match held.language.as_str() {
+            "" => language_of(uri),
+            language => language,
+        },
+        "version": held.version,
+        "text": text::materialize(held.document.text()),
     }})
 }
 

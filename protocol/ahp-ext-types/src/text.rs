@@ -90,6 +90,36 @@ pub fn spans_of(text: &Text, operation: &TextOperation) -> Result<Vec<Span>, Str
     Ok(spans)
 }
 
+/// The operation with its characters counted in utf-16 code units,
+/// for a peer that counts so. `text` is the text that the operation
+/// addresses. The cost is the length of the lines it touches.
+pub fn utf16_operation(text: &Text, operation: &TextOperation) -> Result<TextOperation, String> {
+    let mut view = text.view();
+    let mut utf16 = |position: &TextPosition| -> Result<TextPosition, String> {
+        let at = offset_of(&mut view, position)?;
+        let start = at - position.character as usize;
+        Ok(TextPosition {
+            line: position.line,
+            character: view.byte_string(start, at).encode_utf16().count() as u64,
+        })
+    };
+    Ok(TextOperation {
+        replacements: operation
+            .replacements
+            .iter()
+            .map(|replacement| {
+                Ok(Replacement {
+                    range: TextRange {
+                        start: utf16(&replacement.range.start)?,
+                        end: utf16(&replacement.range.end)?,
+                    },
+                    text: replacement.text.clone(),
+                })
+            })
+            .collect::<Result<_, String>>()?,
+    })
+}
+
 pub fn wire_of(text: &Text, spans: &[Span]) -> TextOperation {
     let mut view = text.view();
     TextOperation {
@@ -219,5 +249,30 @@ mod tests {
         }];
         check_spans(&text, &spans).expect("valid spans");
         assert_eq!(materialize(&apply_spans(&text, &spans)), "a -> b");
+    }
+
+    #[test]
+    fn an_operation_counts_utf16_units_for_a_peer_that_counts_so() {
+        // "é" is two bytes and one unit; "😀" is four bytes and two.
+        let held = text("aé😀b\nplain\n");
+        let range = |start: u64, end: u64| TextRange {
+            start: TextPosition {
+                line: 0,
+                character: start,
+            },
+            end: TextPosition {
+                line: 0,
+                character: end,
+            },
+        };
+        let operation = TextOperation {
+            replacements: vec![Replacement {
+                range: range(3, 7),
+                text: "x".to_owned(),
+            }],
+        };
+        let converted = utf16_operation(&held, &operation).expect("it addresses the text");
+        assert_eq!(converted.replacements[0].range, range(2, 4));
+        assert_eq!(converted.replacements[0].text, "x");
     }
 }

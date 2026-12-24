@@ -3815,7 +3815,7 @@ async fn channel_documents_feed_the_language_server_and_diagnostics_flow() {
 }
 
 /// A pull is a pull: it forwards to the language server and opens
-/// NOTHING — document sync is the feed lane's alone. The old
+/// NOTHING — a server gets text from the document channels alone. The old
 /// from-disk shadow open here raced the lane, kept whatever the disk
 /// held at pull time as the server's baseline, and every later
 /// didChange shifted the server's copy off the mirror (the
@@ -3904,6 +3904,232 @@ async fn lsp_cancellation_reaches_the_language_server() {
         .await;
     let cancelled = client.response_for(parked_id).await;
     assert_eq!(cancelled["error"]["code"], -32800, "{cancelled}");
+}
+
+async fn folder_action(client: &mut Client, session: &str, kind: &str, folder: &Path) {
+    client
+        .send_raw(json!({
+            "jsonrpc": "2.0", "method": "dispatchAction",
+            "params": {"channel": session, "action": {
+                "type": kind,
+                "directory": format!("file://{}", folder.display()),
+            }},
+        }))
+        .await;
+}
+
+/// The text of `uri` as the language server holds it; null when the
+/// server does not hold the document. The fake server answers a
+/// hover with it.
+async fn language_server_text(client: &mut Client, session: &str, uri: &str) -> Value {
+    let hover = client
+        .request(
+            "lsp/textDocument/hover",
+            json!({"channel": session, "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 0, "character": 0},
+            }}),
+        )
+        .await;
+    hover["contents"].clone()
+}
+
+async fn open_subscribed(client: &mut Client, session: &str, uri: &str) -> (String, String) {
+    let opened = client
+        .request("openDocument", json!({"channel": session, "uri": uri}))
+        .await;
+    let document = opened["document"].as_str().expect("channel").to_owned();
+    let version = opened["version"].as_str().expect("uid").to_owned();
+    client
+        .request("subscribe", json!({"channel": document}))
+        .await;
+    (document, version)
+}
+
+/// A request follows the edits that came before it: the server
+/// answers about the text that the client asked about.
+#[tokio::test]
+async fn an_lsp_request_follows_the_edits_that_came_before_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_host, mut client, session, uri) = lsp_fixture(dir.path()).await;
+    let (document, mut version) = open_subscribed(&mut client, &session, &uri).await;
+
+    let mut expected = "fn answer() -> u32 { 42 }\n".to_owned();
+    for round in 0..40u128 {
+        let line = format!("// {round}\n");
+        let next = uid(0xa000 + round);
+        dispatch_applied(
+            &mut client,
+            &document,
+            &version,
+            &next,
+            insert_at(0, 0, &line),
+        )
+        .await;
+        expected.insert_str(0, &line);
+        version = next;
+        assert_eq!(
+            language_server_text(&mut client, &session, &uri).await,
+            expected.as_str(),
+            "round {round}"
+        );
+    }
+}
+
+/// The folders of the sessions change while a document is open. The
+/// server that holds the document keeps getting its changes: a
+/// change sent after the folder left must not be lost, or the server
+/// is off the mirror for as long as the document stays open.
+#[tokio::test]
+async fn a_change_reaches_every_language_server_that_listens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_host, mut client, session, uri) = lsp_fixture(dir.path()).await;
+    let root = dir.path().join("code").canonicalize().expect("canonical");
+    let (document, v0) = open_subscribed(&mut client, &session, &uri).await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "fn answer() -> u32 { 42 }\n"
+    );
+
+    folder_action(
+        &mut client,
+        &session,
+        "session/workingDirectoryRemoved",
+        &root,
+    )
+    .await;
+    dispatch_applied(
+        &mut client,
+        &document,
+        &v0,
+        uid(0xb001),
+        insert_at(0, 0, "// hot\n"),
+    )
+    .await;
+    let echo = client.next_action(&document).await;
+    assert_eq!(echo["id"], uid(0xb001).as_str());
+    folder_action(&mut client, &session, "session/workingDirectorySet", &root).await;
+
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "// hot\nfn answer() -> u32 { 42 }\n"
+    );
+}
+
+/// A document closed after its folder left the sessions leaves the
+/// language server all the same. A server that kept it would answer
+/// the next open of the file with the text of the old one.
+#[tokio::test]
+async fn a_closed_document_leaves_every_language_server_that_listens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_host, mut client, session, uri) = lsp_fixture(dir.path()).await;
+    let root = dir.path().join("code").canonicalize().expect("canonical");
+    let (document, _v0) = open_subscribed(&mut client, &session, &uri).await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "fn answer() -> u32 { 42 }\n"
+    );
+
+    folder_action(
+        &mut client,
+        &session,
+        "session/workingDirectoryRemoved",
+        &root,
+    )
+    .await;
+    client
+        .request("unsubscribe", json!({"channel": document}))
+        .await;
+    folder_action(&mut client, &session, "session/workingDirectorySet", &root).await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        Value::Null,
+        "the server gave the document back"
+    );
+
+    std::fs::write(root.join("lib.rs"), "fn answer() -> u32 { 43 }\n").expect("rewritten");
+    open_subscribed(&mut client, &session, &uri).await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "fn answer() -> u32 { 43 }\n"
+    );
+}
+
+/// The folders of the sessions say which server answers a request,
+/// and they change. A running server follows the open documents
+/// under its root whatever the folders are, so the server that a
+/// request reaches after a change of folders has the document.
+#[tokio::test]
+async fn a_running_language_server_follows_the_documents_under_its_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_host, mut client, session, _uri) = lsp_fixture(dir.path()).await;
+    let root = dir.path().join("code").canonicalize().expect("canonical");
+    let nested = root.join("nested");
+    std::fs::create_dir_all(&nested).expect("mkdir");
+    std::fs::write(nested.join("other.rs"), "fn other() {}\n").unwrap();
+    std::fs::write(nested.join("lib.rs"), "fn nested() {}\n").unwrap();
+    let other = format!("file://{}", nested.join("other.rs").display());
+    let uri = format!("file://{}", nested.join("lib.rs").display());
+
+    // The server of the nested folder starts for another file.
+    folder_action(
+        &mut client,
+        &session,
+        "session/workingDirectorySet",
+        &nested,
+    )
+    .await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &other).await,
+        Value::Null
+    );
+    // The document opens while only the outer folder is a session's.
+    folder_action(
+        &mut client,
+        &session,
+        "session/workingDirectoryRemoved",
+        &nested,
+    )
+    .await;
+    let (document, v0) = open_subscribed(&mut client, &session, &uri).await;
+    dispatch_applied(
+        &mut client,
+        &document,
+        &v0,
+        uid(0xc001),
+        insert_at(0, 0, "// hot\n"),
+    )
+    .await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "// hot\nfn nested() {}\n",
+        "the server of the outer folder holds it"
+    );
+
+    folder_action(
+        &mut client,
+        &session,
+        "session/workingDirectorySet",
+        &nested,
+    )
+    .await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "// hot\nfn nested() {}\n",
+        "the server of the nested folder follows it too"
+    );
+    dispatch_applied(
+        &mut client,
+        &document,
+        uid(0xc001),
+        uid(0xc002),
+        insert_at(0, 0, "// two\n"),
+    )
+    .await;
+    assert_eq!(
+        language_server_text(&mut client, &session, &uri).await,
+        "// two\n// hot\nfn nested() {}\n"
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::documents::{Follower, Outbox, SubscriberId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -387,7 +388,6 @@ fn session_config_values(
     values
 }
 
-type Outbox = tokio::sync::mpsc::UnboundedSender<Vec<u8>>;
 
 /// ONE subscription per channel per connection — the protocol's model:
 /// a subscription is addressed by its channel URI alone (`unsubscribe`
@@ -403,10 +403,11 @@ fn subscribe_outbox(state: &mut State, channel: &Uri, connection: u64, outbox: &
         .get(channel)
         .cloned()
         .unwrap_or_else(rpds::VectorSync::new_sync);
-    if rows.iter().any(|(held, _)| *held == connection) {
+    let subscriber = SubscriberId::Connection(connection);
+    if rows.iter().any(|(held, _)| *held == subscriber) {
         return;
     }
-    rows.push_back_mut((connection, outbox.clone()));
+    rows.push_back_mut((subscriber, outbox.clone()));
     state.subscribers.insert_mut(channel.clone(), rows);
     state.abandoned.remove_mut(channel);
 }
@@ -415,11 +416,8 @@ fn subscribe_outbox(state: &mut State, channel: &Uri, connection: u64, outbox: &
 /// connection closing: dispose what lived for the audience. The
 /// resource watch, the changeset, the locations stream, and the
 /// document with its mirror association and file watch
-/// (docs/ahp/ahp-documents.md §4.4). Answers the mirrors dropped, as
-/// (working directories, resource), for the caller to close on the
-/// document feed INSIDE the same lock (see `DocumentFeed`).
-fn dispose_unsubscribed(state: &mut State, channel: &Uri) -> Vec<(Vec<String>, Uri)> {
-    let mut closed: Vec<(Vec<String>, Uri)> = Vec::new();
+/// (docs/ahp/ahp-documents.md §4.4).
+fn dispose_unsubscribed(state: &mut State, channel: &Uri) {
     state.watches.remove_mut(channel);
     state.changesets.remove_mut(channel);
 
@@ -436,11 +434,12 @@ fn dispose_unsubscribed(state: &mut State, channel: &Uri) -> Vec<(Vec<String>, U
         state.documents.remove_mut(channel);
         if let Some(resource) = entry.uri {
             state.mirrors.remove_mut(&resource);
-            closed.push((working_directories(state), resource));
         }
+        // What is left are the followers: their document ends here.
+        tell_followers(state, channel, crate::documents::closed_line(channel));
+        state.subscribers.remove_mut(channel);
         announce_documents(state);
     }
-    closed
 }
 
 /// The value of the documents channel: every document that the host
@@ -544,13 +543,29 @@ struct DocumentEntry {
     disk_text: Option<String>,
 }
 
+/// Nobody holds the channel open: a follower does not.
+fn unheld(subscribers: &rpds::VectorSync<(SubscriberId, Outbox)>) -> bool {
+    subscribers
+        .iter()
+        .all(|(subscriber, _)| matches!(subscriber, SubscriberId::Follower(_)))
+}
+
+/// Tell the followers among the subscribers of a channel.
+fn tell_followers(state: &State, channel: &Uri, line: Vec<u8>) {
+    for (subscriber, inbox) in state.subscribers.get(channel).into_iter().flatten() {
+        if matches!(subscriber, SubscriberId::Follower(_)) {
+            let _ = inbox.send(line.clone());
+        }
+    }
+}
+
 fn drop_subscriber(
-    subscribers: &rpds::VectorSync<(u64, Outbox)>,
-    connection: u64,
-) -> rpds::VectorSync<(u64, Outbox)> {
+    subscribers: &rpds::VectorSync<(SubscriberId, Outbox)>,
+    subscriber: SubscriberId,
+) -> rpds::VectorSync<(SubscriberId, Outbox)> {
     let mut kept = rpds::VectorSync::new_sync();
     for row in subscribers.iter() {
-        if row.0 != connection {
+        if row.0 != subscriber {
             kept.push_back_mut(row.clone());
         }
     }
@@ -735,7 +750,7 @@ struct State {
     root: RootState,
     sessions: rpds::HashTrieMapSync<Uri, SessionEntry>,
     chats: rpds::HashTrieMapSync<Uri, ChatEntry>,
-    subscribers: rpds::HashTrieMapSync<Uri, rpds::VectorSync<(u64, Outbox)>>,
+    subscribers: rpds::HashTrieMapSync<Uri, rpds::VectorSync<(SubscriberId, Outbox)>>,
     terminals: rpds::HashTrieMapSync<Uri, TerminalEntry>,
     changesets: rpds::HashTrieMapSync<Uri, ChangesetEntry>,
 
@@ -788,49 +803,31 @@ struct WatchEntry {
     root: Uri,
 }
 
-/// One item on the ORDERED document-feed lane toward the language
-/// and search servers. Mirror mutations happen under the state
-/// lock; their didOpen/didChange/didSave/didClose must reach the
-/// servers in the SAME order — two connections' sends racing
-/// OUTSIDE the lock could invert a didChange pair, and the server's
-/// copy diverged silently from the mirror (the 2026-10-23
-/// shifted-highlight screenshot; a divergence survives until the
-/// document reopens). Enqueue INSIDE the `update` closure, so the
-/// lane inherits the lock's serialization; ONE feeder thread
-/// drains in order.
-enum DocumentFeed {
-    Open {
-        dirs: Vec<String>,
-        uri: String,
-        text: String,
-        uid: himark_ahp_ext_types::documents::Uid,
-    },
-    Change {
-        dirs: Vec<String>,
-        uri: String,
-        operation: himark_ahp_ext_types::documents::TextOperation,
-        uid: himark_ahp_ext_types::documents::Uid,
-    },
-    Save {
-        dirs: Vec<String>,
-        uri: String,
-    },
-    Close {
-        dirs: Vec<String>,
-        uri: String,
-    },
-    /// Every mirrored document, captured under the state lock: a
-    /// language server that started after a document opened gets it
-    /// here. An open of a synced document is a no-op, so the item is
-    /// safe to repeat.
-    Replay {
-        documents: Vec<(
-            Vec<String>,
-            String,
-            String,
-            himark_ahp_ext_types::documents::Uid,
-        )>,
-    },
+/// `follower` subscribes to the open document of `uri` as a client
+/// does: the snapshot and the subscriber row go in under one lock, so
+/// it hears every later edit and none twice. A follower that
+/// subscribed already, or a resource that is open as no document,
+/// changes nothing.
+fn subscribe_follower(state: &mut State, follower: &Follower, uri: &str, language: &str) {
+    let Some(channel) = state.mirrors.get(uri).cloned() else {
+        return;
+    };
+    let Some(entry) = state.documents.get(&channel) else {
+        return;
+    };
+    let mut rows = state.subscribers.get(&channel).cloned().unwrap_or_default();
+    let subscriber = SubscriberId::Follower(follower.id);
+    if rows.iter().any(|(held, _)| *held == subscriber) {
+        return;
+    }
+    let _ = follower.inbox.send(crate::documents::opened_line(
+        &channel,
+        uri,
+        language,
+        &entry.document,
+    ));
+    rows.push_back_mut((subscriber, follower.inbox.clone()));
+    state.subscribers.insert_mut(channel, rows);
 }
 
 /// Where the language services of a resource come from.
@@ -884,8 +881,6 @@ pub struct Host {
 
     pub(crate) web_root: std::sync::Mutex<Option<std::path::PathBuf>>,
 
-    /// The ordered document-feed lane's door — see `DocumentFeed`.
-    doc_feed: std::sync::mpsc::Sender<DocumentFeed>,
 }
 
 /// The `initialize` extension slot naming this machine: `hostName`
@@ -1068,21 +1063,7 @@ impl Host {
                 manifest: local,
             },
         );
-        let (doc_feed, doc_feed_rx) = std::sync::mpsc::channel::<DocumentFeed>();
         let host = Arc::new_cyclic(|weak: &std::sync::Weak<Self>| {
-            // The document-feed drainer: one thread, items in
-            // enqueue order — which is mirror order, because every
-            // enqueue happens inside the state lock.
-            let feeder = weak.clone();
-            std::thread::Builder::new()
-                .name("doc-feeder".to_owned())
-                .spawn(move || {
-                    while let Ok(item) = doc_feed_rx.recv() {
-                        let Some(host) = feeder.upgrade() else { break };
-                        Host::apply_document_feed(&host, item);
-                    }
-                })
-                .expect("the doc feeder spawns");
             let events_host = weak.clone();
             let lsp = crate::lsp::Pool::new(Arc::new(move |server, event| {
                 if let Some(host) = events_host.upgrade() {
@@ -1118,13 +1099,23 @@ impl Host {
             // (docs/file-search.md §5). The answer of CEH lands on
             // the engine; until then the walk serves search.
             let fsp = (config.fsp_binary.is_some() || ceh.is_some()).then(|| {
-                let overlays_host = weak.clone();
                 crate::fsp::Engine::new(
                     config.fsp_binary.clone(),
                     config.fsp_data_dir.clone(),
-                    Arc::new(move || match overlays_host.upgrade() {
-                        Some(host) => host.overlay_snapshot(),
-                        None => Vec::new(),
+                    Arc::new({
+                        let host = weak.clone();
+                        move |event| {
+                            if let Some(host) = host.upgrade() {
+                                match event {
+                                    crate::fsp::FollowerEvent::Started => {
+                                        host.follow_open_documents()
+                                    }
+                                    crate::fsp::FollowerEvent::Ended(follower) => {
+                                        host.unfollow(&follower)
+                                    }
+                                }
+                            }
+                        }
                     }),
                     match ceh {
                         Some(_) => crate::fsp::CehSearch::Pending,
@@ -1149,7 +1140,6 @@ impl Host {
                 eprintln!("[ceh] no code engine host — the built-in table serves lsp");
             }
             Self {
-                doc_feed,
                 lsp,
                 ceh,
                 runtime,
@@ -1245,22 +1235,16 @@ impl Host {
 
     /// Every open document overlay, for FSP replay at (re)spawn:
     /// (resource uri, full text), deduplicated by uri.
-    fn overlay_snapshot(&self) -> Vec<(String, String)> {
-        let state = self.snapshot();
-        let mut seen = std::collections::HashSet::new();
-        let mut overlays = Vec::new();
-        for (uri, channel) in state.mirrors.iter() {
-            if !seen.insert(uri.clone()) {
-                continue;
+    /// The subscriptions of a follower that is gone end.
+    fn unfollow(&self, follower: &Follower) {
+        self.update(|state| {
+            let channels: Vec<Uri> = state.subscribers.keys().cloned().collect();
+            for channel in channels {
+                let subscriber = SubscriberId::Follower(follower.id);
+                let kept = drop_subscriber(&state.subscribers[&channel], subscriber);
+                state.subscribers.insert_mut(channel, kept);
             }
-            if let Some(entry) = state.documents.get(channel) {
-                overlays.push((
-                    uri.clone(),
-                    himark_ahp_ext_types::text::materialize(entry.document.text()),
-                ));
-            }
-        }
-        overlays
+        });
     }
 
     fn snapshot(&self) -> Arc<State> {
@@ -1468,7 +1452,7 @@ impl Host {
             let mut touched: Vec<Uri> = Vec::new();
             for channel in channels {
                 let rows = &state.subscribers[&channel];
-                let kept = drop_subscriber(rows, connection);
+                let kept = drop_subscriber(rows, SubscriberId::Connection(connection));
                 if kept.len() != rows.len() {
                     touched.push(channel.clone());
                 }
@@ -1506,10 +1490,7 @@ impl Host {
             // with a text that nothing fed).
             let now = std::time::Instant::now();
             for channel in &touched {
-                let emptied = state
-                    .subscribers
-                    .get(channel)
-                    .is_none_or(|rows| rows.is_empty());
+                let emptied = state.subscribers.get(channel).is_none_or(unheld);
                 if emptied {
                     state.abandoned.insert_mut(channel.clone(), now);
                     abandoned.push(channel.clone());
@@ -1952,34 +1933,22 @@ impl Host {
     /// (watches, changesets, document mirrors). Serves both wire
     /// forms — the request and the SDK's notification.
     fn unsubscribe(&self, connection: u64, channel: &Uri) {
-        let closed = self.update(|state| {
+        self.update(|state| {
             let empty = match state.subscribers.get(channel) {
                 Some(subscribers) => {
-                    let kept = drop_subscriber(subscribers, connection);
-                    let empty = kept.is_empty();
+                    let kept =
+                        drop_subscriber(subscribers, SubscriberId::Connection(connection));
+                    let empty = unheld(&kept);
                     state.subscribers.insert_mut(channel.clone(), kept);
                     empty
                 }
                 None => true,
             };
 
-            let closed = match empty {
-                true => dispose_unsubscribed(state, channel),
-                false => Vec::new(),
-            };
-            // The dropped mirrors leave the language server too —
-            // kept open, their text would shadow the files and
-            // serve stale positions until the host dies. ORDER LAW:
-            // enqueue inside the lock (see `DocumentFeed`).
-            for (dirs, resource) in &closed {
-                let _ = self.doc_feed.send(DocumentFeed::Close {
-                    dirs: dirs.clone(),
-                    uri: resource.clone(),
-                });
+            if empty {
+                dispose_unsubscribed(state, channel);
             }
-            closed
         });
-        let _ = closed;
         // A closed session's folders leave the FSP registry.
         self.fsp_sync_folders();
     }
@@ -3074,10 +3043,7 @@ impl Host {
                     continue;
                 }
                 state.abandoned.remove_mut(channel);
-                // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
-                for (dirs, uri) in dispose_unsubscribed(state, channel) {
-                    let _ = self.doc_feed.send(DocumentFeed::Close { dirs, uri });
-                }
+                dispose_unsubscribed(state, channel);
             }
         });
         // A disposed session's folders leave the FSP registry.
@@ -4223,31 +4189,20 @@ impl Host {
                     disk_text: params.uri.as_ref().map(|_| text.clone()),
                 },
             );
-            let feed = params
-                .uri
-                .as_ref()
-                .map(|uri| (working_directories(state), uri.clone()));
+            let feed = params.uri.clone();
             if let Some(uri) = &params.uri {
                 state.mirrors.insert_mut(uri.clone(), channel.clone());
             }
             state.document_seq = seq;
             announce_documents(state);
-            // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
-            if let Some((dirs, uri)) = &feed {
-                let _ = self.doc_feed.send(DocumentFeed::Open {
-                    dirs: dirs.clone(),
-                    uri: uri.clone(),
-                    text: text.clone(),
-                    uid: version,
-                });
-            }
             Some((channel, version, feed))
         });
         let Some((channel, version, feed)) = opened else {
             return rpc::failure(id, INTERNAL, "the host state is gone");
         };
 
-        if let Some((_dirs, uri)) = feed {
+        if let Some(uri) = feed {
+            self.follow_document(&uri);
             // The host owns disk reloads for this mirror from here on.
             self.watch_mirror(channel.clone(), uri);
         }
@@ -4328,8 +4283,6 @@ impl Host {
                 state.documents.insert_mut(channel.clone(), entry);
                 return None;
             };
-            let uri = entry.uri.clone();
-            let dirs = Some(working_directories(state));
             entry.document = document;
             state.documents.insert_mut(channel.clone(), entry);
 
@@ -4353,15 +4306,6 @@ impl Host {
             state.replay.enqueue_mut(envelope);
             if state.replay.len() > REPLAY_DEPTH {
                 state.replay.dequeue_mut();
-            }
-            // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
-            if let Some(uri) = uri {
-                let _ = self.doc_feed.send(DocumentFeed::Change {
-                    dirs: dirs.unwrap_or_default(),
-                    uri,
-                    operation: action.operation.clone(),
-                    uid: action.id,
-                });
             }
             Some(())
         });
@@ -4452,12 +4396,13 @@ impl Host {
             let mut entry = state.documents.get(&params.channel)?.clone();
             entry.disk_text = Some(text.clone());
             state.documents.insert_mut(params.channel.clone(), entry);
-            let dirs = working_directories(state);
-            // ORDER LAW: enqueue inside the lock (see `DocumentFeed`).
-            let _ = self.doc_feed.send(DocumentFeed::Save {
-                dirs,
-                uri: params.uri.clone(),
-            });
+            // A store is no action of the channel: the followers of
+            // the document are told here.
+            tell_followers(
+                state,
+                &params.channel,
+                crate::documents::stored_line(&params.channel),
+            );
             Some(())
         });
         let _ = dirs;
@@ -4483,8 +4428,6 @@ impl Host {
             if !document.dispatch(&action) {
                 return None;
             }
-            let uri = entry.uri.clone();
-            let dirs = Some(working_directories(state));
             entry.document = document;
             state.documents.insert_mut(channel.clone(), entry);
 
@@ -4505,16 +4448,6 @@ impl Host {
             state.replay.enqueue_mut(envelope);
             if state.replay.len() > REPLAY_DEPTH {
                 state.replay.dequeue_mut();
-            }
-            // ORDER LAW: enqueue inside the lock — the feed lane
-            // inherits its serialization (see `DocumentFeed`).
-            if let Some(uri) = uri {
-                let _ = self.doc_feed.send(DocumentFeed::Change {
-                    dirs: dirs.unwrap_or_default(),
-                    uri,
-                    operation: action.operation.clone(),
-                    uid: action.id,
-                });
             }
             Some(())
         });
@@ -4592,6 +4525,8 @@ impl Host {
             .pointer("/textDocument/uri")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        // The request follows the edits that came before it.
+        let _ = server.follower.caught_up().await;
         let (ls_id, answer) = server.request(bare, server.outgoing(forwarded));
         self.lsp_inflight
             .lock()
@@ -4713,6 +4648,7 @@ impl Host {
                 .pointer("/textDocument/uri")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let _ = server.follower.caught_up().await;
             let (ls_id, answer) = server.request(&method, server.outgoing(forwarded));
             // The leash derives from the channel entry's presence —
             // disposal maps to $/cancelRequest, no cell anywhere.
@@ -4827,7 +4763,7 @@ impl Host {
                 for directory in &directories {
                     self.ceh_load(directory.join("_"));
                 }
-                self.lsp_replay();
+                self.follow_open_documents();
                 let stopped: Vec<Value> = stopped
                     .iter()
                     .map(|key| {
@@ -5104,8 +5040,8 @@ impl Host {
     }
 
     /// The running server of a route, started when none runs. A fresh
-    /// server gets every mirrored document through the feed lane.
-    fn lsp_server(&self, route: &LspRoute) -> Option<Arc<crate::lsp::Server>> {
+    /// server subscribes to the open documents that are its to serve.
+    fn lsp_server(self: &Arc<Self>, route: &LspRoute) -> Option<Arc<crate::lsp::Server>> {
         let LspRoute::Server {
             key,
             entry,
@@ -5131,7 +5067,7 @@ impl Host {
         };
         let (server, fresh) = self.lsp.ensure(key, launch)?;
         if fresh {
-            self.lsp_replay();
+            self.follow_open_documents();
         }
         Some(server)
     }
@@ -5213,7 +5149,7 @@ impl Host {
         }
     }
 
-    fn ceh_loaded(&self, loaded: Option<crate::ceh::Loaded>) {
+    fn ceh_loaded(self: &Arc<Self>, loaded: Option<crate::ceh::Loaded>) {
         if let Some(loaded) = loaded {
             if let Some(view) = loaded.set {
                 // A server of the scope whose entry left, or has
@@ -5229,140 +5165,54 @@ impl Host {
                         })
                 });
             }
-            self.lsp_replay();
+            self.follow_open_documents();
         }
     }
 
-    /// Put every mirrored document on the feed lane again. The
-    /// snapshot is taken under the state lock, so it sits in the lane
-    /// in mirror order (see `DocumentFeed`).
-    fn lsp_replay(&self) {
-        self.update(|state| {
-            let dirs = working_directories(state);
-            let documents = state
-                .mirrors
-                .iter()
-                .filter_map(|(uri, channel)| {
-                    state.documents.get(channel).map(|entry| {
-                        (
-                            dirs.clone(),
-                            uri.clone(),
-                            himark_ahp_ext_types::text::materialize(entry.document.text()),
-                            entry.document.version(),
-                        )
-                    })
-                })
-                .collect();
-            let _ = self.doc_feed.send(DocumentFeed::Replay { documents });
-        });
-    }
-
-    fn fsp_feed_open(&self, uri: &str, text: &str) {
-        if let Some(engine) = self.fsp_engine() {
-            engine.feed_open(uri, text);
+    /// A consumer started, or the Code Engine Host named other
+    /// servers: the open documents find their followers again.
+    fn follow_open_documents(self: &Arc<Self>) {
+        let uris: Vec<Uri> = self.snapshot().mirrors.keys().cloned().collect();
+        for uri in uris {
+            self.follow_document(&uri);
         }
     }
 
-    fn fsp_feed_change(
-        &self,
-        uri: &str,
-        operation: &himark_ahp_ext_types::documents::TextOperation,
-    ) {
-        if let Some(engine) = self.fsp_engine() {
-            engine.feed_change(uri, operation);
-        }
-    }
-
-    /// The feeder thread's half of the ORDER LAW (`DocumentFeed`).
-    fn apply_document_feed(self: &Arc<Self>, item: DocumentFeed) {
-        match item {
-            DocumentFeed::Open {
-                dirs,
-                uri,
-                text,
-                uid,
-            } => {
-                self.lsp_feed_open(&dirs, &uri, &text, uid);
-                self.fsp_feed_open(&uri, &text);
-            }
-            DocumentFeed::Change {
-                dirs,
-                uri,
-                operation,
-                uid,
-            } => {
-                self.lsp_feed_change(&dirs, &uri, &operation, uid);
-                self.fsp_feed_change(&uri, &operation);
-            }
-            DocumentFeed::Save { dirs, uri } => self.lsp_feed_save(&dirs, &uri),
-            DocumentFeed::Close { dirs, uri } => {
-                self.lsp_feed_close(&dirs, &uri);
-                // The overlay dies with the mirror: disk is truth again.
-                if let Some(engine) = self.fsp_engine() {
-                    engine.feed_close(&uri);
-                }
-            }
-            DocumentFeed::Replay { documents } => {
-                for (dirs, uri, text, uid) in documents {
-                    self.lsp_feed_open(&dirs, &uri, &text, uid);
-                }
-            }
-        }
-    }
-
-    /// An open starts the server of the document. A path that the
-    /// Code Engine Host has not answered for sends nothing: the load
-    /// ends with a replay, which opens the document then.
-    fn lsp_feed_open(
-        self: &Arc<Self>,
-        dirs: &[String],
-        uri: &str,
-        text: &str,
-        uid: himark_ahp_ext_types::documents::Uid,
-    ) {
-        let route = self.lsp_route(dirs, uri);
+    /// A document is open: every running consumer that it concerns
+    /// follows it, and the language server that the folders of the
+    /// sessions name for it runs. The live connection of the search
+    /// engine follows every document; a language server follows the
+    /// documents under its root that are its to serve. The folders
+    /// say which server answers a request and change at any time;
+    /// what a server follows does not depend on them, so the server
+    /// of a request follows the document already. A path that the
+    /// Code Engine Host has not answered for waits for the load,
+    /// which ends here again.
+    fn follow_document(self: &Arc<Self>, uri: &str) {
+        let route = self.lsp_route(&working_directories(&self.snapshot()), uri);
         match &route {
             LspRoute::Pending(path) => self.ceh_load(path.clone()),
             LspRoute::None(_) => {}
-            LspRoute::Server { language, .. } => {
+            LspRoute::Server { .. } => {
                 self.ceh_revalidate(uri);
-                if let Some(server) = self.lsp_server(&route) {
-                    server.document_opened(uri, language, text, uid);
-                }
+                let _ = self.lsp_server(&route);
             }
         }
-    }
-
-    /// The running server of a document, never a new one: a change, a
-    /// save and a close of a document that no server holds are no-ops.
-    fn lsp_feed_server(&self, dirs: &[String], uri: &str) -> Option<Arc<crate::lsp::Server>> {
-        match self.lsp_route(dirs, uri) {
-            LspRoute::Server { key, .. } => self.lsp.live(&key),
-            _ => None,
-        }
-    }
-
-    fn lsp_feed_change(
-        &self,
-        dirs: &[String],
-        uri: &str,
-        operation: &himark_ahp_ext_types::documents::TextOperation,
-        uid: himark_ahp_ext_types::documents::Uid,
-    ) {
-        if let Some(server) = self.lsp_feed_server(dirs, uri) {
-            server.document_changed(uri, operation, uid);
-        }
-    }
-
-    fn lsp_feed_save(&self, dirs: &[String], uri: &str) {
-        if let Some(server) = self.lsp_feed_server(dirs, uri) {
-            server.document_saved(uri);
-        }
-    }
-
-    fn lsp_feed_close(&self, dirs: &[String], uri: &str) {
-        if let Some(server) = self.lsp_feed_server(dirs, uri) {
-            server.document_closed(uri);
+        let search = self
+            .fsp_engine()
+            .and_then(|engine| engine.follower())
+            .map(|follower| (follower, String::new()));
+        let servers = self.lsp.running().into_iter().filter_map(|server| {
+            let root = crate::uris::file_uri(&server.key.root);
+            match self.lsp_route(&[root], uri) {
+                LspRoute::Server { key, language, .. } if key == server.key => {
+                    Some((server.follower.clone(), language))
+                }
+                _ => None,
+            }
+        });
+        for (follower, language) in search.into_iter().chain(servers) {
+            self.update(|state| subscribe_follower(state, &follower, uri, &language));
         }
     }
 
@@ -5398,6 +5248,7 @@ impl Host {
                     (false, false) => 1,
                 };
                 self.lsp.exited(server, failures);
+                self.unfollow(&server.follower);
                 let log = server
                     .log
                     .as_ref()
