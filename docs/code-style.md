@@ -120,8 +120,12 @@ with their own plumbing stay beside the state, never in it.
   rope snapshots), and change detection rides the DOCUMENT REVISION —
   never a text compare, never a per-keystroke `String`
   materialization.
-- **Identifiers are newtypes, never bare `String`s** — parsed once at
-  the wire boundary; in-memory code compares values, not strings.
+- **Identifiers are newtypes, never bare `String`s or integers** —
+  parsed once at the wire boundary; in-memory code compares values,
+  not strings. A counter that names a thing is an identifier too:
+  `FollowerId(u64)`, not a `u64` field called `id`. Two kinds of
+  identifier that share a column are an enum over the newtypes
+  (`SubscriberId`), never one integer with a reserved range.
 - **No unbounded accumulation for a gate a single value can answer** —
   prefer `base == current version` over an ever-growing applied-id
   set.
