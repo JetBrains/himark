@@ -182,7 +182,7 @@ Four facts to hold on to:
 - The effect's result is mapped to a `ScriptFinished` command. That is the only way a
   run ends on the UI side (§10).
 
-The other entry, `script.run` on a `.js` document (`RunScript`,
+The other entry, `script.run` on a `.himark.js` document (`RunScript`,
 `plugin.rs:1092`), pushes the same `StartScript`. There is one road.
 
 ## 4. The worker: one door

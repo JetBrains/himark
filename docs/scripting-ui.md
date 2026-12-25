@@ -84,8 +84,9 @@ is state of a Rust view.
 - **Views for the stock layouts** (`Column`, `Row`, `Text`, `Pad`, `Align`,
   `SizedBox`): each is a view whose `display` returns that layout over its
   children's `display`. They are registered like the rest.
-- **Places**: where a run's view is shown. First: the inlay under the
-  script's fence. Panes and docks later.
+- **Places**: where a run's view is shown. First: the record inlay
+  under the script, which is a fence or a whole `.himark.js` document.
+  Panes and docks later.
 - **Lifetime**: the place owns the run. A run that showed a view stays alive
   for its callbacks after its default export returns; the 2 s compute limit
   between awaits still applies. When the place goes away the run is cancelled
@@ -115,7 +116,7 @@ export default async (himark) => {
 | `himark.ui`, `View`, `effect`, the callback loop that retries on a stale revision | `hiscript/src/prelude.js` |
 | `__ui` (synchronous view functions), events delivered to a finished run | `hiscript/src/run.rs` |
 | `ui.show`, `ui.commit` on the UI thread | `hiscript/src/plugin.rs` |
-| The place: the record inlay under the fence | `hiscript/src/fence.rs` |
+| The place: the record inlay under the fence, or under a `.himark.js` document | `hiscript/src/fence.rs` |
 | Types | `hiscript/himark.d.ts` |
 
 A plugin adds a view with `ScriptPlugin.kinds.register(name, constructor)`.
@@ -124,9 +125,8 @@ store and `UiCtx`.
 
 Not built:
 
-- Places other than the fence. A script run from a `.js` document shows
-  nothing.
-- Cancelling the run when its fence goes away. A run ends on Stop or a rerun.
+- Places other than the record inlay: panes and docks.
+- Cancelling the run when its fence or its document goes away. A run ends on Stop or a rerun.
 - The refusal of one view in two places: with one place per run it cannot
   happen yet.
 - `Align`, `SizedBox`; an editor over an open document (the `editor` view owns

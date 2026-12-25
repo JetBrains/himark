@@ -8,7 +8,7 @@
 //! hiahp/tests/api_tests.rs): the test owns what it answers and
 //! records what the client dispatched. Pinned: the run record, the
 //! documents verbs, the session and chat reads and sends, the
-//! workbench verbs, stop and supersession, `script.run` on a `.js`
+//! workbench verbs, stop and supersession, `script.run` on a `.himark.js`
 //! document, how a refusal reads in JavaScript, the lazy reads (a
 //! long chat, a snapshot that does not move, `next()` answered by
 //! its own target only), `docs.model` and its edits, and the bounds
@@ -1416,7 +1416,7 @@ fn a_stopped_record_stays_stopped_when_the_run_had_already_finished() {
 }
 
 // ----------------------------------------------------------------------
-// 7. `script.run` on a `.js` document.
+// 7. `script.run` on a `.himark.js` document.
 
 #[test]
 fn script_run_launches_the_focused_js_document_under_its_path() {
@@ -1425,14 +1425,14 @@ fn script_run_launches_the_focused_js_document_under_its_path() {
     bench.pump();
     assert!(
         !bench.app.perform_registered(bench.window, "script.run"),
-        "offered on .js documents only"
+        "offered on .himark.js documents only"
     );
     // The second pane keeps notes.md open beside the script.
     bench.split(bench.window);
 
     bench.land(
         bench.window,
-        "walk.js",
+        "walk.himark.js",
         r#"export default async (himark) => {
             himark.log("ran");
             return { window: (await himark.workbench.read()).focusedWindow, beside: (await himark.docs.model("notes.md")).getValue() };
@@ -1440,14 +1440,21 @@ fn script_run_launches_the_focused_js_document_under_its_path() {
     );
     bench.pump();
     assert!(bench.app.perform_registered(bench.window, "script.run"));
-    assert!(bench.record("project/walk.js").running);
-    let record = bench.finished("project/walk.js");
+    assert!(bench.record("project/walk.himark.js").running);
+    let record = bench.finished("project/walk.himark.js");
     assert_eq!(record.error, None);
-    assert_eq!(bench.log("project/walk.js"), ["ran"]);
+    assert_eq!(bench.log("project/walk.himark.js"), ["ran"]);
     assert_eq!(
         serde_json::from_str::<Value>(&record.result.expect("a result")).expect("json"),
         json!({ "window": bench.window.raw(), "beside": "prose" }),
         "the run is bound to the window of the command, and reads beside its document"
+    );
+
+    bench.land(bench.window, "plain.js", "export default async () => {};");
+    bench.pump();
+    assert!(
+        !bench.app.perform_registered(bench.window, "script.run"),
+        "a .js document that is not .himark.js is no script"
     );
 }
 
@@ -2225,40 +2232,61 @@ fn the_calls_beyond_the_ones_in_flight_reject_and_the_run_goes_on() {
 /// `transcript` and `second-opinion` leave what they say they do.
 #[test]
 fn the_example_scripts_run() {
-    const EXAMPLES: [(&str, &str, bool); 7] = [
+    const EXAMPLES: [(&str, &str, bool); 11] = [
         (
             "cluster-status",
-            include_str!("../../../hiscript/examples/cluster-status.js"),
+            include_str!("../../../hiscript/examples/cluster-status.himark.js"),
             true,
         ),
         (
             "review-desk",
-            include_str!("../../../hiscript/examples/review-desk.js"),
+            include_str!("../../../hiscript/examples/review-desk.himark.js"),
             true,
         ),
         (
             "transcript",
-            include_str!("../../../hiscript/examples/transcript.js"),
+            include_str!("../../../hiscript/examples/transcript.himark.js"),
             true,
         ),
         (
             "watch-asks",
-            include_str!("../../../hiscript/examples/watch-asks.js"),
+            include_str!("../../../hiscript/examples/watch-asks.himark.js"),
             true,
         ),
         (
             "walkthrough",
-            include_str!("../../../hiscript/examples/walkthrough.js"),
+            include_str!("../../../hiscript/examples/walkthrough.himark.js"),
             true,
         ),
         (
             "second-opinion",
-            include_str!("../../../hiscript/examples/second-opinion.js"),
+            include_str!("../../../hiscript/examples/second-opinion.himark.js"),
             false,
         ),
         (
             "ask-everywhere",
-            include_str!("../../../hiscript/examples/ask-everywhere.js"),
+            include_str!("../../../hiscript/examples/ask-everywhere.himark.js"),
+            false,
+        ),
+        // The ones that show a view stay for its callbacks.
+        (
+            "counter",
+            include_str!("../../../hiscript/examples/counter.himark.js"),
+            false,
+        ),
+        (
+            "sessions-board",
+            include_str!("../../../hiscript/examples/sessions-board.himark.js"),
+            false,
+        ),
+        (
+            "quick-ask",
+            include_str!("../../../hiscript/examples/quick-ask.himark.js"),
+            false,
+        ),
+        (
+            "review-panel",
+            include_str!("../../../hiscript/examples/review-panel.himark.js"),
             false,
         ),
     ];

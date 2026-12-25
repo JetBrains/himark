@@ -292,20 +292,22 @@ fn the_header_launches_the_fences_source_under_its_name() {
     assert!(matches!(press_button(&mut pane), HeaderCommand::Run));
 }
 
+/// The answer of a derive that awaits nothing.
+fn poll<T>(mut future: std::pin::Pin<Box<dyn std::future::Future<Output = T> + '_>>) -> T {
+    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+    fn raw() -> RawWaker {
+        const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| raw(), |_| {}, |_| {}, |_| {});
+        RawWaker::new(std::ptr::null(), &VTABLE)
+    }
+    let waker = unsafe { Waker::from_raw(raw()) };
+    match future.as_mut().poll(&mut Context::from_waker(&waker)) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("the derive awaits nothing"),
+    }
+}
+
 #[test]
 fn a_located_documents_script_runs_against_its_location() {
-    fn poll<T>(mut future: std::pin::Pin<Box<dyn std::future::Future<Output = T> + '_>>) -> T {
-        use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
-        fn raw() -> RawWaker {
-            const VTABLE: RawWakerVTable = RawWakerVTable::new(|_| raw(), |_| {}, |_| {}, |_| {});
-            RawWaker::new(std::ptr::null(), &VTABLE)
-        }
-        let waker = unsafe { Waker::from_raw(raw()) };
-        match future.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(value) => value,
-            Poll::Pending => panic!("the derive awaits nothing"),
-        }
-    }
     let ui = ::editor::test_document::test_ui();
     let theme = ::editor::theme::embedded();
     let mut store = Store::new();
@@ -349,6 +351,71 @@ fn a_located_documents_script_runs_against_its_location() {
         ["repo", "notes", "plan.md"],
         "a relative path resolves beside the document"
     );
+}
+
+/// A `.himark.js` document is one script: the same header and record
+/// as a fence's, over the whole text, under the name `script.run`
+/// starts it with.
+#[test]
+fn a_himark_js_document_is_a_script_with_a_header_and_a_record() {
+    let ui = ::editor::test_document::test_ui();
+    let theme = ::editor::theme::embedded();
+    let mut store = Store::new();
+    store.put(::editor::env::Parsers(languages()));
+    // The enricher reads the location, not the syntax: any parse does.
+    let document = himarkdown::document_from_markdown(SOURCE, &store, ui, &theme);
+    let located = |name: &str| {
+        editor::location::ResourceLocation::new(
+            editor::location::ResourceType::document(),
+            editor::location::Authority::new("local"),
+            vec!["repo".to_owned(), "scripts".to_owned(), name.to_owned()],
+        )
+    };
+    let end = SOURCE.len() as u32;
+    let derive = |name: &str, changed: Vec<std::ops::Range<u32>>| {
+        let input = editor::enrich::EnrichInput {
+            text: document.text().clone(),
+            syntax: document.syntax().expect("parses").clone(),
+            revision: 0,
+            changed,
+            previous: editor::markup::Markup::new(),
+            base: Some(located(name)),
+            caret: None,
+        };
+        let cx = editor::enrich::EnrichCx {
+            theme: &theme,
+            caller: imba::effect::EffectCaller::disconnected(),
+            languages: None,
+            measure: editor::enrich::MeasureCtx::Handed { store: &store, ui },
+        };
+        let enrichment = poll(ScriptFenceEnricher.derive(&input, &cx));
+        (enrichment.changed, enrichment.replacement.finish())
+    };
+
+    // An edit anywhere replaces the inlays of the whole document.
+    let (changed, markup) = derive("walk.himark.js", vec![4..9]);
+    assert_eq!(changed, [0..end]);
+    let found = markup.all_inlays_in(0..end);
+    let header = found
+        .iter()
+        .find_map(|interval| interval.inlay.view_as::<ScriptHeader>())
+        .expect("the header");
+    let record = found
+        .iter()
+        .find_map(|interval| interval.inlay.view_as::<ScriptRecordView>())
+        .expect("the record");
+    let location = located("walk.himark.js");
+    let name = hiscript::plugin::document_script_name(&location).expect("a script document");
+    assert_eq!(name, "repo/scripts/walk.himark.js");
+    assert_eq!(header.name(), name);
+    assert_eq!(record.name(), name, "the record of the run `script.run` starts");
+    let script = header.script();
+    assert_eq!(script.source, SOURCE, "the whole document is the source");
+    assert_eq!(script.base, Some(location));
+
+    let (changed, markup) = derive("walk.js", vec![0..end]);
+    assert!(changed.is_empty(), "a plain .js document is no script");
+    assert!(markup.all_inlays_in(0..end).is_empty());
 }
 
 #[test]
@@ -730,7 +797,7 @@ mod in_chat {
     fn counter_answer() -> String {
         format!(
             "```js himark:counter\n{}```",
-            include_str!("../../../hiscript/examples/counter.js")
+            include_str!("../../../hiscript/examples/counter.himark.js")
         )
     }
 

@@ -186,7 +186,7 @@ fn cancel_running(store: &mut Store, name: &str, fx: &mut Fx<'_>) {
 // Start, stop, finish.
 
 /// Start a script. Both entry points use it: the editor command on
-/// a `.js` document and the run button of a fence. Pushed through
+/// a `.himark.js` document and the run button of a script's header. Pushed through
 /// `AppRequests`, so it is performed with the window the user acted in bound;
 /// the run uses that window as the default for workbench calls.
 pub struct StartScript(pub Script);
@@ -1244,8 +1244,24 @@ impl himark::plugin::Plugin for ScriptPlugin {
     }
 }
 
-/// `script.run` on a `.js` document: the document's text is the
-/// script, its path the name.
+/// The end of the name of a document that is a script.
+pub const SCRIPT_DOCUMENT_SUFFIX: &str = ".himark.js";
+
+/// The name of the script a document is, when its location says it
+/// is one: its path. The whole text of such a document is the
+/// script's source, as a fence's content is. `RunScript` starts the
+/// run under this name, and the document's inlays
+/// (`fence::ScriptFenceEnricher`) show the record of this name.
+pub fn document_script_name(location: &ResourceLocation) -> Option<String> {
+    location
+        .name()
+        .ends_with(SCRIPT_DOCUMENT_SUFFIX)
+        .then(|| location.path().join("/"))
+}
+
+/// `script.run` on a `.himark.js` document: the document's text is
+/// the script, its path the name. The same run as the button of the
+/// document's header starts, from the text as it stands now.
 pub struct RunScript;
 
 impl editor::dynamic::DynamicEditorCommand for RunScript {
@@ -1258,7 +1274,7 @@ impl editor::dynamic::DynamicEditorCommand for RunScript {
     }
 
     fn offers_at(&self, location: &ResourceLocation) -> bool {
-        location.name().ends_with(".js")
+        document_script_name(location).is_some()
     }
 
     fn perform(
@@ -1271,6 +1287,9 @@ impl editor::dynamic::DynamicEditorCommand for RunScript {
         _payload: Option<Box<dyn std::any::Any + Send + Sync>>,
         _fx: &mut editor::editor::EditorEffects<'_>,
     ) {
+        let Some(name) = document_script_name(location) else {
+            return;
+        };
         let source = {
             let mut view = document.text().view();
             let end = view.byte_count().min(u32::MAX as usize) as u32;
@@ -1279,7 +1298,7 @@ impl editor::dynamic::DynamicEditorCommand for RunScript {
         himark::commands::AppRequests::push(
             store,
             Arc::new(StartScript(Script {
-                name: location.path().join("/"),
+                name,
                 source,
                 base: Some(location.clone()),
             })),

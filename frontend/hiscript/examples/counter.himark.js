@@ -1,5 +1,5 @@
-// A count and a button under the script's fence. Runs as a fence in
-// a chat answer or a markdown document: that is where a view shows.
+// A count and a button under the script: a callback that computes
+// the next view from the one shown, and logs in an effect.
 export default async (himark) => {
   const { ui } = himark;
   let presses = 0;

@@ -358,9 +358,9 @@ interface Ui {
   /** A text editor over a document of its own. Members: `text`, `focused` (read only). */
   editor(options?: { text?: string }): View;
   /**
-   * Shows the view under the script's fence, in place of the one
-   * shown before. The run then stays alive for its callbacks until
-   * it is stopped.
+   * Shows the view under the script (its fence, or its `.himark.js`
+   * document), in place of the one shown before. The run then stays
+   * alive for its callbacks until it is stopped.
    */
   show(view: View): Promise<void>;
 }

@@ -1,11 +1,12 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A script written in markdown (docs/scripting-api.md, "How a
-//! script is written"): a fenced block whose info string carries
-//! `himark:<name>` as its second word. The enricher gives such a
-//! fence two inlays — a header above it with the script's name and a
-//! run button, and the run record under it.
+//! A script in a document (docs/scripting-api.md, "How a script is
+//! written"): in markdown, a fenced block whose info string carries
+//! `himark:<name>` as its second word; a `.himark.js` document is one
+//! script, whole, named by its path. The enricher gives a script two
+//! inlays — a header above it with the script's name and a run
+//! button, and the run record under it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -79,8 +80,9 @@ impl Default for ScriptChrome {
     }
 }
 
-/// A fenced block that is a script: the whole block (the range both
-/// inlays stand on), the name, and the range of the source.
+/// A script in a document: the whole block (the range both inlays
+/// stand on), the name, and the range of the source. A fenced block
+/// in markdown, or the whole of a `.himark.js` document.
 struct ScriptFence {
     block: Range<u32>,
     name: Arc<str>,
@@ -130,8 +132,29 @@ fn script_fence(
     })
 }
 
-/// The script fences the changed ranges touch, in document order.
+/// The script a `.himark.js` document is: all of its text, under the
+/// name `script.run` starts it with. An empty document is no script.
+fn document_script(input: &EnrichInput) -> Option<ScriptFence> {
+    let name = crate::plugin::document_script_name(input.base.as_ref()?)?;
+    let byte_count = input.text.byte_count().min(u32::MAX as usize) as u32;
+    (byte_count > 0).then(|| ScriptFence {
+        block: 0..byte_count,
+        name: name.into(),
+        content: 0..byte_count,
+    })
+}
+
+/// The scripts the changed ranges touch, in document order: the
+/// document itself when it is a script, else its script fences.
 fn script_fences(input: &EnrichInput) -> Vec<ScriptFence> {
+    let is_script = |base| crate::plugin::document_script_name(base).is_some();
+    if input.base.as_ref().is_some_and(is_script) {
+        // Any change is a change of the one script.
+        return match input.changed.is_empty() {
+            true => Vec::new(),
+            false => document_script(input).into_iter().collect(),
+        };
+    }
     let Some(tree) = input.syntax.tree.as_deref().and_then(TsTree::of) else {
         return Vec::new();
     };

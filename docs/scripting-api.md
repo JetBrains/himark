@@ -47,7 +47,7 @@ So the script runs there, and the agent's part ends at writing it.
 
 | | Who | How |
 | --- | --- | --- |
-| Authors a script | An agent, or a user | As a fenced block in a chat answer or a markdown document, or as a `.js` file in the session. |
+| Authors a script | An agent, or a user | As a fenced block in a chat answer or a markdown document, or as a `.himark.js` file in the session. |
 | Carries it | The host | As what it already is: response text, or a file. The host does not know it is a script. |
 | Runs it | A client, on its user's request | `script.run` on the fence or the file. |
 | Sees the result | The user | In the run record, shown at the script. |
@@ -92,8 +92,12 @@ export default async (himark) => {
 - It works wherever markdown is shown with enrichment: a chat answer,
   a plan, a walkthrough. Chat cells already run the enrichers
   (`ahp-chat/src/open.rs:32`).
-- A `.js` file keeps working as today, and a fence that embeds one by
-  path (` ```js scripts/walkthrough.js `) is that file.
+- A `.himark.js` file is the same thing without the markdown around
+  it: the whole file is the script and its path is the name. It gets
+  the same header and run record as a fence, and `script.run` on it
+  starts the run the header's button starts. A `.js` file without
+  `.himark` is not a script. A fence that embeds a file by path
+  (` ```js scripts/walkthrough.himark.js `) is that file.
 
 A script carries no record of where it was written. It reads its
 surroundings when it runs: the window it was run in, that window's
