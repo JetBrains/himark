@@ -126,7 +126,7 @@ impl<'a> crate::layout::Layout<'a, ImageCommand> for Scaled<'a> {
     type Thunk = crate::ThunkBox<'a, ImageCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, ImageCommand> {

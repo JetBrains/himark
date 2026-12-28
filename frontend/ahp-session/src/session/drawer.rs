@@ -998,7 +998,7 @@ impl<'a> imba::layout::Layout<'a, <AgentsPanel as imba::View>::Command> for Agen
     type Thunk = imba::ThunkBox<'a, <AgentsPanel as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <AgentsPanel as imba::View>::Command> {

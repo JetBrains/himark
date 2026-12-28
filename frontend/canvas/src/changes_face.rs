@@ -370,7 +370,7 @@ impl<'a> imba::layout::Layout<'a, <ChangesFace as imba::View>::Command> for Chan
     type Thunk = imba::ThunkBox<'a, <ChangesFace as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ChangesFace as imba::View>::Command> {

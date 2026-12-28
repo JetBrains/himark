@@ -118,7 +118,11 @@ impl<Command> imba::layout::LayoutValue for SummaryLayout<'_, Command> {}
 impl<'a, Command: 'a> Layout<'a, Command> for SummaryLayout<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let SummaryLayout { line, on_press } = self;
         let on_press = on_press.clone();
         use hikit::ui::text;

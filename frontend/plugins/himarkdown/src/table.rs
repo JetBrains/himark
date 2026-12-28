@@ -1378,7 +1378,7 @@ impl<'a> imba::layout::Layout<'a, <TableEditor as imba::View>::Command> for Tabl
     type Thunk = imba::ThunkBox<'a, <TableEditor as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <TableEditor as imba::View>::Command> {
@@ -1623,7 +1623,7 @@ mod hitbox {
             constraints,
         );
         let viewport = Rect::from_size(laid.size());
-        let _ = imba::Thunk::realize(laid, (), &arena, viewport);
+        let _ = imba::Thunk::realize(laid, &arena, viewport);
         let widths = solved_widths(&editor);
         let chrome = &editor.chrome;
         let strip = chrome.control_size + 6.0;
@@ -1641,7 +1641,7 @@ mod hitbox {
                 constraints,
             );
             let viewport = Rect::from_size(widget.size());
-            let widget = imba::Thunk::realize(widget, (), &arena, viewport);
+            let widget = imba::Thunk::realize(widget, &arena, viewport);
             let result = imba::Widget::handle_event(
                 &widget,
                 &arena,
@@ -1709,7 +1709,7 @@ mod hitbox {
                 constraints,
             );
             let viewport = Rect::from_size(widget.size());
-            let widget = imba::Thunk::realize(widget, (), &arena, viewport);
+            let widget = imba::Thunk::realize(widget, &arena, viewport);
             imba::Widget::handle_event(&widget, &arena, event, viewport).into_commands()
         };
 

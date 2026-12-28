@@ -315,7 +315,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Disc {
     type Thunk = imba::ThunkBox<'a, Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         _constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {
@@ -632,7 +632,11 @@ impl<'a, Command> imba::layout::LayoutValue for ListRow<'a, Command> {}
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let ListRow {
             arena: row_arena,
             style,

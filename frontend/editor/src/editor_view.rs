@@ -1338,7 +1338,7 @@ impl<'a> imba::layout::Layout<'a, <EditorView as imba::View>::Command> for Edito
     type Thunk = imba::ThunkBox<'a, <EditorView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <EditorView as imba::View>::Command> {

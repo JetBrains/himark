@@ -653,7 +653,7 @@ impl<'a> imba::layout::Layout<'a, <BeforeInlay as imba::View>::Command> for Befo
     type Thunk = imba::ThunkBox<'a, <BeforeInlay as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <BeforeInlay as imba::View>::Command> {

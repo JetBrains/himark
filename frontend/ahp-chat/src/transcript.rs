@@ -318,7 +318,7 @@ impl<'a> imba::layout::Layout<'a, <ChatRow as imba::View>::Command> for ChatRowL
     type Thunk = imba::ThunkBox<'a, <ChatRow as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ChatRow as imba::View>::Command> {
@@ -386,14 +386,13 @@ where
 
     fn realize(
         self,
-        _: (),
         arena: &'a imba::arena::Arena,
         viewport: Rect,
     ) -> imba::WidgetBox<'a, RowCommand> {
         match self {
-            Either::Loader(thunk) => thunk.realize((), arena, viewport),
-            Either::Turn(thunk) => thunk.realize((), arena, viewport),
-            Either::Sleeping(thunk) => thunk.realize((), arena, viewport),
+            Either::Loader(thunk) => thunk.realize(arena, viewport),
+            Either::Turn(thunk) => thunk.realize(arena, viewport),
+            Either::Sleeping(thunk) => thunk.realize(arena, viewport),
         }
     }
 }

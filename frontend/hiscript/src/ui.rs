@@ -1067,7 +1067,7 @@ impl<'a> imba::layout::Layout<'a, <ScriptEditor as imba::View>::Command>
     type Thunk = imba::ThunkBox<'a, <ScriptEditor as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ScriptEditor as imba::View>::Command> {

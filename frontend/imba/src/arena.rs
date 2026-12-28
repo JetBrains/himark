@@ -36,10 +36,11 @@ unsafe fn drop_value<T>(value: *mut u8) {
 /// and runs the drop itself — it exists because `ThunkBox` and
 /// `WidgetBox` MOVE values out of their slots (`Slot::take`), which
 /// a reset finalizer could never know about. (`LayoutBox` parks its
-/// layout with `alloc`, in a `Cell<Option<_>>`: `realize` takes the
-/// layout out, and the finalizer then drops an empty cell.) Both `boxed` and `ArenaBox`
-/// are crate-private for exactly that reason: outside this crate
-/// the arena has one verb, `alloc`, and drops are never a question.
+/// layout with `alloc`: thunks and widgets borrow it, nothing takes
+/// it out, and the finalizer drops it at reset.) Both `boxed` and
+/// `ArenaBox` are crate-private for exactly that reason: outside
+/// this crate the arena has one verb, `alloc`, and drops are never a
+/// question.
 #[derive(Default)]
 pub struct Arena {
     bump: Bump,

@@ -577,7 +577,7 @@ impl<'a> imba::layout::Layout<'a, <UnifiedDiffView as imba::View>::Command>
     type Thunk = imba::ThunkBox<'a, <UnifiedDiffView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <UnifiedDiffView as imba::View>::Command> {
@@ -603,7 +603,6 @@ impl<'a> imba::Thunk<'a, EditorCommand> for InlineThunk<'a> {
 
     fn realize(
         self,
-        _: (),
         arena: &'a imba::arena::Arena,
         viewport: gfx::Rect,
     ) -> imba::WidgetBox<'a, EditorCommand> {
@@ -622,7 +621,7 @@ impl<'a> imba::Thunk<'a, EditorCommand> for InlineThunk<'a> {
         // what the old duplicate build re-minted by hand.
         let inner =
             imba::layout::Layout::layout(view.display(frame, store, ui), frame, constraints)
-                .realize((), arena, viewport);
+                .realize(arena, viewport);
         imba::WidgetBox::new(arena, InlinePane { inner })
     }
 }

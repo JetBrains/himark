@@ -125,16 +125,17 @@ trait View {
 }
 
 /// A structured, unsized subtree: state read, geometry pending.
-/// Measuring borrows it; realizing consumes it. Type erasure goes
-/// through `LayoutBox` — the same arena-box story as
-/// `ThunkBox`/`WidgetBox`.
+/// It stands in the frame arena and is shared: measuring borrows it
+/// for the frame, and thunks and widgets hold references to it. Type
+/// erasure goes through `LayoutBox`, a reference to a layout in the
+/// arena.
 trait Layout<'a, Command>: Sized {
-    type Thunk: Thunk<'a, Command, Self>;
+    type Thunk: Thunk<'a, Command>;
 
     /// Pure. May be asked several times.
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk;
+    fn measure(&'a self, arena: &'a Arena, constraints: Constraints) -> Self::Thunk;
 
-    /// Provided: measure once and keep the layout with the thunk.
+    /// Provided: park the layout in the arena and measure it there.
     fn layout(self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command>;
 }
 
@@ -147,10 +148,9 @@ trait Layout<'a, Command>: Sized {
 /// not a malloc, and the arena reset reclaims the whole frame's
 /// memory at once.
 ///
-/// `L` is the layout the thunk was measured from, handed back at
-/// `realize`. A thunk that needs nothing more is `Thunk<'a, Command>`
-/// (`L = ()`); `ThunkBox` is one for every `L`.
-trait Thunk<'a, Command, L = ()> {
+/// A thunk that needs its layout at `realize` holds a reference to
+/// it.
+trait Thunk<'a, Command> {
     fn size(&self) -> Size;
 
     /// Compose's `FirstBaseline` alignment line: distance from this
@@ -159,8 +159,12 @@ trait Thunk<'a, Command, L = ()> {
     /// line; `Row` children can align by it.
     fn first_baseline(&self) -> Option<f32> { None }
 
-    /// Once, with the layout this thunk was measured from.
-    fn realize(self, layout: L, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
+    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>
+    where Self: Sized;
+
+    /// Provided: this thunk in one arena box. A `ThunkBox` answers
+    /// itself.
+    fn boxed(self, arena: &'a Arena) -> ThunkBox<'a, Command>
     where Self: Sized;
 }
 
@@ -342,45 +346,52 @@ got one answer per child. It could not ask a child for its size
 under one set of constraints and then lay it under another, which
 stretch-to-tallest, equal-width siblings and table columns need.
 
-Measuring borrows. The thunk is what measuring answers. Realizing
-takes the layout by value. The pipeline stays
-`display → measure → realize`.
+Measuring borrows. The thunk is what measuring answers. Layouts
+stand in the frame arena and are shared: a thunk that needs its
+layout at `realize` holds a reference to it, and `realize` takes no
+layout. The pipeline stays `display → measure → realize`.
 
 - A parent may measure a child several times and keeps one thunk.
   The others are dropped. `CrossAlign::Stretch` does this: a row
   measures its children, then measures each short one again at the
   tallest height.
-- `measure` writes nothing. What it computes travels in the thunk
-  (child thunks, offsets, a shaped paragraph), so `realize` repeats
-  no work.
-- `realize` moves the layout: closures, handlers and children go
-  into the widget there.
+- `measure(&'a self, ..)` borrows the layout for the frame and
+  writes nothing. What it computes travels in the thunk (child
+  thunks, offsets, a shaped paragraph), so `realize` repeats no
+  work.
+- `realize` moves nothing out of the layout. The widget lives in the
+  same arena for the same frame, so it borrows the layout's
+  closures and handlers; they are called by reference (`Fn`).
 - A thunk that is never realized (a culled child) was only measured.
-- A layout that is used once calls the provided `layout(self, ..)`:
-  it measures and binds the layout to the thunk (`Thunk::bind`),
-  which answers a `ThunkBox` that needs nothing more.
+- A layout built where it is measured calls the provided
+  `layout(self, ..)`: it parks the layout in the arena, measures it
+  there and answers a `ThunkBox`.
+- The arena drops every layout once, at reset
+  (`a_parked_layout_that_is_realized_drops_once_at_reset`).
 
-**Erasure.** `LayoutBox` is a `Copy` reference to a slot in the
-arena that holds the layout. Its thunk takes the layout out of the
-slot at `realize`. One arena allocation per measurement of a boxed
-child, no `unsafe`. The arena runs the slot's destructor at reset,
-so a layout that was measured and never realized is dropped once
-(`a_parked_layout_that_is_only_measured_drops_once_at_reset`).
+**Erasure.** `LayoutBox` is a `Copy` reference to a layout in the
+arena. Measuring it answers a `ThunkBox`: one arena allocation per
+measurement of a boxed child, none when the child's thunk is a
+`ThunkBox` already (`Thunk::boxed` answers itself there). No
+`unsafe`.
 
 **Modifiers.** A stock layout with one child answers
-`Measured<ChildThunk, Data>`: its own size and baseline, the child's
-thunk, and what `realize` needs from measuring (an offset, the
-constraints). Its `realize` binds the child's layout to the child's
-thunk and applies the matching `ThunkExt` combinator, so the two
-combinator sets share one widget half.
+`Measured<Layout, ChildThunk, Data>`: a reference to the layout, its
+own size and baseline, the child's thunk, and what `realize` needs
+from measuring (an offset, the constraints). Its `realize` applies
+the matching `ThunkExt` combinator to the child's thunk, lending it
+the layout's closure, so the two combinator sets share one widget
+half.
+
+**`fixed(thunk)`** lifts a measured thunk into a layout. A thunk is
+used once, so this is the one layout that gives something up at
+`realize`: it keeps the thunk in a `Cell`, answers the thunk's size
+however often it is measured, and panics if it is realized twice.
 
 **Hand-written layouts.** A layout whose body places children by
-hand cannot move them out of `&self`. It holds them as `LayoutBox`
-(parked at `display`, where the arena is in scope) and its handlers
-as `Rc<dyn Fn>`, measures the boxes and places their thunks in a
-`container`. A child whose thunk is a `ThunkBox` (`Text`, `Row`,
-`LayoutBox`) can also be measured through a reference. A view
-layout (`<View>Layout`) holds only references and answers a
+hand measures them through `&'a self` and places their thunks in a
+`container`. A child of a type it cannot name is a `LayoutBox`. A
+view layout (`<View>Layout`) holds only references and answers a
 `ThunkBox`.
 
 **Recorded widths are information.** `ListView::laid_width` and
@@ -401,17 +412,18 @@ inside a stretching row measures the inner children four times.
 container is arithmetic and a few arena allocations; the expensive
 leaf work is text shaping, and `TextShaper` already remembers shaped
 paragraphs by text, style and width. If a profile shows container
-re-measurement costing something, the cache goes in the `LayoutBox`
-slot, behind a `Cell`: the last constraints and a spare thunk. Not
-`measure(&mut self)`: a boxed child's thunk holds a shared reference
-to its slot until `realize`, so the slot cannot be borrowed mutably
-for a second measurement.
+re-measurement costing something, the cache goes beside the parked
+layout, behind a `Cell`: the last constraints and a spare thunk. Not
+`measure(&mut self)`: thunks hold shared references to their layout
+until `realize`, so it cannot be borrowed mutably for a second
+measurement.
 
-**Not done.** `fixed(thunk)` and the functions that take a width
-and return a thunk (`composer.layout(.., width, ..)`,
-`find.layout(.., width)`, `face_row(.., width)`) still skip
-`measure`; a parent cannot ask them twice until they become
-layouts. Shrink priority and a `Table`/`Grid` layout are not built.
+**Not done.** The functions that take a width and return a thunk
+(`composer.layout(.., width, ..)`, `find.layout(.., width)`,
+`face_row(.., width)`) still skip `measure` and reach a parent
+through `fixed(thunk)`; a parent cannot ask them at another width
+until they become layouts. Shrink priority and a `Table`/`Grid`
+layout are not built.
 
 ### Destroy
 

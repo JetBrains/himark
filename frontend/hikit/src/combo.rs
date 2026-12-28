@@ -599,7 +599,7 @@ where
     type Thunk = imba::ThunkBox<'a, <Combo<T> as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Combo<T> as imba::View>::Command> {

@@ -213,7 +213,7 @@ impl<'a> imba::layout::Layout<'a, <Drawer as imba::View>::Command> for DrawerLay
     type Thunk = imba::ThunkBox<'a, <Drawer as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Drawer as imba::View>::Command> {

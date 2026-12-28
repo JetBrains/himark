@@ -292,7 +292,7 @@ impl<'a> imba::layout::Layout<'a, <EditorIdView as imba::View>::Command>
     type Thunk = imba::ThunkBox<'a, <EditorIdView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <EditorIdView as imba::View>::Command> {
@@ -322,12 +322,7 @@ impl<'a> imba::Thunk<'a, EditorCommand> for GatheredPane<'a> {
         }
     }
 
-    fn realize(
-        self,
-        _: (),
-        arena: &'a Arena,
-        viewport: gfx::Rect,
-    ) -> imba::WidgetBox<'a, EditorCommand> {
+    fn realize(self, arena: &'a Arena, viewport: gfx::Rect) -> imba::WidgetBox<'a, EditorCommand> {
         let size = self.size();
         let GatheredPane {
             ui,

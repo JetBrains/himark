@@ -647,7 +647,7 @@ where
         // A KEYBOARD controller has no layout opinion: the
         // container mirrors whatever the inner answered — the
         // sizing law (ThunkBox) guarantees that is a real size.
-        let size = imba::Thunk::<_, ()>::size(&inner);
+        let size = imba::Thunk::size(&inner);
         let mut root = imba::container::container(arena, size);
         root.place(0.0, 0.0, inner);
 
@@ -738,7 +738,7 @@ where
     type Thunk = imba::ThunkBox<'a, <ListKeyboardController<T, S> as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ListKeyboardController<T, S> as imba::View>::Command> {

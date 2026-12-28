@@ -119,7 +119,6 @@ where
 
     fn realize(
         self,
-        _: (),
         arena: &'a Arena,
         _viewport: Rect,
     ) -> crate::WidgetBox<'a, ScrollCommand<ContentCommand>> {
@@ -137,7 +136,6 @@ where
         } = self;
 
         let content = content.realize(
-            (),
             arena,
             Rect::from_xywh(scroll_x, scroll_y, viewport.width, viewport.height),
         );
@@ -373,17 +371,17 @@ impl<ContentLayout> crate::layout::LayoutValue for ScrollLayout<ContentLayout> {
 impl<'a, ContentCommand: 'a, ContentLayout> crate::layout::Layout<'a, ScrollCommand<ContentCommand>>
     for ScrollLayout<ContentLayout>
 where
-    ContentLayout: crate::layout::Layout<'a, ContentCommand> + Copy + 'a,
+    ContentLayout: crate::layout::Layout<'a, ContentCommand> + 'a,
 {
     type Thunk = crate::ThunkBox<'a, ScrollCommand<ContentCommand>>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, ScrollCommand<ContentCommand>> {
         let viewport = constraints.max;
-        let content = self.content.layout(
+        let content = self.content.measure(
             arena,
             match self.pans {
                 true => Constraints {

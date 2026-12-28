@@ -254,7 +254,7 @@ impl<'a> imba::layout::Layout<'a, <DrawerLine as imba::View>::Command> for Drawe
     type Thunk = imba::ThunkBox<'a, <DrawerLine as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <DrawerLine as imba::View>::Command> {
@@ -545,7 +545,7 @@ where
 {
     type Thunk = ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
+    fn measure(&'a self, arena: &'a Arena, constraints: Constraints) -> ThunkBox<'a, Command> {
         // The overhang is the slant over the ascent: the box widens
         // by it so the last glyph's slanted top is not clipped.
         let probe = self.inner.measure(arena, constraints);
@@ -581,11 +581,11 @@ impl<'a, Command: 'a, Inner: Thunk<'a, Command> + 'a> Thunk<'a, Command> for Obl
         Some(self.baseline)
     }
 
-    fn realize(self, _: (), arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
+    fn realize(self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command> {
         WidgetBox::new(
             arena,
             ObliqueWidget {
-                inner: self.inner.realize((), arena, viewport),
+                inner: self.inner.realize(arena, viewport),
                 skew: self.skew,
                 baseline: self.baseline,
                 size: self.size,

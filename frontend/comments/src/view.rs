@@ -752,7 +752,7 @@ impl<'a> imba::layout::Layout<'a, <CommentView as imba::View>::Command> for Comm
     type Thunk = imba::ThunkBox<'a, <CommentView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <CommentView as imba::View>::Command> {
@@ -769,11 +769,10 @@ impl<'a, Inner: Thunk<'a, EditorCommand> + 'a> Thunk<'a, CommentCommand> for Rea
 
     fn realize(
         self,
-        _: (),
         arena: &'a imba::arena::Arena,
         viewport: Rect,
     ) -> imba::WidgetBox<'a, CommentCommand> {
-        imba::WidgetBox::new(arena, ReadOnly(self.0.realize((), arena, viewport)))
+        imba::WidgetBox::new(arena, ReadOnly(self.0.realize(arena, viewport)))
     }
 }
 

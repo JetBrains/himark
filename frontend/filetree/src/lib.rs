@@ -1987,7 +1987,7 @@ impl<'a> imba::layout::Layout<'a, <SessionTreeView as imba::View>::Command>
     type Thunk = imba::ThunkBox<'a, <SessionTreeView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SessionTreeView as imba::View>::Command> {
@@ -2084,7 +2084,11 @@ impl<Command> imba::layout::LayoutValue for CurrentRow<'_, Command> {}
 impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         imba::layout::Row::new(arena)
             .child_by_baseline(self.names)
             .weighted(1.0, imba::layout::Fill::new().height(0.0))

@@ -126,13 +126,13 @@ where
     L: imba::layout::Layout<'a, Command> + 'a,
     F: Fn() -> Command + 'a,
 {
-    type Thunk = Stood<L::Thunk>;
+    type Thunk = Stood<'a, L, F, L::Thunk>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
-    ) -> Stood<L::Thunk> {
+    ) -> Stood<'a, L, F, L::Thunk> {
         let room = constraints.max;
         let width = self.sheet.width_in(room).min(self.max_width).max(1.0);
         let tallest = self.sheet.max_height_in(room);
@@ -150,6 +150,7 @@ where
             },
         );
         Stood {
+            layout: self,
             room,
             rect: self.sheet.rect_in(room, imba::Thunk::size(&content)),
             content,
@@ -157,15 +158,16 @@ where
     }
 }
 
-/// A measured [`Standing`]: the window's room, the sheet's rectangle
-/// in it and the content's thunk.
-pub struct Stood<T> {
+/// A measured [`Standing`]: the layout, the window's room, the
+/// sheet's rectangle in it and the content's thunk.
+pub struct Stood<'a, L, F, T> {
+    layout: &'a Standing<L, F>,
     room: Size,
     rect: gfx::Rect,
     content: T,
 }
 
-impl<'a, Command: 'a, L, F> imba::Thunk<'a, Command, Standing<L, F>> for Stood<L::Thunk>
+impl<'a, Command: 'a, L, F> imba::Thunk<'a, Command> for Stood<'a, L, F, L::Thunk>
 where
     L: imba::layout::Layout<'a, Command> + 'a,
     F: Fn() -> Command + 'a,
@@ -174,26 +176,15 @@ where
         self.room
     }
 
-    fn realize(
-        self,
-        layout: Standing<L, F>,
-        arena: &'a Arena,
-        viewport: gfx::Rect,
-    ) -> imba::WidgetBox<'a, Command> {
+    fn realize(self, arena: &'a Arena, viewport: gfx::Rect) -> imba::WidgetBox<'a, Command> {
         use imba::event::{Event, EventResult};
         use imba::thunk_ext::ThunkExt as _;
         let Stood {
+            layout: Standing { sheet, close, .. },
             room,
             rect,
             content,
         } = self;
-        let Standing {
-            sheet,
-            content: laid,
-            close,
-            ..
-        } = layout;
-        let content = content.bind(move || laid, arena);
         let mut window = imba::container::container(arena, room);
         window.place(
             0.0,
@@ -215,7 +206,7 @@ where
                     _ => EventResult::Ignored,
                 }),
         );
-        imba::Thunk::realize(window, (), arena, viewport)
+        imba::Thunk::realize(window, arena, viewport)
     }
 }
 

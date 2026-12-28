@@ -272,7 +272,7 @@ mod tests {
                 &arena,
                 Constraints::tight(Size::new(200.0, 40.0)),
             )
-            .realize((), &arena, Rect::from_wh(200.0, 40.0));
+            .realize(&arena, Rect::from_wh(200.0, 40.0));
             widget
                 .handle_event(&arena, &event, Rect::from_wh(200.0, 40.0))
                 .into_commands()
@@ -293,7 +293,7 @@ mod tests {
             &arena,
             Constraints::tight(Size::new(200.0, 40.0)),
         )
-        .realize((), &arena, Rect::from_wh(200.0, 40.0));
+        .realize(&arena, Rect::from_wh(200.0, 40.0));
         let count = widget.overlays().len();
         drop(widget);
         count

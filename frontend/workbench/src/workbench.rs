@@ -571,7 +571,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
     type Thunk = imba::ThunkBox<'a, WorkbenchCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, WorkbenchCommand> {
@@ -710,12 +710,7 @@ impl<'a> Thunk<'a, WorkbenchCommand> for ColumnsWidget<'a> {
         self.panes.size()
     }
 
-    fn realize(
-        self,
-        _: (),
-        arena: &'a Arena,
-        viewport: Rect,
-    ) -> imba::WidgetBox<'a, WorkbenchCommand> {
+    fn realize(self, arena: &'a Arena, viewport: Rect) -> imba::WidgetBox<'a, WorkbenchCommand> {
         let ColumnsWidget {
             background,
             panes,

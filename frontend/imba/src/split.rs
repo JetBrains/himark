@@ -246,13 +246,13 @@ impl<'a, First, Second, FirstCommand: 'a, SecondCommand: 'a, FirstLayout, Second
     crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>>
     for SplitLayout<'a, First, Second, FirstLayout, SecondLayout>
 where
-    FirstLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + Copy + 'a,
-    SecondLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + Copy + 'a,
+    FirstLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
+    SecondLayout: crate::layout::Layout<'a, SplitCommand<FirstCommand, SecondCommand>> + 'a,
 {
     type Thunk = crate::ThunkBox<'a, SplitCommand<FirstCommand, SecondCommand>>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, SplitCommand<FirstCommand, SecondCommand>> {
@@ -273,15 +273,15 @@ where
         );
 
         let mut panes = container(arena, size);
-        panes.place_boxed(
+        panes.place(
             first_rect.left,
             first_rect.top,
-            self.first.layout(arena, Constraints::tight(first_size)),
+            self.first.measure(arena, Constraints::tight(first_size)),
         );
-        panes.place_boxed(
+        panes.place(
             second_rect.left,
             second_rect.top,
-            self.second.layout(arena, Constraints::tight(second_size)),
+            self.second.measure(arena, Constraints::tight(second_size)),
         );
 
         crate::ThunkBox::new(
@@ -313,7 +313,6 @@ impl<'a, FirstCommand: 'a, SecondCommand: 'a>
 
     fn realize(
         self,
-        _: (),
         arena: &'a Arena,
         viewport: Rect,
     ) -> crate::WidgetBox<'a, SplitCommand<FirstCommand, SecondCommand>> {

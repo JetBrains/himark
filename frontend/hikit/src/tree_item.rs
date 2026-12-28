@@ -247,7 +247,7 @@ impl<'a> imba::layout::Layout<'a, TreeLabelCommand> for PathParts<'a> {
     type Thunk = imba::ThunkBox<'a, TreeLabelCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, TreeLabelCommand> {
@@ -442,7 +442,7 @@ where
     type Thunk = imba::ThunkBox<'a, TreeItemCommand<V::Command>>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, TreeItemCommand<V::Command>> {
@@ -515,7 +515,6 @@ where
 
     fn realize(
         self,
-        _: (),
         arena: &'a imba::arena::Arena,
         viewport: gfx::Rect,
     ) -> imba::WidgetBox<'a, TreeItemCommand<C>> {
@@ -534,7 +533,7 @@ where
         imba::WidgetBox::new(
             arena,
             TreeItemWidget {
-                inner: inner.realize((), arena, viewport),
+                inner: inner.realize(arena, viewport),
                 offset,
                 triangle_x,
                 triangle_half,

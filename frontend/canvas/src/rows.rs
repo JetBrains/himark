@@ -286,7 +286,7 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
     type Thunk = imba::ThunkBox<'a, RowCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, RowCommand> {

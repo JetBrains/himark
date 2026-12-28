@@ -464,7 +464,7 @@ impl<'a> imba::layout::Layout<'a, <ResultLabel as imba::View>::Command> for Resu
     type Thunk = imba::ThunkBox<'a, <ResultLabel as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <ResultLabel as imba::View>::Command> {
@@ -488,7 +488,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline<'a, C
     type Thunk = imba::ThunkBox<'a, Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {

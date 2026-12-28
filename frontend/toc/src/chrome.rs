@@ -40,7 +40,11 @@ impl<Command> LayoutValue for ContentsColumn<'_, Command> {}
 impl<'a, Command: 'a> Layout<'a, Command> for ContentsColumn<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let ContentsColumn {
             content,
             width,
@@ -90,7 +94,11 @@ where
 {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let word = self.inner.measure(arena, constraints);
         let baseline = word.first_baseline().unwrap_or(word.size().height);
         // The lean carries the word's top past its upright box: the
@@ -133,7 +141,11 @@ impl LayoutValue for DottedLeader {}
 impl<'a, Command: 'a> Layout<'a, Command> for DottedLeader {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, _constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        _constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let DottedLeader {
             width,
             color,
@@ -183,7 +195,11 @@ impl<Command> LayoutValue for LeaderLine<'_, Command> {}
 impl<'a, Command: 'a> Layout<'a, Command> for LeaderLine<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let LeaderLine {
             name,
             number: _,
@@ -202,7 +218,7 @@ impl<'a, Command: 'a> Layout<'a, Command> for LeaderLine<'a, Command> {
         let number_width = number.size().width;
         let slot = number_width.max(number_min_width);
         let reserved = slot + min + gap * 2.0;
-        let name = name.layout(
+        let name = name.measure(
             arena,
             Constraints {
                 min: Size::default(),

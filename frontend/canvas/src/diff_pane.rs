@@ -172,7 +172,7 @@ impl<'a> imba::layout::Layout<'a, <PairPane as imba::View>::Command> for PairPan
     type Thunk = imba::ThunkBox<'a, <PairPane as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <PairPane as imba::View>::Command> {
@@ -212,7 +212,6 @@ impl<'a> imba::Thunk<'a, UnifiedDiffCommand> for GatheredThunk<'a> {
 
     fn realize(
         self,
-        _: (),
         arena: &'a Arena,
         viewport: gfx::Rect,
     ) -> imba::WidgetBox<'a, UnifiedDiffCommand> {
@@ -222,7 +221,7 @@ impl<'a> imba::Thunk<'a, UnifiedDiffCommand> for GatheredThunk<'a> {
                 self.arena,
                 self.constraints,
             )
-            .realize((), arena, viewport)
+            .realize(arena, viewport)
         });
         imba::WidgetBox::new(
             arena,

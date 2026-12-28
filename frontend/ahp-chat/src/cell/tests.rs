@@ -102,7 +102,7 @@ fn paint_cell(
     );
     let height = thunk.size().height;
     let viewport = Rect::from_wh(width, height);
-    let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
+    let widget = imba::Thunk::realize(thunk, &arena, viewport);
     let mut surface =
         gfx_raster::raster_tuple((width as i32, height.ceil() as i32 + 4)).expect("raster surface");
     let canvas = &surface.canvas();
@@ -213,7 +213,7 @@ fn expanded_before_cards_are_born_full_size() {
             );
             let height = thunk.size().height;
             let viewport = Rect::from_wh(640.0, height);
-            let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
+            let widget = imba::Thunk::realize(thunk, &arena, viewport);
             imba::Widget::handle_event(
                 &widget,
                 &arena,
@@ -312,7 +312,7 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
             Constraints::tight(Size::new(width, view_h)),
         );
         let viewport = Rect::from_wh(width, view_h);
-        let widget = imba::Thunk::realize(thunk, (), &arena, viewport);
+        let widget = imba::Thunk::realize(thunk, &arena, viewport);
         let mut surface = gfx_raster::raster_tuple((width as i32, view_h as i32)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::from_argb(0xff, 0x10, 0x12, 0x18));

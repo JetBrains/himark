@@ -1710,7 +1710,7 @@ fn popup_overlays_carry_projected_inlays() {
         &arena,
         imba::constraints::Constraints::tight(gfx::Size::new(240.0, 400.0)),
     );
-    let mut widget = imba::Thunk::realize(laid, (), &arena, gfx::Rect::from_wh(240.0, 400.0));
+    let mut widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(240.0, 400.0));
     let overlays = imba::Widget::overlays(&mut widget);
     let projected: Vec<_> = overlays
         .iter()
@@ -3254,7 +3254,7 @@ fn gutter_paints_numbers_beside_shifted_text() {
         constraints,
     );
     let size = widget.size();
-    let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(size.width, 200.0));
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
     assert!(
         (size.width - (400.0 + chrome_width)).abs() < 1.0,
         "gutter + text: {}",
@@ -3295,7 +3295,7 @@ fn gutter_paints_numbers_beside_shifted_text() {
         &arena,
         constraints,
     );
-    let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(size.width, 200.0));
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
     surface.canvas().clear(background);
     let _ = imba::Widget::handle_event(
         &widget,
@@ -3349,7 +3349,7 @@ fn gutter_numbers_share_the_text_baseline() {
         constraints,
     );
     let size = widget.size();
-    let widget = imba::Thunk::realize(widget, (), &arena, gfx::Rect::from_wh(size.width, 200.0));
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
     let mut surface = gfx_raster::raster_tuple((size.width as i32, 200)).expect("surface");
     let background = gfx::Color::from_rgb(9, 9, 9);
     surface.canvas().clear(background);
@@ -3729,7 +3729,6 @@ mod folding {
         );
         let widget = imba::Thunk::realize(
             widget,
-            (),
             &arena,
             gfx::Rect::from_wh(400.0 + chrome_width, 600.0),
         );
@@ -4668,7 +4667,7 @@ fn sticky_lines_pin_the_enclosing_scopes() {
                 &arena,
                 constraints,
             );
-            let mut widget = imba::Thunk::realize(thunk, (), &arena, viewport);
+            let mut widget = imba::Thunk::realize(thunk, &arena, viewport);
             imba::Widget::overlays(&mut widget)
                 .into_iter()
                 .filter(|overlay| overlay.host == crate::sticky::HOST)
@@ -4712,7 +4711,7 @@ fn sticky_lines_pin_the_enclosing_scopes() {
     let (at, thunk) = placed.into_iter().next().unwrap();
     assert_eq!((at.x, at.y), (0.0, 0.0));
     let size = thunk.size();
-    let widget = imba::Thunk::realize(thunk, (), &arena, gfx::Rect::from_size(size));
+    let widget = imba::Thunk::realize(thunk, &arena, gfx::Rect::from_size(size));
     let pressed = imba::Widget::handle_event(
         &widget,
         &arena,
@@ -5933,7 +5932,7 @@ fn inlay_placement_reuses_the_painted_line() {
             &arena,
             imba::constraints::Constraints::tight(gfx::Size::new(240.0, 400.0)),
         );
-        let widget = imba::Thunk::realize(laid, (), &arena, gfx::Rect::from_wh(240.0, 400.0));
+        let widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(240.0, 400.0));
         std::hint::black_box(&widget);
     };
     let shapes = || crate::parley_line::shaper(ui).shapes_so_far();
@@ -6170,7 +6169,6 @@ mod postline {
                     max: gfx::Size::new(width, f32::MAX),
                 },
             ),
-            (),
             &arena,
             frame,
         );

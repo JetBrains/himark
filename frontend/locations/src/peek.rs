@@ -710,7 +710,7 @@ impl<'a> imba::layout::Layout<'a, <PeekView as imba::View>::Command> for PeekVie
     type Thunk = imba::ThunkBox<'a, <PeekView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <PeekView as imba::View>::Command> {
@@ -1059,7 +1059,6 @@ mod tests {
                     &arena,
                     imba::constraints::Constraints::tight(gfx::Size::new(600.0, 500.0)),
                 ),
-                (),
                 &arena,
                 viewport,
             );

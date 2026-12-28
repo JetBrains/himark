@@ -271,7 +271,7 @@ fn paint_reports_relayout_while_the_width_lags() {
             constraints,
         );
         let viewport = Rect::from_size(widget.size());
-        let widget = imba::Thunk::realize(widget, (), &arena, viewport);
+        let widget = imba::Thunk::realize(widget, &arena, viewport);
         let result = imba::Widget::handle_event(
             &widget,
             &arena,

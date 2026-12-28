@@ -281,7 +281,11 @@ impl<'a, Command> imba::layout::LayoutValue for ColumnHeader<'a, Command> {}
 impl<'a, Command: 'a> Layout<'a, Command> for ColumnHeader<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let ColumnHeader {
             chrome,
             leading,

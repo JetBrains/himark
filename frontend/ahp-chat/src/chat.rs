@@ -2106,7 +2106,7 @@ impl<'a> imba::layout::Layout<'a, ChatPanelCommand> for ChatViewLayout<'a> {
     type Thunk = imba::ThunkBox<'a, ChatPanelCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, ChatPanelCommand> {

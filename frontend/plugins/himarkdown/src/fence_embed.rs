@@ -589,7 +589,7 @@ impl<'a> imba::layout::Layout<'a, editor::editor_view::EditorCommand> for EmbedF
     type Thunk = imba::ThunkBox<'a, editor::editor_view::EditorCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, editor::editor_view::EditorCommand> {

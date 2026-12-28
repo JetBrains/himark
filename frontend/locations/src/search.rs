@@ -566,7 +566,7 @@ impl<'a> imba::layout::Layout<'a, <SearchView as imba::View>::Command> for Searc
     type Thunk = imba::ThunkBox<'a, <SearchView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SearchView as imba::View>::Command> {
@@ -885,7 +885,6 @@ mod tests {
                         &arena,
                         imba::constraints::Constraints::tight(Size::new(400.0, 400.0)),
                     ),
-                    (),
                     &arena,
                     gfx::Rect::from_wh(400.0, 400.0),
                 );
@@ -1027,7 +1026,6 @@ mod tests {
                 &arena,
                 Constraints::tight(Size::new(400.0, 400.0)),
             ),
-            (),
             &arena,
             gfx::Rect::from_wh(400.0, 400.0),
         );

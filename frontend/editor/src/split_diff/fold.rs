@@ -488,7 +488,7 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
     type Thunk = imba::ThunkBox<'a, FoldCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, FoldCommand> {
@@ -625,7 +625,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Chevron {
     type Thunk = imba::ThunkBox<'a, Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         _constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {

@@ -1383,7 +1383,7 @@ impl<'a> imba::layout::Layout<'a, <SplitDiffView as imba::View>::Command>
     type Thunk = imba::ThunkBox<'a, <SplitDiffView as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <SplitDiffView as imba::View>::Command> {

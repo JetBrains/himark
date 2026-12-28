@@ -329,7 +329,7 @@ impl<'a> imba::layout::Layout<'a, <Dock as imba::View>::Command> for DockLayout<
     type Thunk = imba::ThunkBox<'a, <Dock as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Dock as imba::View>::Command> {

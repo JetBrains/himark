@@ -482,7 +482,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
     type Thunk = imba::ThunkBox<'a, Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, Command> {

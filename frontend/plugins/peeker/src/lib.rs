@@ -1992,7 +1992,7 @@ impl<'a> imba::layout::Layout<'a, <Peeker as imba::View>::Command> for PeekerLay
     type Thunk = imba::ThunkBox<'a, <Peeker as imba::View>::Command>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, <Peeker as imba::View>::Command> {

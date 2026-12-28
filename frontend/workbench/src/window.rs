@@ -437,12 +437,7 @@ where
         self.base.size()
     }
 
-    fn realize(
-        self,
-        _: (),
-        arena: &'a Arena,
-        viewport: gfx::Rect,
-    ) -> imba::WidgetBox<'a, WindowCommand> {
+    fn realize(self, arena: &'a Arena, viewport: gfx::Rect) -> imba::WidgetBox<'a, WindowCommand> {
         let LayersWidget {
             base,
             toolbar,
@@ -456,11 +451,11 @@ where
         imba::WidgetBox::new(
             arena,
             RealizedLayers {
-                base: base.realize((), arena, viewport),
-                toolbar: toolbar.realize((), arena, viewport),
-                side: side.map(|side| side.realize((), arena, viewport)),
-                dock: dock.map(|dock| dock.realize((), arena, viewport)),
-                modal: modal.map(|modal| modal.realize((), arena, viewport)),
+                base: base.realize(arena, viewport),
+                toolbar: toolbar.realize(arena, viewport),
+                side: side.map(|side| side.realize(arena, viewport)),
+                dock: dock.map(|dock| dock.realize(arena, viewport)),
+                modal: modal.map(|modal| modal.realize(arena, viewport)),
                 focus,
                 dock_edge,
             },
@@ -2142,7 +2137,7 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
     type Thunk = imba::ThunkBox<'a, WindowCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, WindowCommand> {

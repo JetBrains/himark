@@ -2039,7 +2039,7 @@ where
     type Thunk = crate::ThunkBox<'a, ListCommand<T::Command>>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, ListCommand<T::Command>> {
@@ -2354,7 +2354,7 @@ where
                     self.child_constraints,
                 )
                 .focus_scope(false)
-                .realize((), arena, child_viewport)
+                .realize(arena, child_viewport)
                 .handle_event(arena, event, child_viewport)
                 .map(move |command| ListCommand::Child(index, command))
             };
@@ -2439,7 +2439,6 @@ where
     /// separators are leaves of their own.
     fn realize(
         self,
-        _: (),
         arena: &'a Arena,
         viewport: Rect,
     ) -> crate::WidgetBox<'a, ListCommand<T::Command>> {

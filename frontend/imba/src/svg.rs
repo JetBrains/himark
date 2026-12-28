@@ -187,7 +187,7 @@ impl<'a> crate::layout::Layout<'a, SvgCommand> for Scaled<'a> {
     type Thunk = crate::ThunkBox<'a, SvgCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> crate::ThunkBox<'a, SvgCommand> {

@@ -199,7 +199,11 @@ impl<Command> LayoutValue for QuoteLine<'_, Command> {}
 impl<'a, Command: 'a> Layout<'a, Command> for QuoteLine<'a, Command> {
     type Thunk = imba::ThunkBox<'a, Command>;
 
-    fn measure(&self, arena: &'a Arena, constraints: Constraints) -> imba::ThunkBox<'a, Command> {
+    fn measure(
+        &'a self,
+        arena: &'a Arena,
+        constraints: Constraints,
+    ) -> imba::ThunkBox<'a, Command> {
         let QuoteLine { quote, trail, gap } = self;
         let gap = *gap;
         let loose = Constraints {

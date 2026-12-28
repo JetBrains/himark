@@ -1077,7 +1077,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
     type Thunk = imba::ThunkBox<'a, CellCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, CellCommand> {

@@ -654,7 +654,7 @@ impl<'a> imba::layout::Layout<'a, crate::chat::ChatPanelCommand> for ComposerBan
     type Thunk = imba::ThunkBox<'a, crate::chat::ChatPanelCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a imba::arena::Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, crate::chat::ChatPanelCommand> {

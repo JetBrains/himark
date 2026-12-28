@@ -539,7 +539,7 @@ impl<'a> imba::layout::Layout<'a, CommentsViewCommand> for Reconciled<'a> {
     type Thunk = imba::ThunkBox<'a, CommentsViewCommand>;
 
     fn measure(
-        &self,
+        &'a self,
         arena: &'a Arena,
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, CommentsViewCommand> {
@@ -548,7 +548,7 @@ impl<'a> imba::layout::Layout<'a, CommentsViewCommand> for Reconciled<'a> {
         imba::ThunkBox::new(
             arena,
             self.panel
-                .layout(arena, constraints)
+                .measure(arena, constraints)
                 .wrap(move |inner| ReconcileShell { inner, stale }),
         )
     }

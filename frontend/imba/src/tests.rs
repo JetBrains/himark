@@ -87,7 +87,7 @@ fn container_routes_mouse_to_topmost_child_in_local_coordinates() {
     widget.place(10.0, 12.0, crate::eager(HitBox::new("top", 40.0, 40.0)));
     let widget = widget
         .event(|_, _, _| EventResult::command(Command::Fallback))
-        .realize((), &arena, root_viewport());
+        .realize(&arena, root_viewport());
 
     let event = Event::MouseDown {
         mods: Default::default(),
@@ -112,7 +112,7 @@ fn container_falls_back_when_no_child_handles_event() {
     widget.place(10.0, 10.0, crate::eager(HitBox::new("child", 20.0, 20.0)));
     let widget = widget
         .event(|_, _, _| EventResult::command(Command::Fallback))
-        .realize((), &arena, root_viewport());
+        .realize(&arena, root_viewport());
 
     let event = Event::MouseDown {
         mods: Default::default(),
@@ -134,7 +134,7 @@ fn hit_test_hits_the_topmost_child_and_misses_the_covered_one() {
     let mut widget = container(&arena, Size::new(100.0, 100.0));
     widget.place(0.0, 0.0, crate::eager(HitBox::new("bottom", 80.0, 80.0)));
     widget.place(10.0, 12.0, crate::eager(HitBox::new("top", 40.0, 40.0)));
-    let widget = widget.realize((), &arena, root_viewport());
+    let widget = widget.realize(&arena, root_viewport());
 
     // Topmost first — the DISPATCH is the probe: the top child's
     // answer claims the pointer, so the covered one hears the miss.
@@ -270,7 +270,7 @@ fn scroll_view_clamps_wheel_commands_to_content_bounds() {
         &arena,
         Constraints::tight(Size::new(100.0, 120.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(100.0, 120.0));
 
     let gesture = crate::event::ScrollGesture::default();
 
@@ -301,8 +301,7 @@ fn a_partially_scrolled_painter_keeps_its_true_box() {
         let seen = std::rc::Rc::clone(&seen);
         move |_arena, _canvas, rect| seen.set(Some(rect))
     });
-    let widget =
-        crate::ThunkBox::new(&arena, thunk).realize((), &arena, Rect::from_wh(100.0, 40.0));
+    let widget = crate::ThunkBox::new(&arena, thunk).realize(&arena, Rect::from_wh(100.0, 40.0));
     let mut surface = gfx_raster::raster_tuple((100, 40)).expect("surface");
 
     let band = Rect::from_ltrb(0.0, 25.0, 100.0, 40.0);
@@ -392,7 +391,7 @@ fn scrolled(
         &arena,
         Constraints::tight(Size::new(100.0, 120.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(100.0, 120.0));
     let event = Event::Scroll {
         point: Point::new(50.0, 60.0),
         delta_x,
@@ -480,7 +479,7 @@ fn a_fitted_view_never_claims() {
         &arena,
         Constraints::tight(Size::new(100.0, 120.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(100.0, 120.0));
     let gesture = crate::event::ScrollGesture::default();
     let event = Event::Scroll {
         point: Point::new(50.0, 60.0),
@@ -512,7 +511,7 @@ fn scroll_view_translates_mouse_coordinates_into_scrolled_content_space() {
         &arena,
         Constraints::tight(Size::new(100.0, 120.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(100.0, 120.0));
 
     let event = Event::MouseDown {
         mods: Default::default(),
@@ -545,7 +544,7 @@ fn paint_modifiers_control_paint_order() {
     let widget = crate::eager(PaintTrace { log: &log })
         .paint_below(|_, _, _| log.borrow_mut().push("below"))
         .paint_above(|_, _, _| log.borrow_mut().push("above"))
-        .realize((), &arena, Rect::from_wh(8.0, 8.0));
+        .realize(&arena, Rect::from_wh(8.0, 8.0));
 
     widget.handle_event(&arena, &event, Rect::from_wh(8.0, 8.0));
 
@@ -565,7 +564,7 @@ fn paint_instead_replaces_inner_paint() {
         .paint_instead(|_, _, _| {
             log.borrow_mut().push("instead");
         })
-        .realize((), &arena, Rect::from_wh(8.0, 8.0));
+        .realize(&arena, Rect::from_wh(8.0, 8.0));
 
     widget.handle_event(&arena, &event, Rect::from_wh(8.0, 8.0));
 
@@ -591,7 +590,7 @@ fn lazy_defers_layout_until_event_viewport_is_known() {
         count: 1,
     };
 
-    let widget = widget.realize((), &arena, Rect::from_xywh(0.0, 17.0, 40.0, 25.0));
+    let widget = widget.realize(&arena, Rect::from_xywh(0.0, 17.0, 40.0, 25.0));
     assert_eq!(layout_calls.get(), 1);
     let result = widget.handle_event(&arena, &event, Rect::from_xywh(0.0, 17.0, 40.0, 25.0));
 
@@ -733,7 +732,7 @@ fn boxed_dyn_view_routes_commands_back_to_the_typed_view() {
             &arena,
             Constraints::tight(Size::new(10.0, 10.0)),
         )
-        .realize((), &arena, Rect::from_wh(10.0, 10.0));
+        .realize(&arena, Rect::from_wh(10.0, 10.0));
         let event = Event::MouseDown {
             mods: Default::default(),
             point: Point::new(5.0, 5.0),
@@ -772,7 +771,7 @@ fn split_view_routes_clicks_to_the_pane_under_the_point() {
         &arena,
         Constraints::tight(Size::new(200.0, 100.0)),
     )
-    .realize((), &arena, Rect::from_wh(200.0, 100.0));
+    .realize(&arena, Rect::from_wh(200.0, 100.0));
 
     let event = Event::MouseDown {
         mods: Default::default(),
@@ -836,7 +835,7 @@ fn split_view_divides_the_main_axis_by_ratio() {
         &arena,
         Constraints::tight(Size::new(100.0, 200.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 200.0));
+    .realize(&arena, Rect::from_wh(100.0, 200.0));
 
     let event = Event::MouseDown {
         mods: Default::default(),
@@ -915,7 +914,7 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
             &arena,
             Constraints::tight(Size::new(200.0, 120.0)),
         )
-        .realize((), &arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(200.0, 120.0));
         let gesture = crate::event::ScrollGesture::default();
         let event = Event::Scroll {
             delta_x: 0.0,
@@ -939,7 +938,7 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
             &arena,
             Constraints::tight(Size::new(200.0, 120.0)),
         )
-        .realize((), &arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(200.0, 120.0));
         let event = Event::MouseDown {
             mods: Default::default(),
             point: Point::new(150.0, 60.0),
@@ -967,7 +966,7 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
             &arena,
             Constraints::tight(Size::new(200.0, 120.0)),
         )
-        .realize((), &arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(200.0, 120.0));
         let event = Event::TextInput { text: "x" };
         assert!(matches!(
             widget.handle_event(&arena, &event, Rect::from_wh(200.0, 120.0)),
@@ -1098,7 +1097,7 @@ fn list_stacks_rows_and_a_click_focuses_the_hit_row() {
             &arena,
             Constraints::tight(Size::new(100.0, 60.0)),
         )
-        .realize((), &arena, root_viewport());
+        .realize(&arena, root_viewport());
         assert_eq!(widget.size(), Size::new(100.0, 60.0), "heights stack");
 
         let event = Event::MouseDown {
@@ -1146,7 +1145,7 @@ fn list_routes_position_less_events_to_the_focused_row() {
             &arena,
             Constraints::tight(Size::new(100.0, 60.0)),
         )
-        .realize((), &arena, root_viewport());
+        .realize(&arena, root_viewport());
         let event = Event::TextInput { text: "x" };
         assert!(matches!(
             widget.handle_event(&arena, &event, root_viewport()),
@@ -1161,7 +1160,7 @@ fn list_routes_position_less_events_to_the_focused_row() {
         &arena,
         Constraints::tight(Size::new(100.0, 60.0)),
     )
-    .realize((), &arena, root_viewport());
+    .realize(&arena, root_viewport());
     let event = Event::TextInput { text: "x" };
     let result = widget.handle_event(&arena, &event, root_viewport());
     assert!(
@@ -1248,7 +1247,7 @@ fn paint_broadcasts_and_merges_every_mismatch() {
     );
 
     let canvas = &surface.canvas();
-    let result = widget.realize((), &arena, root_viewport()).handle_event(
+    let result = widget.realize(&arena, root_viewport()).handle_event(
         &arena,
         &Event::Paint {
             canvas,
@@ -1279,7 +1278,7 @@ fn list_paint_reconciles_stale_row_heights() {
             &arena,
             Constraints::tight(Size::new(100.0, 60.0)),
         )
-        .realize((), &arena, root_viewport());
+        .realize(&arena, root_viewport());
         let canvas = &surface.canvas();
         widget
             .handle_event(
@@ -1303,7 +1302,7 @@ fn list_paint_reconciles_stale_row_heights() {
         &arena,
         Constraints::tight(Size::new(100.0, 60.0)),
     )
-    .realize((), &arena, root_viewport());
+    .realize(&arena, root_viewport());
     let canvas = &surface.canvas();
     let quiet = widget
         .handle_event(
@@ -1354,7 +1353,7 @@ fn list_scroll_benchmark() {
                 &arena,
                 Constraints::tight(VIEWPORT),
             )
-            .realize((), &arena, viewport);
+            .realize(&arena, viewport);
             let gesture = crate::event::ScrollGesture::default();
             let event = Event::Scroll {
                 delta_x: 0.0,
@@ -1377,7 +1376,7 @@ fn list_scroll_benchmark() {
                 &arena,
                 Constraints::tight(VIEWPORT),
             )
-            .realize((), &arena, viewport);
+            .realize(&arena, viewport);
             let canvas = &surface.canvas();
             let _ = widget.handle_event(
                 &arena,
@@ -1733,7 +1732,7 @@ mod list_sticky {
             arena,
             Constraints::tight(Size::new(100.0, 80.0)),
         )
-        .realize((), arena, Rect::from_xywh(0.0, top, 100.0, 40.0))
+        .realize(arena, Rect::from_xywh(0.0, top, 100.0, 40.0))
         .overlays()
     }
 
@@ -1829,7 +1828,7 @@ mod list_sticky {
         assert_eq!(at, Point::new(0.0, anchor.top));
 
         let band = Rect::from_xywh(0.0, 0.0, 100.0, 10.0);
-        let widget = thunk.realize((), &arena, band);
+        let widget = thunk.realize(&arena, band);
         let result = widget.handle_event(
             &arena,
             &Event::MouseDown {
@@ -1934,7 +1933,7 @@ mod animated_splice {
                     max: Size::new(100.0, f32::MAX),
                 },
             )
-            .realize((), &arena, Rect::from_wh(100.0, 200.0));
+            .realize(&arena, Rect::from_wh(100.0, 200.0));
             widget.handle_event(
                 &arena,
                 &Event::Paint {
@@ -2105,7 +2104,7 @@ fn knob_event(
         &arena,
         Constraints::tight(Size::new(100.0, 120.0)),
     )
-    .realize((), &arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(100.0, 120.0));
     widget.handle_event(&arena, &event, Rect::from_wh(100.0, 120.0))
 }
 
@@ -2280,7 +2279,7 @@ mod viewport_preservation {
                 max: Size::new(100.0, f32::MAX),
             },
         )
-        .realize((), &arena, viewport);
+        .realize(&arena, viewport);
         widget.handle_event(&arena, event, viewport)
     }
 
@@ -2360,7 +2359,7 @@ mod viewport_preservation {
                 &arena,
                 Constraints::tight(Size::new(100.0, 60.0)),
             )
-            .realize((), &arena, Rect::from_wh(100.0, 60.0))
+            .realize(&arena, Rect::from_wh(100.0, 60.0))
             .handle_event(&arena, &Event::Settle, Rect::from_wh(100.0, 60.0));
             result
         };
@@ -2433,7 +2432,7 @@ mod row_reveal {
                 max: Size::new(100.0, f32::MAX),
             },
         )
-        .realize((), &arena, viewport)
+        .realize(&arena, viewport)
         .handle_event(&arena, &event, viewport);
         result
     }
