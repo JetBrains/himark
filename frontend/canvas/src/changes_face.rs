@@ -14,7 +14,7 @@ use changesview::hichanges::Changes;
 use editor::editor_view::{EditorCommand, EditorView};
 use editor::env;
 use editor::location::ResourceLocation;
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::effect::Effects;
 use imba::event::EventResult;
 use imba::thunk_ext::ThunkExt as _;
@@ -74,8 +74,8 @@ pub enum ComposerCommand {
     /// The paint probe saw a box wrapped at the wrong width: the
     /// subject's and the body's measures, as laid.
     Rewrap {
-        subject: f32,
-        body: f32,
+        subject: Pt,
+        body: Pt,
     },
 }
 
@@ -301,7 +301,7 @@ impl<'a> ChangesFaceLayout<'a> {
     ) -> impl imba::Thunk<'a, <ChangesFace as imba::View>::Command> + 'a {
         let ChangesFaceLayout { this, store, ui } = *self;
         use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let totals = this.canvas.totals(store);
         let mut column = Column::new(arena);
         // The SUMMARY strip heads the face while files stand: the
@@ -319,7 +319,7 @@ impl<'a> ChangesFaceLayout<'a> {
             let laid = imba::layout::Layout::layout(
                 summary.on_press(|| ChangesCommand::Canvas(CanvasCommand::ToggleAll)),
                 arena,
-                Constraints::tight(Size::new((width - lead).max(1.0), strip)).loosen(),
+                Constraints::tight(Size::new((width - lead).max(Pt(0.5)), strip)).loosen(),
             );
             column = column.child(imba::layout::fixed(laid).pad_insets(Insets {
                 left: lead,
@@ -349,8 +349,8 @@ impl<'a> ChangesFaceLayout<'a> {
             this.canvas.display(arena, store, ui),
             arena,
             Constraints {
-                min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
-                max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+                min: Size::new(width, (constraints.min.height - head_height).max(Pt(0.0))),
+                max: Size::new(width, (constraints.max.height - head_height).max(Pt(0.0))),
             },
         )
         .map(ChangesCommand::Canvas)
@@ -453,7 +453,7 @@ fn working_branch(store: &Store, canvas: &DiffCanvasView) -> Option<String> {
 /// TEST SUPPORT: the commit control as it lays over empty boxes —
 /// what the first file band sits under (after the summary strip).
 #[doc(hidden)]
-pub fn composer_band_height(store: &Store, ui: &UiCtx) -> f32 {
+pub fn composer_band_height(store: &Store, ui: &UiCtx) -> Pt {
     Composer::fresh(store, ui).band(store, ui)
 }
 
@@ -549,12 +549,12 @@ impl Composer {
     /// The two boxes' laid heights: each its text's height, never
     /// under its minimum lines (Commit.dc.html's two-row fields) —
     /// the lines in the box's own register.
-    fn boxes(&self, theme: &editor::theme::Theme) -> (f32, f32) {
+    fn boxes(&self, theme: &editor::theme::Theme) -> (Pt, Pt) {
         use editor::theme::ThemeStyles as _;
         let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
         let line = |id: editor::theme::StyleId| {
             let attributes = theme.resolve([id]);
-            attributes.font_size.unwrap_or(0.0) * attributes.line_height.unwrap_or(1.0)
+            attributes.font_size.unwrap_or(Pt(0.0)) * attributes.line_height.unwrap_or(1.0)
         };
         let subject = self
             .subject
@@ -569,7 +569,7 @@ impl Composer {
 
     /// The control's height as `display` lays it: the insets, the
     /// byline, the boxes, the action row under its hairline.
-    fn band(&self, store: &Store, ui: &UiCtx) -> f32 {
+    fn band(&self, store: &Store, ui: &UiCtx) -> Pt {
         let theme = env::Themes::of(store);
         let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
@@ -583,7 +583,7 @@ impl Composer {
             + diff.commit_body_gap
             + body
             + diff.commit_action_gap
-            + 1.0
+            + Pt(0.5)
             + diff.commit_action_pad
             + action
             + diff.commit_form_pad_bottom
@@ -603,7 +603,7 @@ impl Composer {
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        width: f32,
+        width: Pt,
         totals: Totals,
         branch: Option<&str>,
     ) -> (imba::ThunkBox<'a, ComposerCommand>, Option<ComposerCommand>) {
@@ -614,7 +614,7 @@ impl Composer {
         let lead = theme
             .part(::editor::theme::WindowChrome::KEY)
             .code_text_edge;
-        let measure = (width - lead - diff.commit_pad_right).max(1.0);
+        let measure = (width - lead - diff.commit_pad_right).max(Pt(0.5));
         let subject_w = measure.min(diff.headline_max_width);
         let body_w = measure.min(diff.commit_body_max_width);
         let (subject_h, body_h) = self.boxes(&theme);
@@ -719,16 +719,16 @@ impl Composer {
             .layout(
                 arena,
                 Constraints {
-                    min: Size::new(width, 0.0),
-                    max: Size::new(width, f32::INFINITY),
+                    min: Size::new(width, Pt(0.0)),
+                    max: Size::new(width, Pt::INFINITY),
                 },
             );
-        let rewrap = ((self.subject.layout_width() - subject_w).abs() > 1.0
-            || (self.body.layout_width() - body_w).abs() > 1.0)
-            .then_some(ComposerCommand::Rewrap {
-                subject: subject_w,
-                body: body_w,
-            });
+        let rewrap = ((self.subject.layout_width() - subject_w).abs() > Pt(0.5)
+            || (self.body.layout_width() - body_w).abs() > Pt(0.5))
+        .then_some(ComposerCommand::Rewrap {
+            subject: subject_w,
+            body: body_w,
+        });
         (laid, rewrap)
     }
 }
@@ -774,7 +774,7 @@ fn fresh_input_box(
             &[],
         );
     }
-    let mut view = EditorView::of_document(document, 600.0, store, ui, &theme);
+    let mut view = EditorView::of_document(document, Pt(300.0), store, ui, &theme);
     view.document.mark_input(view.editor, style);
     view.set_placeholder(placeholder, ui, &theme);
     view

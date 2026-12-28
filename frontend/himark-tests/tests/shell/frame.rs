@@ -35,11 +35,11 @@ fn dump_frame_screenshot() {
         label: "Sessions",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Left,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -158,7 +158,7 @@ fn dump_frame_screenshot() {
             label,
             order: order as f32,
             side: ::workbench::toolbar::ToolbarSide::Right,
-            glyph: Arc::new(|_canvas, _rect, _color| {}),
+            glyph: Arc::new(|_canvas, _grid, _rect, _color| {}),
         });
     }
     super::dock::show_dock(&mut app, "files", "test.files");
@@ -177,17 +177,17 @@ fn dump_frame_screenshot() {
             ::workbench::workbench::WorkbenchCommand::MaximizeTree
         ),
     )]));
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let _ = workbench_shell::test_driver::animate(
         &mut app,
         imba::anim::AnimationClock::from_millis(0.0),
     );
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let _ = workbench_shell::test_driver::animate(
         &mut app,
         imba::anim::AnimationClock::from_millis(64.0),
     );
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let data = surface.snapshot().encode_png().expect("png");
     std::fs::write(format!("{dir}/frame-slide.png"), &data[..]).expect("write");
 }

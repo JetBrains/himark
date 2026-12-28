@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use gfx::Pt;
 
 #[test]
 fn syntax_reveals_on_the_caret_line_and_rehides_off_it() {
@@ -11,7 +12,7 @@ fn syntax_reveals_on_the_caret_line_and_rehides_off_it() {
     let mut document =
         document_from_markdown("# Title\n\nsome **bold** words\n", store, ui, &theme);
     let editor = document.add_editor(
-        700.0,
+        Pt(350.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],

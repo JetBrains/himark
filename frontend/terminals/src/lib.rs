@@ -17,6 +17,7 @@ pub mod chrome;
 pub mod pane;
 pub mod vt;
 
+use gfx::Pt;
 use vt::{Colors, Frame, Select, Vt};
 
 /// The PTY end a session writes into — the one door to the wire,
@@ -189,18 +190,9 @@ impl Session {
         self.vt().selection_text()
     }
 
-    /// One mouse step of a selection gesture, in grid cells and pixels.
+    /// One mouse step of a selection gesture, in grid cells and points.
     #[allow(clippy::too_many_arguments)]
-    pub fn select(
-        &self,
-        step: Select,
-        col: u16,
-        row: u16,
-        x: f32,
-        y: f32,
-        cell_w: f32,
-        height: f32,
-    ) {
+    pub fn select(&self, step: Select, col: u16, row: u16, x: Pt, y: Pt, cell_w: Pt, height: Pt) {
         self.vt().select(step, col, row, x, y, cell_w, height);
     }
 
@@ -222,9 +214,9 @@ impl Session {
         action: ghostty_sys::GhosttyMouseAction,
         button: Option<ghostty_sys::GhosttyMouseButton>,
         mods: imba::event::Modifiers,
-        x: f32,
-        y: f32,
-        size: (u32, u32, f32, f32),
+        x: Pt,
+        y: Pt,
+        size: (u32, u32, Pt, Pt),
         any_pressed: bool,
     ) {
         let bytes = self
@@ -244,7 +236,9 @@ impl Session {
         *self.pressed.lock().expect("press lock") = press;
     }
 
-    pub fn resize(&self, cols: u16, rows: u16, px_width: f32, px_height: f32) {
+    /// The grid's size in cells and in POINTS: the view knows no
+    /// density, so the terminal and the backend are told points.
+    pub fn resize(&self, cols: u16, rows: u16, px_width: Pt, px_height: Pt) {
         let cols = cols.max(2);
         let rows = rows.max(2);
         {
@@ -254,15 +248,16 @@ impl Session {
             }
             *told = (cols, rows);
         }
-        let cell_w = (px_width / cols as f32).round().max(1.0) as u32;
-        let cell_h = (px_height / rows as f32).round().max(1.0) as u32;
+        // Ghostty takes whole cells, one unit at least.
+        let cell_w = (px_width / cols as f32).round().max(Pt(1.0)).0 as u32;
+        let cell_h = (px_height / rows as f32).round().max(Pt(1.0)).0 as u32;
         {
             let mut vt = self.vt();
             vt.resize(cols, rows, cell_w, cell_h);
             // An in-band size report (mode 2048) answers right away.
             self.pump(&mut vt);
         }
-        self.backend.resize(cols, rows, px_width, px_height);
+        self.backend.resize(cols, rows, px_width.0, px_height.0);
     }
 
     pub fn hangup(&self) {
@@ -414,8 +409,8 @@ mod tests {
     fn resize_reaches_term_and_backend_once() {
         let recorder = Recorder::default();
         let session = Session::new(Box::new(recorder.clone()));
-        session.resize(120, 40, 960.0, 1200.0);
-        session.resize(120, 40, 960.0, 1200.0);
+        session.resize(120, 40, Pt(960.0), Pt(1200.0));
+        session.resize(120, 40, Pt(960.0), Pt(1200.0));
         assert_eq!(*recorder.resizes.lock().unwrap(), vec![(120, 40)]);
         assert_eq!(session.grid_size(), (120, 40));
     }
@@ -426,7 +421,7 @@ mod tests {
     fn reset_wipes_the_grid_for_the_replay() {
         let recorder = Recorder::default();
         let session = Session::new(Box::new(recorder.clone()));
-        session.resize(100, 30, 800.0, 900.0);
+        session.resize(100, 30, Pt(800.0), Pt(900.0));
         session.output(b"stale line");
         assert!(session.reset());
         assert_eq!(

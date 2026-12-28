@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use gfx::{Canvas, Point, Size};
+use gfx::{Canvas, Point, Pt, Size};
 use himark_ffi::{map_key, map_mods, HimarkEngine, Pointed};
 use imba::event::{Event, MouseButton};
 
@@ -32,9 +32,9 @@ pub trait WindowEngine {
         &mut self,
         window: ViewBridgeId,
         canvas: &Canvas<'_>,
-        width: f32,
-        height: f32,
-        _scale: f32,
+        width: Pt,
+        height: Pt,
+        density: gfx::Density,
     ) -> bool;
     fn key_down(&mut self, window: ViewBridgeId, key: u32, mods: u32) -> bool;
     fn key_down_at(
@@ -49,25 +49,25 @@ pub trait WindowEngine {
     fn mouse_down(
         &mut self,
         window: ViewBridgeId,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         mods: u32,
         click_count: u32,
     ) -> bool;
     fn mouse_down_at(
         &mut self,
         window: ViewBridgeId,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         mods: u32,
         click_count: u32,
         event_started_at: f64,
     ) -> bool;
-    fn secondary_down(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> bool;
-    fn mouse_drag(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> bool;
-    fn mouse_move(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> Pointed;
-    fn modifiers_changed(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> Pointed;
-    fn mouse_up(&mut self, window: ViewBridgeId, x: f32, y: f32) -> bool;
+    fn secondary_down(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> bool;
+    fn mouse_drag(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> bool;
+    fn mouse_move(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> Pointed;
+    fn modifiers_changed(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> Pointed;
+    fn mouse_up(&mut self, window: ViewBridgeId, x: Pt, y: Pt) -> bool;
     fn mouse_left(&mut self, window: ViewBridgeId) -> bool;
     /// TEST SUPPORT and the gpui demo road — no C door anymore.
     fn open_document(
@@ -108,20 +108,20 @@ impl WindowEngine for HimarkEngine {
     // against a 1x1 layout.
     fn window_size(&self, window: ViewBridgeId) -> Size {
         self.window_viewport(wid(window))
-            .unwrap_or_else(|| Size::new(1.0, 1.0))
+            .unwrap_or_else(|| Size::new(Pt(1.0), Pt(1.0)))
     }
     fn draw(
         &mut self,
         window: ViewBridgeId,
         canvas: &Canvas<'_>,
-        width: f32,
-        height: f32,
-        _scale: f32,
+        width: Pt,
+        height: Pt,
+        density: gfx::Density,
     ) -> bool {
         // A shell that draws without ticking (tests, direct renders)
         // still applies the standing deltas before the frame.
         let flushed = self.flush_scroll(window);
-        self.draw_window_sized(wid(window), canvas, Size::new(width, height)) || flushed
+        self.draw_window_sized(wid(window), canvas, Size::new(width, height), density) || flushed
     }
     fn key_down(&mut self, window: ViewBridgeId, key: u32, mods: u32) -> bool {
         self.key_down_at(window, key, mods, 0.0)
@@ -169,8 +169,8 @@ impl WindowEngine for HimarkEngine {
     fn mouse_down(
         &mut self,
         window: ViewBridgeId,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         mods: u32,
         click_count: u32,
     ) -> bool {
@@ -179,8 +179,8 @@ impl WindowEngine for HimarkEngine {
     fn mouse_down_at(
         &mut self,
         window: ViewBridgeId,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         mods: u32,
         click_count: u32,
         event_started_at: f64,
@@ -191,7 +191,7 @@ impl WindowEngine for HimarkEngine {
                 .clicks
                 .lock()
                 .expect("the click counter")
-                .count(x, y),
+                .count(x.0, y.0),
             real => real.min(3) as u8,
         };
         let size = self.window_size(window);
@@ -210,7 +210,7 @@ impl WindowEngine for HimarkEngine {
     /// The secondary (context) press. Shells that can tell buttons
     /// apart route their right-button downs here; the others reach
     /// the same rows via control-click.
-    fn secondary_down(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> bool {
+    fn secondary_down(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> bool {
         self.flush_scroll(window);
         let size = self.window_size(window);
         self.dispatch_timed(
@@ -225,7 +225,7 @@ impl WindowEngine for HimarkEngine {
             0.0,
         )
     }
-    fn mouse_drag(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> bool {
+    fn mouse_drag(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> bool {
         let size = self.window_size(window);
         self.dispatch(
             wid(window),
@@ -236,7 +236,7 @@ impl WindowEngine for HimarkEngine {
             size,
         )
     }
-    fn mouse_move(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> Pointed {
+    fn mouse_move(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> Pointed {
         self.flush_scroll(window);
         let size = self.window_size(window);
         let (changed, shape) = self.dispatch_pointed(
@@ -253,10 +253,10 @@ impl WindowEngine for HimarkEngine {
     /// `ModifiersChanged`): a mouse move at the standing pointer's
     /// position, so modifier-gated hover looks (the cmd-hover link
     /// underline) re-hit-test without pointer motion.
-    fn modifiers_changed(&mut self, window: ViewBridgeId, x: f32, y: f32, mods: u32) -> Pointed {
+    fn modifiers_changed(&mut self, window: ViewBridgeId, x: Pt, y: Pt, mods: u32) -> Pointed {
         self.mouse_move(window, x, y, mods)
     }
-    fn mouse_up(&mut self, window: ViewBridgeId, x: f32, y: f32) -> bool {
+    fn mouse_up(&mut self, window: ViewBridgeId, x: Pt, y: Pt) -> bool {
         self.flush_scroll(window);
         let size = self.window_size(window);
         self.dispatch(

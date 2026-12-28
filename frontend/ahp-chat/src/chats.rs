@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::effect::AnyEffect;
 use imba::store::Store;
 use imba::ui::UiCtx;
@@ -525,7 +526,7 @@ impl hikit::panel::PanelView for ChatPane {
             .and_then(|panel| panel.folder_name())
     }
 
-    fn collapsed_height(&self, store: &Store, nominal_height: f32) -> Option<f32> {
+    fn collapsed_height(&self, store: &Store, nominal_height: Pt) -> Option<Pt> {
         Chats::chat_ref(store, self.seat.chats, &self.seat.chat)
             .map(|panel| panel.footer_height(store, nominal_height))
     }
@@ -659,7 +660,7 @@ impl PaneSeat {
                     _ => imba::event::EventResult::Ignored,
                 },
             )
-            .min_height(100.0)
+            .min_height(Pt(50.0))
     }
 }
 

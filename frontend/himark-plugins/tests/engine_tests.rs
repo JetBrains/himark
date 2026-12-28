@@ -15,6 +15,7 @@ use workbench_shell::app_ext::AppExt as _;
 use workbench_shell::test_support::TestSupport as _;
 
 use gfx::Painter as _;
+use gfx::Pt;
 #[allow(unused_imports)]
 use himark_plugins::EngineAgents as _;
 #[allow(unused_imports)]
@@ -407,7 +408,13 @@ fn hosted_engine_configured(
     );
 
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     let root = dir.path().join("files");
     std::fs::create_dir_all(&root).expect("files root");
     let fs = HostedFs { root, _dir: dir };
@@ -497,7 +504,13 @@ fn plain_chars_over_the_peeker_stay_unconsumed() {
         "cmd-p opens the peeker"
     );
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     assert!(
         !engine.key_down(window, u32::from('x'), 0),
@@ -507,7 +520,13 @@ fn plain_chars_over_the_peeker_stay_unconsumed() {
         engine.text_input(window, "x"),
         "the text lands in the query input"
     );
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     assert!(
         engine.key_down(window, HIMARK_KEY_BACKSPACE, 0),
@@ -523,18 +542,36 @@ fn plain_chars_over_the_peeker_stay_unconsumed() {
 fn probe_scratch_after_wall_close() {
     let (_host, mut engine, window, _fs) = hosted_engine();
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     assert!(engine.text_input(window, "hello scratch line one"));
     assert!(engine.key_down(window, HIMARK_KEY_ENTER, 0));
     assert!(engine.text_input(window, "second line"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     open_demo_wall(&mut engine, window);
     for _ in 0..60 {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         if engine
             .substring(
                 window,
@@ -562,12 +599,24 @@ fn probe_scratch_after_wall_close() {
     );
 
     for _ in 0..5 {
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
     assert!(engine.perform_command_at(Some(window), "workbench.close"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
     let text = engine
@@ -591,10 +640,19 @@ fn probe_scratch_after_wall_close() {
     let tallest = heights
         .iter()
         .map(|(_, height)| *height)
-        .fold(0.0f32, f32::max);
-    assert!(tallest < 120.0, "no scratch element balloons: {heights:?}");
+        .fold(Pt::ZERO, Pt::max);
+    assert!(
+        tallest < Pt(60.0),
+        "no scratch element balloons: {heights:?}"
+    );
     surface.canvas().clear(gfx::Color::WHITE);
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     let image = surface.snapshot();
     let pixels = &image;
     let mut inked = 0usize;
@@ -616,25 +674,61 @@ fn probe_scratch_after_wall_close() {
 fn probe_history_reopen_layout() {
     let (_host, mut engine, window, fs) = hosted_engine();
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let body_a: String = (0..300)
         .map(|i| format!("// a longer comment line number {i} with enough words to be real\nfn item_{i}() {{}}\n\n"))
         .collect();
     open_picked(&mut engine, &_host.seat, window, &fs, &["a.rs"], &body_a);
-    let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        surface_stub(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
-    let _ = workbench_shell::test_driver::scroll(&mut engine, 6000.0);
-    let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
-    let _ = workbench_shell::test_driver::click(&mut engine, 400.0, 400.0, 1100.0, 800.0);
-    let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
+    let _ = workbench_shell::test_driver::scroll(&mut engine, Pt(3000.0));
+    let _ = engine.draw(
+        window,
+        surface_stub(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
+    let _ = workbench_shell::test_driver::click(
+        &mut engine,
+        Pt(200.0),
+        Pt(200.0),
+        Pt(550.0),
+        Pt(400.0),
+    );
+    let _ = engine.draw(
+        window,
+        surface_stub(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
     open_demo_wall(&mut engine, window);
     for _ in 0..40 {
         settle(&mut engine);
-        let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            surface_stub(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         if engine
             .substring(
                 window,
@@ -651,7 +745,13 @@ fn probe_history_reopen_layout() {
     assert!(engine.perform_command_at(Some(window), "workbench.close"));
 
     settle_until(&mut engine, "the walk re-opened a.rs", |engine| {
-        let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            surface_stub(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine
             .substring(
                 window,
@@ -662,7 +762,13 @@ fn probe_history_reopen_layout() {
             )
             .is_some_and(|text| text.contains("fn item_0"))
     });
-    let _ = engine.draw(window, surface_stub(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        surface_stub(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let text = engine
         .substring(
@@ -686,16 +792,22 @@ fn probe_history_reopen_layout() {
         let tallest = heights
             .iter()
             .map(|(_, height)| *height)
-            .fold(0.0f32, f32::max);
+            .fold(Pt::ZERO, Pt::max);
         assert!(
-            tallest < 120.0,
+            tallest < Pt(60.0),
             "no element balloons (a short source line is 1-2 rows): {heights:?}"
         );
     }
 
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     surface.canvas().clear(gfx::Color::WHITE);
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     let image = surface.snapshot();
     let pixels = &image;
     let mut inked = 0usize;
@@ -764,27 +876,39 @@ fn the_file_picker_round_trip_opens_the_picked_files() {
     );
 }
 
-fn dock_x(x: f32) -> f32 {
-    dock_x_in(900.0, x)
+fn dock_x(x: Pt) -> Pt {
+    dock_x_in(Pt(450.0), x)
 }
 
 /// `x` into the dock of a `width`-wide window.
-fn dock_x_in(width: f32, x: f32) -> f32 {
+fn dock_x_in(width: Pt, x: Pt) -> Pt {
     width - workbench::dock::DOCK_WIDTH + x
 }
 
 /// A SPLIT window — dock up, canvas beside it — at the chrome's
 /// terms: the pane keeps the main area's minimum width beside the
 /// dock's column, so a file band lays its words unsqueezed.
-const SPLIT_WIDTH: f32 = 1920.0;
-const SPLIT_HEIGHT: f32 = 1080.0;
+const SPLIT_WIDTH: Pt = Pt(960.0);
+const SPLIT_HEIGHT: Pt = Pt(540.0);
+/// The split window's surface: its points on a 2x screen.
+const SPLIT_SURFACE: (i32, i32) = (1920, 1080);
+
+/// The grid of a paint the tests issue themselves: a 2x screen, the
+/// handler at the window's origin.
+const SCREEN_2X: gfx::Grid = gfx::Grid {
+    density: gfx::Density(2.0),
+    origin: gfx::Point {
+        x: Pt::ZERO,
+        y: Pt::ZERO,
+    },
+};
 
 /// The center of the canvas file band's "Open pane" WORD — the band
 /// lays its words right to left from the band's right pad: "Open
 /// source", a gap, "Open pane" (mirrors `canvas::diff_header::FileBand`
 /// and `working_band_word` in the shell suite). The pane ends where
 /// the dock begins, in a `width`-wide window.
-fn canvas_pane_button_x(engine: &HimarkEngine, width: f32) -> f32 {
+fn canvas_pane_button_x(engine: &HimarkEngine, width: Pt) -> Pt {
     let theme = editor::env::Themes::of(engine.store());
     let brief = hikit::ui::brief(engine.store(), &engine.ui_ctx());
     let word = |label: &str| brief.shaper.advance(&brief.font, label);
@@ -799,7 +923,7 @@ fn canvas_pane_button_x(engine: &HimarkEngine, width: f32) -> f32 {
 
 /// The center of the band's LAST word, "Open source" — the live
 /// file in an ordinary pane — at the band's right pad.
-fn canvas_source_button_x(engine: &HimarkEngine, width: f32) -> f32 {
+fn canvas_source_button_x(engine: &HimarkEngine, width: Pt) -> Pt {
     let theme = editor::env::Themes::of(engine.store());
     let brief = hikit::ui::brief(engine.store(), &engine.ui_ctx());
     let word = brief.shaper.advance(&brief.font, "Open source");
@@ -813,20 +937,20 @@ fn canvas_source_button_x(engine: &HimarkEngine, width: f32) -> f32 {
 /// tab: the quiet word in its chip, right-aligned under the column's
 /// trailing inset (mirrors `TreeItemView`'s action chip and the
 /// changes rows' hang).
-fn changes_refresh_x(engine: &HimarkEngine, width: f32) -> f32 {
+fn changes_refresh_x(engine: &HimarkEngine, width: Pt) -> Pt {
     let store = engine.store();
     let ui = engine.ui_ctx();
     let theme = editor::env::Themes::of(store);
     let style = hikit::ui::RowStyle::drawer(store, &ui);
     let word = style.trail.shaper.advance(&style.trail.font, "refresh");
-    let hang =
-        (theme.part(::editor::theme::WindowChrome::KEY).side_trailing - style.trail_inset).max(0.0);
+    let hang = (theme.part(::editor::theme::WindowChrome::KEY).side_trailing - style.trail_inset)
+        .max(Pt::ZERO);
     width - hang - hikit::ui::space::M - hikit::ui::space::S - word * 0.5
 }
 
 /// The summary line's strip above the working-copy canvas's first
 /// row — the list starts below it.
-fn canvas_pill_strip(engine: &HimarkEngine) -> f32 {
+fn canvas_pill_strip(engine: &HimarkEngine) -> Pt {
     ::canvas::diff_summary::strip_height(engine.store(), &engine.ui_ctx())
 }
 
@@ -839,7 +963,7 @@ fn sole_entity(engine: &HimarkEngine) -> &workbench::window::Window {
 /// The center of row `index` in the dock's FILES tab: the dock's
 /// tabs band, then where the tree stands the row (its head, the
 /// rows above) — read off the view, not re-derived.
-fn tree_row_y(engine: &HimarkEngine, index: usize) -> f32 {
+fn tree_row_y(engine: &HimarkEngine, index: usize) -> Pt {
     let store = engine.store();
     let band = editor::env::Themes::of(store)
         .part(::hikit::chrome::ToolbarChrome::KEY)
@@ -854,7 +978,7 @@ fn tree_row_y(engine: &HimarkEngine, index: usize) -> f32 {
 
 /// The center of row `index` in the dock's CHANGES or HISTORY tab —
 /// the same view wearing either set — under the dock's tabs band.
-fn changes_row_y(engine: &HimarkEngine, index: usize) -> f32 {
+fn changes_row_y(engine: &HimarkEngine, index: usize) -> Pt {
     let store = engine.store();
     let band = editor::env::Themes::of(store)
         .part(::hikit::chrome::ToolbarChrome::KEY)
@@ -872,21 +996,21 @@ fn changes_row_y(engine: &HimarkEngine, index: usize) -> f32 {
     band + top + height * 0.5
 }
 
-fn history_row_y(engine: &HimarkEngine, index: usize) -> f32 {
+fn history_row_y(engine: &HimarkEngine, index: usize) -> Pt {
     changes_row_y(engine, index)
 }
 
 /// The height of the canvas's first row on a working-copy canvas —
 /// the commit composer over an empty message box, as the canvas
 /// lays it.
-fn canvas_composer_band(engine: &HimarkEngine) -> f32 {
+fn canvas_composer_band(engine: &HimarkEngine) -> Pt {
     ::canvas::changes_face::composer_band_height(engine.store(), &engine.ui_ctx())
 }
 
 /// The vertical center of a working-copy canvas's FIRST file band:
 /// the window chrome, the summary strip, the commit composer, then
 /// half the band.
-fn canvas_band_y(engine: &HimarkEngine) -> f32 {
+fn canvas_band_y(engine: &HimarkEngine) -> Pt {
     let store = engine.store();
     editor::env::Themes::of(store)
         .part(::hikit::chrome::ToolbarChrome::KEY)
@@ -915,7 +1039,13 @@ fn keymap_backspace_edits_the_dock_speed_search() {
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
         imba::anim::AnimationClock::from_millis(0.0),
@@ -953,7 +1083,13 @@ fn keymap_backspace_edits_the_dock_speed_search() {
         .expect("the window entity");
     assert!(entity.dock_panel().is_some(), "the dock never closed");
 
-    let _ = workbench_shell::test_driver::click(&mut engine, 200.0, 400.0, 900.0, 700.0);
+    let _ = workbench_shell::test_driver::click(
+        &mut engine,
+        Pt(100.0),
+        Pt(200.0),
+        Pt(450.0),
+        Pt(350.0),
+    );
     settle(&mut engine);
     {
         let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
@@ -983,7 +1119,13 @@ fn keymap_backspace_edits_the_dock_speed_search() {
     assert!(entity.dock_panel().is_none(), "the toggle closed the dock");
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     assert_eq!(
         query(&engine).as_deref(),
         Some(""),
@@ -1013,7 +1155,13 @@ fn the_tree_pans_to_a_name_wider_than_the_dock() {
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
     let pass_time = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, from: f64| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         for millis in [0.0, 1_000.0] {
             let _ = workbench_shell::test_driver::animate(
                 engine,
@@ -1029,14 +1177,14 @@ fn the_tree_pans_to_a_name_wider_than_the_dock() {
             .and_then(|side| side.as_any().downcast_ref::<filetree::SessionTreeView>())
             .expect("the files tab is up")
     }
-    for (row, count, x) in [(0, 2, 40.0), (1, 4, 60.0)] {
+    for (row, count, x) in [(0, 2, Pt(20.0)), (1, 4, Pt(30.0))] {
         let row_y = tree_row_y(&engine, row);
         assert!(workbench_shell::test_driver::click(
             &mut engine,
             dock_x(x),
             row_y,
-            900.0,
-            700.0
+            Pt(450.0),
+            Pt(350.0)
         ));
         settle_until(&mut engine, "the listing landed", |engine| {
             tree(engine).row_count() == count
@@ -1049,7 +1197,7 @@ fn the_tree_pans_to_a_name_wider_than_the_dock() {
     // a mark that moves with the rows.
     let row_y = tree_row_y(&engine, 1);
     let mut main_x = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| {
-        (0..150).map(|step| 2.0 + step as f32 * 2.0).find(|x| {
+        (0..150).map(|step| Pt(1.0 + step as f32)).find(|x| {
             let pressed = engine.secondary_down(window, dock_x(*x), row_y, 0);
             settle(engine);
             let named = pressed
@@ -1058,35 +1206,53 @@ fn the_tree_pans_to_a_name_wider_than_the_dock() {
                     .is_some_and(|target| target.name() == "main");
             let _ = engine.key_down(window, HIMARK_KEY_ESCAPE, 0);
             settle(engine);
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(350.0),
+                gfx::Density(2.0),
+            );
             named
         })
     };
     let before = main_x(&mut engine, &mut surface).expect("`main` is on the screen");
 
     assert!(
-        workbench_shell::test_driver::pan_at(&mut engine, dock_x(100.0), row_y, 30.0),
+        workbench_shell::test_driver::pan_at(&mut engine, dock_x(Pt(50.0)), row_y, Pt(15.0)),
         "the tree takes a horizontal scroll"
     );
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     if let Some(path) = std::env::var_os("HIMARK_TEST_PNG") {
         std::fs::write(path, surface.encode_png()).expect("png");
     }
     let after = main_x(&mut engine, &mut surface).expect("`main` is on the screen");
-    assert_eq!(after, before - 30.0, "the rows moved left by the pan");
+    assert_eq!(after, before - Pt(15.0), "the rows moved left by the pan");
 
     // The pan stops at the end of the widest row.
     assert!(workbench_shell::test_driver::pan_at(
         &mut engine,
-        dock_x(100.0),
+        dock_x(Pt(50.0)),
         row_y,
-        100_000.0
+        Pt(100_000.0)
     ));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     assert!(
-        !workbench_shell::test_driver::pan_at(&mut engine, dock_x(100.0), row_y, 50.0)
+        !workbench_shell::test_driver::pan_at(&mut engine, dock_x(Pt(50.0)), row_y, Pt(25.0))
             || main_x(&mut engine, &mut surface).is_none(),
         "the pan passed the end of the content"
     );
@@ -1114,7 +1280,13 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
     let pass_time = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, from: f64| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         for millis in [0.0, 1_000.0] {
             let _ = workbench_shell::test_driver::animate(
                 engine,
@@ -1134,10 +1306,10 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     let row_y = tree_row_y(&engine, 0);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(40.0),
+        dock_x(Pt(20.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     settle_until(&mut engine, "the root listing landed", |engine| {
         tree(engine).row_count() == 3
@@ -1148,10 +1320,10 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     let row_y = tree_row_y(&engine, 1);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(60.0),
+        dock_x(Pt(30.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     settle_until(&mut engine, "the chain reached its tail", |engine| {
         tree(engine).row_count() == 5
@@ -1159,7 +1331,13 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     assert_eq!(tree(&engine).row_label(1).as_deref(), Some("src/main/java"));
     pass_time(&mut engine, &mut surface, 4_000.0);
     if let Some(path) = std::env::var_os("HIMARK_TEST_PNG") {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         std::fs::write(path, surface.encode_png()).expect("png");
     }
 
@@ -1168,7 +1346,7 @@ fn the_tree_shows_one_child_directories_in_one_row() {
     let row_y = tree_row_y(&engine, 1);
     let mut targets: Vec<String> = Vec::new();
     for step in 0..100 {
-        let x = dock_x(4.0 + step as f32 * 4.0);
+        let x = dock_x(Pt(2.0 + step as f32 * 2.0));
         if engine.secondary_down(window, x, row_y, 0) {
             settle(&mut engine);
             let name = tree(&engine)
@@ -1180,7 +1358,13 @@ fn the_tree_shows_one_child_directories_in_one_row() {
             }
             let _ = engine.key_down(window, HIMARK_KEY_ESCAPE, 0);
             settle(&mut engine);
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(350.0),
+                gfx::Density(2.0),
+            );
         }
     }
     assert_eq!(
@@ -1241,7 +1425,13 @@ fn the_workspace_tree_lists_lazily_and_opens_documents() {
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
     let _ = workbench_shell::test_driver::animate(
@@ -1255,8 +1445,13 @@ fn the_workspace_tree_lists_lazily_and_opens_documents() {
     settle(&mut engine);
 
     let row_y = tree_row_y(&engine, 0);
-    let clicked =
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0);
+    let clicked = workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(Pt(20.0)),
+        row_y,
+        Pt(450.0),
+        Pt(350.0),
+    );
     assert!(clicked, "the root row took the click");
 
     settle_until(&mut engine, "the root listing landed", |engine| {
@@ -1279,8 +1474,13 @@ fn the_workspace_tree_lists_lazily_and_opens_documents() {
     settle(&mut engine);
 
     let row_y = tree_row_y(&engine, 2);
-    let clicked =
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0);
+    let clicked = workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(Pt(20.0)),
+        row_y,
+        Pt(450.0),
+        Pt(350.0),
+    );
     assert!(clicked, "the document row took the click");
     settle(&mut engine);
     let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
@@ -1290,7 +1490,8 @@ fn the_workspace_tree_lists_lazily_and_opens_documents() {
         "picking a document keeps the split panel"
     );
 
-    let _ = workbench_shell::test_driver::click(&mut engine, 150.0, 300.0, 900.0, 700.0);
+    let _ =
+        workbench_shell::test_driver::click(&mut engine, Pt(75.0), Pt(150.0), Pt(450.0), Pt(350.0));
     settle(&mut engine);
     {
         let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
@@ -1349,8 +1550,13 @@ fn the_workspace_tree_lists_lazily_and_opens_documents() {
     );
     settle(&mut engine);
     let row_y = tree_row_y(&engine, 0);
-    let clicked =
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0);
+    let clicked = workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(Pt(20.0)),
+        row_y,
+        Pt(450.0),
+        Pt(350.0),
+    );
     assert!(clicked, "the root row collapses");
     settle(&mut engine);
     {
@@ -1441,7 +1647,13 @@ fn the_docked_tree_follows_the_focused_document() {
     settle(&mut engine);
 
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
         imba::anim::AnimationClock::from_millis(0.0),
@@ -1460,7 +1672,13 @@ fn the_docked_tree_follows_the_focused_document() {
             .and_then(|view| view.selected_name())
     };
     settle_until(&mut engine, "the open-time reveal landed", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         tree_selection(engine).as_deref() == Some("README.md")
     });
 
@@ -1469,13 +1687,25 @@ fn the_docked_tree_follows_the_focused_document() {
         std::sync::Arc::new(OpenAt(fs.doc(&["project", "src", "lib.rs"]))),
     )]));
     settle_until(&mut engine, "the tree followed the open", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         tree_selection(engine).as_deref() == Some("lib.rs")
     });
 
     assert!(engine.perform_command_at(Some(window), "navigation.back"));
     settle_until(&mut engine, "the tree followed the back-walk", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         tree_selection(engine).as_deref() == Some("README.md")
     });
 }
@@ -1527,9 +1757,14 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
 
     assert!(engine.perform_command_at(Some(window), "changes.view"));
     settle(&mut engine);
-    let mut surface =
-        gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let mut surface = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
     for ms in [0.0, 1_000.0] {
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
@@ -1557,9 +1792,14 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
         )
     };
     settle_until(&mut engine, "the changed file landed", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         rows(engine).is_some_and(|rows| {
             rows.iter()
                 .any(|(depth, label, pick)| *depth == 1 && label.starts_with("README.md") && *pick)
@@ -1580,7 +1820,7 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
     let row_y = changes_row_y(&engine, 1);
     let clicked = workbench_shell::test_driver::click(
         &mut engine,
-        dock_x_in(SPLIT_WIDTH, 90.0),
+        dock_x_in(SPLIT_WIDTH, Pt(45.0)),
         row_y,
         SPLIT_WIDTH,
         SPLIT_HEIGHT,
@@ -1610,9 +1850,14 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
         shot
     };
     settle_until(&mut engine, "the canvas row built its diff", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         canvas_probe(engine).is_some_and(|rows| {
             rows.iter().any(|(title, phase, _)| {
                 title == "README.md" && *phase == canvas::canvas::RowPhase::Built
@@ -1637,9 +1882,14 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
 
     let mut halves = None;
     settle_until(&mut engine, "the diff pane mounted", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         engine.for_each_plugin_panel(&mut |panel| {
             if let Some(panel) = panel
                 .as_any()
@@ -1712,13 +1962,31 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
         "the old side is HEAD's content: {old_text:?}"
     );
 
-    let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
 
     for _ in 0..4 {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
     }
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
@@ -1726,7 +1994,13 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
     );
     for _ in 0..2 {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
     }
     for ms in [20_000.0, 20_008.3, 20_016.7, 20_025.0] {
         assert!(
@@ -1737,7 +2011,13 @@ fn the_changes_view_lists_changes_and_opens_a_diff() {
             "a settled diff pane must not answer the clock at {ms}ms"
         );
     }
-    let quiet = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let quiet = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
     assert!(
         !quiet,
         "a settled diff pane's paint reports no change — the display link can rest"
@@ -1770,7 +2050,13 @@ and another
     let started = std::time::Instant::now();
     loop {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         let seen = rows(&engine);
         if seen.as_ref().is_some_and(|rows| {
             rows.iter()
@@ -1975,7 +2261,13 @@ fn the_terminal_round_trip_shows_the_panel_over_a_live_session() {
         for _ in 0..200 {
             settle(engine);
             surface.canvas().clear(gfx::Color::WHITE);
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(350.0),
+                gfx::Density(2.0),
+            );
             let image = surface.snapshot();
             let pixels = &image;
             inked = 0;
@@ -2047,7 +2339,13 @@ fn a_failed_spawn_lands_and_shows_no_panel() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     let before = engine.substring(
         window,
         HimarkRange {
@@ -2140,36 +2438,66 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
     let a = WindowEngine::open_window(&mut engine);
     let b = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(a, &surface.canvas(), 1100.0, 800.0, 1.0);
-    let _ = engine.draw(b, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        a,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
+    let _ = engine.draw(
+        b,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     open_demo_wall(&mut engine, a);
     open_demo_wall(&mut engine, b);
     for _ in 0..10 {
         settle(&mut engine);
-        let _ = engine.draw(a, &surface.canvas(), 1100.0, 800.0, 1.0);
-        let _ = engine.draw(b, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            a,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
+        let _ = engine.draw(
+            b,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
     }
     assert!(engine.perform_command_at(Some(a), "workbench.split-pane"));
     for _ in 0..10 {
         settle(&mut engine);
-        let _ = engine.draw(a, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            a,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
     }
     let scroll = |engine: &mut HimarkEngine,
                   window: himark::bridge::ViewBridgeId,
-                  x: f32,
-                  dy: f32,
+                  x: Pt,
+                  dy: Pt,
                   phase: u32| {
         engine.scroll_phased_at_time(
             window,
             x,
-            400.0,
-            0.0,
+            Pt(200.0),
+            Pt(0.0),
             dy,
             himark_plugins::scroll_phase(phase),
             0.0,
         )
     };
-    let (left, right) = (275.0, 825.0);
+    let (left, right) = (Pt(137.5), Pt(412.5));
 
     // A zero-delta began is bookkeeping only: nothing may claim a fresh
     // gesture before its direction is known.
@@ -2177,7 +2505,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         left,
-        0.0,
+        Pt(0.0),
         HIMARK_SCROLL_PHASE_BEGAN
     ));
     // The first real delta claims the left pane and scrolls it —
@@ -2186,7 +2514,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         left,
-        120.0,
+        Pt(60.0),
         HIMARK_SCROLL_PHASE_CHANGED
     ));
     assert!(
@@ -2197,14 +2525,14 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         left,
-        0.0,
+        Pt(0.0),
         HIMARK_SCROLL_PHASE_ENDED
     ));
     assert!(scroll(
         &mut engine,
         a,
         left,
-        40.0,
+        Pt(20.0),
         HIMARK_SCROLL_PHASE_MOMENTUM_BEGAN
     ));
 
@@ -2213,7 +2541,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         b,
         left,
-        0.0,
+        Pt(0.0),
         HIMARK_SCROLL_PHASE_BEGAN
     ));
 
@@ -2224,7 +2552,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         right,
-        40.0,
+        Pt(20.0),
         HIMARK_SCROLL_PHASE_MOMENTUM_CHANGED
     ));
     assert!(
@@ -2235,7 +2563,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         right,
-        0.0,
+        Pt(0.0),
         HIMARK_SCROLL_PHASE_MOMENTUM_ENDED
     ));
 
@@ -2244,7 +2572,7 @@ fn phased_scrolls_route_to_the_gesture_owner_per_window() {
         &mut engine,
         a,
         right,
-        40.0,
+        Pt(20.0),
         HIMARK_SCROLL_PHASE_BEGAN
     ));
 }
@@ -2300,7 +2628,13 @@ fn registered_commands_dispatch_by_id() {
     let window = WindowEngine::open_window(&mut engine);
 
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     assert!(!engine.perform_command_at(Some(window), "no.such.command"));
     // search.view is capability-gated (it needs a seat serving
@@ -2321,7 +2655,13 @@ fn table_cell_typing_keeps_the_diff_aligned_through_the_engine() {
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1280, 860)).expect("surface");
     let draw = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| {
-        let _ = engine.draw(window, &surface.canvas(), 1280.0, 860.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(640.0),
+            Pt(430.0),
+            gfx::Density(2.0),
+        );
     };
 
     let clock = std::cell::Cell::new(0.0f64);
@@ -2331,7 +2671,13 @@ fn table_cell_typing_keeps_the_diff_aligned_through_the_engine() {
             let _ = engine.drain();
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1280.0, 860.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(640.0),
+                Pt(430.0),
+                gfx::Density(2.0),
+            );
         }
     };
 
@@ -2364,9 +2710,9 @@ fn table_cell_typing_keeps_the_diff_aligned_through_the_engine() {
         }
     };
     let mut focused = false;
-    'probe: for y in [90, 120, 150, 180, 70] {
-        for x in [720, 780, 850, 930, 1020, 1100] {
-            let _ = engine.mouse_down(window, x as f32, y as f32, 0, 1);
+    'probe: for y in [45, 60, 75, 90, 35] {
+        for x in [360, 390, 425, 465, 510, 550] {
+            let _ = engine.mouse_down(window, Pt(x as f32), Pt(y as f32), 0, 1);
             draw(&mut engine, &mut surface);
             if cell_focused(&engine) {
                 focused = true;
@@ -2397,16 +2743,18 @@ fn table_cell_typing_keeps_the_diff_aligned_through_the_engine() {
                 .expect("document");
                 let ranges = document.element_byte_ranges(entity.editor());
                 let spacers = document.element_spacers(entity.editor());
-                let heights: Vec<f32> = document
+                let heights: Vec<Pt> = document
                     .element_heights(entity.editor())
                     .into_iter()
                     .map(|(_, height)| height)
                     .collect();
+                // The layout's vertical metric counts half points.
+                const HALF_POINT: Pt = Pt(0.5);
                 let mut tops = std::collections::HashMap::new();
                 let mut y = 0f64;
                 for ((range, spacer), height) in ranges.iter().zip(&spacers).zip(&heights) {
-                    tops.insert(range.start, y + *spacer as f64);
-                    y += ((*height + *spacer) as f64).ceil();
+                    tops.insert(range.start, y + (*spacer / HALF_POINT) as f64);
+                    y += (((*height + *spacer) / HALF_POINT) as f64).ceil();
                 }
                 (ranges, tops)
             });
@@ -2750,7 +3098,7 @@ fn an_addressed_fence_embeds_a_sibling_file() {
                         .inlay
                         .view_as::<himarkdown::fence_embed::EmbedView>()
                         .is_some_and(|view| {
-                            view.height() > 10.0
+                            view.height() > Pt(5.0)
                                 && documents::OpenDocuments::document_ref(
                                     store,
                                     view.documents(),
@@ -2767,7 +3115,13 @@ fn an_addressed_fence_embeds_a_sibling_file() {
     });
 
     for _ in 0..4 {
-        let _ = engine.draw(window, &surface.canvas(), 1400.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(700.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
 
@@ -2805,9 +3159,9 @@ fn an_addressed_fence_embeds_a_sibling_file() {
                 key: inlay_key,
                 command: imba::dyn_view::DynCommand::new(
                     editor::editor_view::EditorCommand::Viewport {
-                        width: 1300.0,
-                        top: 0.0,
-                        bottom: 400.0,
+                        width: Pt(650.0),
+                        top: Pt(0.0),
+                        bottom: Pt(200.0),
                         anchor: 0,
                     },
                 ),
@@ -2847,18 +3201,18 @@ fn an_addressed_fence_embeds_a_sibling_file() {
             .1
             .document()
             .clone(),
-        720.0,
+        Pt(360.0),
         store,
         &ui,
         &editor::env::Themes::of(store),
     )
     .content_height();
     assert!(
-        (reserved - live).abs() < 1.0,
+        (reserved - live).abs() < Pt(0.5),
         "the reserved height follows the live layout: reserved={reserved} live={live}"
     );
     assert!(
-        live < at_install_width - 1.0,
+        live < at_install_width - Pt(0.5),
         "the resize actually re-wrapped shorter (the oracle bites): live={live} at720={at_install_width}"
     );
 }
@@ -2933,7 +3287,13 @@ fn splitting_and_opening_the_embedded_file_survives() {
         "# Page\n\n``` rust sidecar.rs\nplaceholder\n```\n",
     );
     settle_until(&mut engine, "the fence embedded the sibling", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let store = engine.store();
         documents::OpenDocuments::list(store, engine.sole_documents())
             .into_iter()
@@ -2948,11 +3308,23 @@ fn splitting_and_opening_the_embedded_file_survives() {
                 })
             })
     });
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     assert!(engine.perform_command_at(Some(window), "workbench.split-pane"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     open_picked(
         &mut engine,
         &_host.seat,
@@ -2963,13 +3335,25 @@ fn splitting_and_opening_the_embedded_file_survives() {
     );
 
     for _ in 0..3 {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
 
     assert!(engine.text_input(window, "X"));
     for _ in 0..3 {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
 }
@@ -2989,9 +3373,15 @@ fn a_line_window_embed_is_bounded_and_survives_the_split_gauntlet() {
         &["page.md"],
         "# Page\n\n``` rust sidecar.rs#L2-3\nplaceholder\n```\n",
     );
-    let mut probe: Option<(f32, Option<std::ops::Range<u32>>, String)> = None;
+    let mut probe: Option<(Pt, Option<std::ops::Range<u32>>, String)> = None;
     settle_until(&mut engine, "the windowed embed landed", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let store = engine.store();
         probe = documents::OpenDocuments::list(store, engine.sole_documents())
             .into_iter()
@@ -3041,7 +3431,7 @@ fn a_line_window_embed_is_bounded_and_survives_the_split_gauntlet() {
             .expect("the target document");
         editor::editor_view::EditorView::complete(
             target.1.document().clone(),
-            720.0,
+            Pt(360.0),
             store,
             &ui,
             &editor::env::Themes::of(store),
@@ -3049,21 +3439,39 @@ fn a_line_window_embed_is_bounded_and_survives_the_split_gauntlet() {
         .content_height()
     };
     assert!(
-        height > 10.0 && height < whole * 0.7,
+        height > Pt(5.0) && height < whole * 0.7,
         "a two-line window measures two lines, not the file: window={height} whole={whole}"
     );
 
     assert!(engine.perform_command_at(Some(window), "workbench.split-pane"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     open_picked(&mut engine, &_host.seat, window, &fs, &["sidecar.rs"], body);
     for _ in 0..3 {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
     assert!(engine.text_input(window, "X"));
     for _ in 0..3 {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
     let store = engine.store();
@@ -3193,10 +3601,10 @@ fn typing_multibyte_text_survives_the_worker() {
 fn taps_below_the_content_never_abort() {
     let (_host, mut engine, window, _fs) = hosted_engine();
     settle(&mut engine);
-    for x in [3.0_f32, 12.0, 24.0, 40.0, 60.0, 90.0, 300.0] {
-        for y in [400.0_f32, 550.0, 690.0] {
-            let _ = engine.mouse_down(window, x, y, 0, 1);
-            let _ = engine.mouse_up(window, x, y);
+    for x in [1.5_f32, 6.0, 12.0, 20.0, 30.0, 45.0, 150.0] {
+        for y in [200.0_f32, 275.0, 345.0] {
+            let _ = engine.mouse_down(window, Pt(x), Pt(y), 0, 1);
+            let _ = engine.mouse_up(window, Pt(x), Pt(y));
         }
     }
     settle(&mut engine);
@@ -3271,9 +3679,14 @@ fn a_one_sided_diff_goes_quiet() {
 
     assert!(engine.perform_command_at(Some(window), "changes.view"));
     settle(&mut engine);
-    let mut surface =
-        gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let mut surface = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
     for ms in [0.0, 1_000.0] {
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
@@ -3281,7 +3694,13 @@ fn a_one_sided_diff_goes_quiet() {
         );
     }
     settle_until(&mut engine, "the untracked row landed", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .and_then(|entity| {
                 entity
@@ -3309,7 +3728,7 @@ fn a_one_sided_diff_goes_quiet() {
     let row_y = changes_row_y(&engine, 1);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x_in(SPLIT_WIDTH, 90.0),
+        dock_x_in(SPLIT_WIDTH, Pt(45.0)),
         row_y,
         SPLIT_WIDTH,
         SPLIT_HEIGHT
@@ -3317,9 +3736,14 @@ fn a_one_sided_diff_goes_quiet() {
     // The file row reveals into the canvas; the one-sided build
     // (empty old side) must land like any other.
     settle_until(&mut engine, "the one-sided canvas row built", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         let mut built = false;
         engine.for_each_plugin_panel(&mut |panel| {
             if let Some(canvas) = ::canvas::faces::canvas_of(panel.as_any()) {
@@ -3347,9 +3771,14 @@ fn a_one_sided_diff_goes_quiet() {
         SPLIT_HEIGHT,
     ));
     settle_until(&mut engine, "the header click opened the file", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         engine
             .substring(
                 window,
@@ -3367,15 +3796,20 @@ fn a_one_sided_diff_goes_quiet() {
     let row_y = changes_row_y(&engine, 1);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x_in(SPLIT_WIDTH, 90.0),
+        dock_x_in(SPLIT_WIDTH, Pt(45.0)),
         row_y,
         SPLIT_WIDTH,
         SPLIT_HEIGHT
     ));
     {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         let mut built = false;
         engine.for_each_plugin_panel(&mut |panel| {
             if let Some(canvas) = ::canvas::faces::canvas_of(panel.as_any()) {
@@ -3402,9 +3836,14 @@ fn a_one_sided_diff_goes_quiet() {
         SPLIT_HEIGHT,
     ));
     settle_until(&mut engine, "the one-sided diff pane mounted", |engine| {
-        let mut paint =
-            gfx_raster::raster_tuple((SPLIT_WIDTH as i32, SPLIT_HEIGHT as i32)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let mut paint = gfx_raster::raster_tuple(SPLIT_SURFACE).expect("surface");
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
         let mut mounted = false;
         engine.for_each_plugin_panel(&mut |panel| {
             mounted |= panel.as_any().is::<canvas::diff_pane::DiffPanelView>();
@@ -3414,7 +3853,13 @@ fn a_one_sided_diff_goes_quiet() {
 
     for _ in 0..4 {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
     }
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
@@ -3422,7 +3867,13 @@ fn a_one_sided_diff_goes_quiet() {
     );
     for _ in 0..2 {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            SPLIT_WIDTH,
+            SPLIT_HEIGHT,
+            gfx::Density(2.0),
+        );
     }
     for ms in [20_000.0, 20_008.3, 20_016.7, 20_025.0] {
         assert!(
@@ -3433,7 +3884,13 @@ fn a_one_sided_diff_goes_quiet() {
             "a settled one-sided diff must not answer the clock at {ms}ms"
         );
     }
-    let quiet = engine.draw(window, &surface.canvas(), SPLIT_WIDTH, SPLIT_HEIGHT, 1.0);
+    let quiet = engine.draw(
+        window,
+        &surface.canvas(),
+        SPLIT_WIDTH,
+        SPLIT_HEIGHT,
+        gfx::Density(2.0),
+    );
     assert!(!quiet, "a settled one-sided diff paints quiet");
 }
 
@@ -3451,7 +3908,13 @@ fn a_rolled_away_drawer_leaves_and_goes_silent() {
     };
     for _ in 0..60 {
         let _ = tick(&mut engine, &mut now);
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
     }
     {
         let entity = workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
@@ -3462,7 +3925,13 @@ fn a_rolled_away_drawer_leaves_and_goes_silent() {
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     for _ in 0..120 {
         let _ = tick(&mut engine, &mut now);
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
     {
@@ -3612,7 +4081,13 @@ macro_rules! fs_probe {
             )]);
 
             for _ in 0..40 {
-                let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+                let _ = engine.draw(
+                    window,
+                    &surface.canvas(),
+                    Pt(550.0),
+                    Pt(400.0),
+                    gfx::Density(2.0),
+                );
                 settle(engine);
                 if slot.lock().expect("probe slot").is_some() {
                     break;
@@ -3746,11 +4221,23 @@ fn real_claude_answers_through_the_agent_host() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let pump = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, seconds: u64| {
         for _ in 0..seconds * 4 {
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
@@ -4076,7 +4563,13 @@ fn a_host_added_by_url_connects_over_the_http_face() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let entity = engine.sole_window();
     assert!(engine.perform_batch(vec![workbench_shell::shell::windowed(
@@ -4089,7 +4582,13 @@ fn a_host_added_by_url_connects_over_the_http_face() {
     for _ in 0..400 {
         clock.set(clock.get() + 8.33);
         let _ = engine.animation_tick(clock.get());
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         rows = drawer_rows(&engine).expect("the AddHost reopen leaves the drawer up");
         // The URL-added host's heading: once connected it wears the
@@ -4747,7 +5246,13 @@ fn the_drawer_connects_to_the_himark_host() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let seat = std::sync::Arc::new(ahp_wire::wire::WireHost::at(
         ahp_wire::wire::test_runtime(),
@@ -4772,7 +5277,13 @@ fn the_drawer_connects_to_the_himark_host() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(&mut engine);
         }
         rows = drawer_rows(&engine).expect("the agents drawer is up");
@@ -4797,7 +5308,13 @@ fn dump_chat_pane_snapshot() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let seat = std::sync::Arc::new(ahp_wire::wire::WireHost::at(
         ahp_wire::wire::test_runtime(),
@@ -4825,7 +5342,13 @@ fn dump_chat_pane_snapshot() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -4922,11 +5445,17 @@ fn dump_chat_pane_snapshot() {
         (1.0f32, "/tmp/chat_pane_1x.png"),
         (2.0, "/tmp/chat_pane_2x.png"),
     ] {
-        let px = (1100.0 * scale) as i32;
-        let py = (800.0 * scale) as i32;
+        let px = (550.0 * scale) as i32;
+        let py = (400.0 * scale) as i32;
         let mut shot = gfx_raster::raster_tuple((px, py)).expect("surface");
         shot.canvas().clear(gfx::Color::BLACK);
-        let _ = engine.draw(window, &shot.canvas(), 1100.0, 800.0, scale);
+        let _ = engine.draw(
+            window,
+            &shot.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(scale),
+        );
         let image = shot.snapshot();
         let data = image.encode_png().expect("png");
         std::fs::write(path, &data[..]).expect("snapshot");
@@ -4950,7 +5479,13 @@ fn a_reopened_chat_pane_keeps_the_whole_transcript() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     struct NoFind;
     impl imba::effect::EffectHandler<ahp_locations::FindEffect> for NoFind {
@@ -4989,7 +5524,13 @@ fn a_reopened_chat_pane_keeps_the_whole_transcript() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -5178,7 +5719,13 @@ fn the_chat_runs_through_the_himark_host() {
 
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     struct NoFind;
     impl imba::effect::EffectHandler<ahp_locations::FindEffect> for NoFind {
@@ -5217,7 +5764,13 @@ fn the_chat_runs_through_the_himark_host() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -5554,7 +6107,13 @@ fn real_claude_answers_through_the_himark_host() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let seat = std::sync::Arc::new(ahp_wire::wire::WireHost::at(
         ahp_wire::wire::test_runtime(),
@@ -5582,7 +6141,13 @@ fn real_claude_answers_through_the_himark_host() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -5657,7 +6222,13 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
 
     let (_host, mut engine, window, _fs) = hosted_engine();
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     let seat = std::sync::Arc::new(ahp_wire::wire::WireHost::at(
         ahp_wire::wire::test_runtime(),
@@ -5685,7 +6256,13 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(350.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -5769,8 +6346,13 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
     );
     pump(&mut engine, &mut surface);
     let row_y = tree_row_y(&engine, 0);
-    let clicked =
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0);
+    let clicked = workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(Pt(20.0)),
+        row_y,
+        Pt(450.0),
+        Pt(350.0),
+    );
     assert!(clicked, "the root row took the click");
     pump(&mut engine, &mut surface);
     let _ = workbench_shell::test_driver::animate(
@@ -5785,7 +6367,13 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
 
     if let Ok(path) = std::env::var("HIHOST_FS_SNAPSHOT") {
         surface.canvas().clear(gfx::Color::BLACK);
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let image = surface.snapshot();
         let data = image.encode_png().expect("png");
         std::fs::write(path, &data[..]).expect("snapshot");
@@ -5812,8 +6400,13 @@ fn the_session_workspace_lists_and_opens_files_through_the_himark_host() {
     }
 
     let row_y = tree_row_y(&engine, 1);
-    let clicked =
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0);
+    let clicked = workbench_shell::test_driver::click(
+        &mut engine,
+        dock_x(Pt(20.0)),
+        row_y,
+        Pt(450.0),
+        Pt(350.0),
+    );
     assert!(clicked, "the file row took the click");
     let file = editor::location::ResourceLocation::new(
         editor::location::ResourceType::document(),
@@ -6345,7 +6938,13 @@ fn two_engines_sync_a_live_document() {
             },
         );
         let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         (engine, window, host_seat)
     };
     let (mut alice, alice_window, alice_seat) = engine_at("Backend for Alice");
@@ -6524,7 +7123,13 @@ fn a_late_joiner_adopts_a_document_edited_before_it_opened() {
             },
         );
         let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         (engine, window, host_seat)
     };
     let (mut alice, alice_window, alice_seat) = engine_at("Backend for Alice");
@@ -6735,12 +7340,24 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
     // REGULAR chat; the first message is an ordinary send, and the
     // per-session knobs live in the session toolbar.
     let mut surface = gfx_raster::raster_tuple((1200, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(600.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle_until(
         engine_mut(&mut engine),
         "the fresh window's session stood",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
                 .map(|entity| workbench_shell::workspace::entity_session(&entity))
                 .filter(|session| session.names_session())
@@ -6759,7 +7376,13 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
         engine_mut(&mut engine),
         "the chat panel fronted, ready and seeded",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             shown_chat(engine)
                 .is_some_and(|chat| chat.ready() && chat.toolbar_probe().model.picked.is_some())
         },
@@ -6781,7 +7404,13 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
         engine_mut(&mut engine),
         "the prompt landed in the transcript",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             chat_transcript(engine).is_some_and(|rows| {
                 rows.iter().any(|(_, cells)| {
                     cells
@@ -6800,7 +7429,13 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
         engine_mut(&mut engine),
         "the next session took the window",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
                 .map(|entity| workbench_shell::workspace::entity_session(&entity))
                 .filter(|session| session.names_session() && *session != first)
@@ -6814,7 +7449,13 @@ fn a_new_session_is_a_live_chat_from_the_first_frame() {
         engine_mut(&mut engine),
         "the fresh session's chat fronted",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             shown_chat(engine).is_some_and(|chat| chat.toolbar_probe().model.picked.is_some())
         },
     );
@@ -6903,10 +7544,22 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
     // The window's session auto-creates (compose_new_windows fires
     // `session.new`); no prompt is needed for this test's subject.
     let mut surface = gfx_raster::raster_tuple((1200, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(600.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     settle_until(engine_mut(&mut engine), "the session opened", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(600.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .map(|entity| workbench_shell::workspace::entity_session(&entity))
             .filter(|session| session.names_session())
@@ -6930,7 +7583,13 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
         shown_chat(engine).expect("the chat panel").toolbar_probe()
     };
     settle_until(engine_mut(&mut engine), "the toolbar seeded", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(600.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         shown_chat(engine).is_some_and(|chat| {
             let toolbar = chat.toolbar_probe();
             toolbar.model.picked.is_some() && toolbar.edits.picked.is_some()
@@ -6938,7 +7597,13 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
     });
 
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(600.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
     let seeded = toolbar(&engine);
     assert_eq!(seeded.model.picked.as_deref(), Some("Fable"));
@@ -6953,9 +7618,9 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
     assert!(workbench_shell::test_driver::click(
         &mut engine,
         strip_x + edits_cell.0 + edits_cell.1 * 0.5,
-        strip_y + 20.0,
-        1200.0,
-        800.0,
+        strip_y + Pt(10.0),
+        Pt(600.0),
+        Pt(400.0),
     ));
     assert!(toolbar(&engine).edits.open, "the EDITS menu stands");
 
@@ -6964,10 +7629,10 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
         .menu_row_height;
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        strip_x + edits_cell.0 + 20.0,
-        strip_y - row_h * 2.5 - 1.0,
-        1200.0,
-        800.0,
+        strip_x + edits_cell.0 + Pt(10.0),
+        strip_y - row_h * 2.5 - Pt(0.5),
+        Pt(600.0),
+        Pt(400.0),
     ));
     assert!(!toolbar(&engine).edits.open, "the pick dismissed the menu");
     assert_eq!(
@@ -6990,7 +7655,13 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
         engine_mut(&mut engine),
         "the permission persisted",
         |engine| {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             manifests()
                 .iter()
                 .any(|manifest| manifest.contains("\"permissionMode\": \"acceptEdits\""))
@@ -7034,7 +7705,13 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
         };
         let started = std::time::Instant::now();
         loop {
-            let _ = engine.draw(window, &surface.canvas(), 1200.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(600.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(&mut engine);
             if landed(&engine) {
                 break;
@@ -7091,7 +7768,13 @@ fn an_existing_session_row_pick_switches_and_remounts_the_chat() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     let seat = std::sync::Arc::new(ahp_wire::wire::WireHost::at(
         ahp_wire::wire::test_runtime(),
@@ -7118,7 +7801,13 @@ fn an_existing_session_row_pick_switches_and_remounts_the_chat() {
         for _ in 0..6 {
             clock.set(clock.get() + 8.33);
             let _ = engine.animation_tick(clock.get());
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             settle(engine);
         }
     };
@@ -7285,7 +7974,13 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     assert!(engine.perform_command_at(Some(window), "history.view"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     for ms in [0.0, 1_000.0] {
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
@@ -7314,7 +8009,13 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     };
     let painted_rows = |engine: &mut HimarkEngine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         rows(engine)
     };
 
@@ -7340,10 +8041,10 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     let row_y = history_row_y(&engine, second_at);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(90.0),
+        dock_x(Pt(45.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     settle_until(&mut engine, "the commit's files landed", |engine| {
         painted_rows(engine).is_some_and(|rows| {
@@ -7360,14 +8061,20 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     let row_y = history_row_y(&engine, file_at);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(90.0),
+        dock_x(Pt(45.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     settle_until(&mut engine, "the commit diff mounted", |engine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let mut built = false;
         engine.for_each_plugin_panel(&mut |panel| {
             if let Some(canvas) = ::canvas::faces::canvas_of(panel.as_any()) {
@@ -7427,10 +8134,10 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
             .height;
         assert!(workbench_shell::test_driver::click(
             &mut engine,
-            60.0,
-            chrome_top + 14.0,
-            900.0,
-            700.0
+            Pt(30.0),
+            chrome_top + Pt(7.0),
+            Pt(450.0),
+            Pt(350.0)
         ));
         assert!(workbench_shell::test_driver::type_text(
             &mut engine,
@@ -7471,10 +8178,10 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     let row_y = history_row_y(&engine, second_at);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(90.0),
+        dock_x(Pt(45.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     let before_step = history_cursor(&engine);
     let _ = workbench_shell::test_driver::key(
@@ -7496,14 +8203,26 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
             imba::anim::AnimationClock::from_millis(ms),
         );
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
     }
     // The commit composer lives in the working-copy CANVAS's first
     // row now: pick the changed file, the canvas opens, the box heads
     // the list.
     settle_until(&mut engine, "the changed row listed", |engine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .and_then(|entity| {
                 entity
@@ -7530,10 +8249,10 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     let row_y = changes_row_y(&engine, 1);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x(90.0),
+        dock_x(Pt(45.0)),
         row_y,
-        900.0,
-        700.0
+        Pt(450.0),
+        Pt(350.0)
     ));
     let composer = |engine: &HimarkEngine| {
         let mut shot = None;
@@ -7549,7 +8268,13 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     };
     settle_until(&mut engine, "the composer banner stands", |engine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         composer(engine).is_some()
     });
 
@@ -7561,10 +8286,10 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     let strip = ::canvas::diff_summary::strip_height(engine.store(), &engine.ui_ctx());
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        60.0,
-        chrome_top + strip + 14.0,
-        900.0,
-        700.0
+        Pt(30.0),
+        chrome_top + strip + Pt(7.0),
+        Pt(450.0),
+        Pt(350.0)
     ));
     assert!(
         composer(&engine).expect("the composer").0,
@@ -7601,7 +8326,13 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     );
     settle_until(&mut engine, "the working tree emptied", |engine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .and_then(|entity| {
                 entity
@@ -7628,7 +8359,13 @@ fn the_graph_section_expands_commits_and_commits_from_the_box() {
     assert!(engine.perform_command_at(Some(window), "history.view"));
     settle_until(&mut engine, "the box's commit topped the graph", |engine| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         rows(engine).is_some_and(|rows| {
             rows.iter()
                 .any(|(_, label, _)| label.starts_with("wired commit"))
@@ -7690,7 +8427,13 @@ fn diff_resize_probe_over_real_code() {
     assert!(engine.perform_command_at(Some(window), "changes.view"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1400, 900)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(700.0),
+        Pt(450.0),
+        gfx::Density(2.0),
+    );
     for ms in [0.0, 1_000.0] {
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
@@ -7699,7 +8442,13 @@ fn diff_resize_probe_over_real_code() {
     }
     settle_until(&mut engine, "the changed file landed", |engine| {
         let mut paint = gfx_raster::raster_tuple((1400, 900)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 1400.0, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(700.0),
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
         workbench::window::Windows::window_ref(engine.store(), engine.sole_window())
             .and_then(|entity| {
                 entity
@@ -7726,10 +8475,10 @@ fn diff_resize_probe_over_real_code() {
     let row_y = changes_row_y(&engine, 1);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        1400.0 - workbench::dock::DOCK_WIDTH + 90.0,
+        dock_x_in(Pt(700.0), Pt(45.0)),
         row_y,
-        1400.0,
-        900.0
+        Pt(700.0),
+        Pt(450.0)
     ));
     settle_until(&mut engine, "the diff pane mounted", |engine| {
         let mut mounted = false;
@@ -7739,23 +8488,41 @@ fn diff_resize_probe_over_real_code() {
         mounted
     });
     let started = std::time::Instant::now();
-    let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(700.0),
+        Pt(450.0),
+        gfx::Density(2.0),
+    );
     eprintln!("[probe] settled frame: {:?}", started.elapsed());
 
     for _ in 0..40 {
         settle(&mut engine);
     }
     let started = std::time::Instant::now();
-    let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(700.0),
+        Pt(450.0),
+        gfx::Density(2.0),
+    );
     eprintln!("[probe] post-repair frame: {:?}", started.elapsed());
 
     let resize_leg =
         |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface, label: &str, scale: f32| {
             let mut frames = Vec::new();
             for step in 0..16 {
-                let width = 1400.0 - (step as f32 + 1.0) * 12.0;
+                let width = Pt(700.0 - (step as f32 + 1.0) * 6.0);
                 let started = std::time::Instant::now();
-                let _ = engine.draw(window, &surface.canvas(), width, 900.0, scale);
+                let _ = engine.draw(
+                    window,
+                    &surface.canvas(),
+                    width,
+                    Pt(450.0),
+                    gfx::Density(scale),
+                );
                 frames.push(started.elapsed());
                 settle(engine);
             }
@@ -7771,7 +8538,13 @@ fn diff_resize_probe_over_real_code() {
 
     assert!(engine.perform_command_at(Some(window), "workbench.split-pane"));
     settle(&mut engine);
-    let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(700.0),
+        Pt(450.0),
+        gfx::Density(2.0),
+    );
     resize_leg(&mut engine, &mut surface, "split @1x", 1.0);
     resize_leg(&mut engine, &mut surface, "split @2x", 2.0);
 }
@@ -7781,7 +8554,13 @@ fn a_drain_hands_the_ui_thread_back_mid_burst() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     engine.set_drain_pacing(8, std::time::Duration::ZERO);
     for subscription in 1..=64u64 {
@@ -7852,8 +8631,8 @@ fn a_markdown_image_shows_under_its_line() {
                         .is_some_and(|picture| {
                             interval.inlay.mode() == editor::markup::InlayMode::Under
                                 && picture.reference() == "shot.png"
-                                && picture.intrinsic().width == 6.0
-                                && picture.intrinsic().height == 3.0
+                                && picture.intrinsic().width == Pt(6.0)
+                                && picture.intrinsic().height == Pt(3.0)
                         })
                 })
             })
@@ -7872,7 +8651,13 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
         &["hover.rs"],
         "let value = other;\n",
     );
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     struct FakeHover;
     impl imba::effect::EffectHandler<::editor::hover::HoverEffect> for FakeHover {
@@ -7925,7 +8710,13 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
     settle_until(&mut engine, "the hover popup mounted", popup_standing);
 
     for _ in 0..3 {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
     }
     assert!(
@@ -7933,7 +8724,7 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
         "painting frames must not dismiss the card"
     );
 
-    let _ = engine.mouse_move(window, x + w * 0.5, 690.0, 0).changed;
+    let _ = engine.mouse_move(window, x + w * 0.5, Pt(345.0), 0).changed;
     settle(&mut engine);
     assert!(
         !popup_standing(&mut engine),
@@ -7941,11 +8732,17 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
     );
 
     assert!(engine.perform_command_at(Some(window), "workbench.split-pane"));
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
     for side in [0.25f32, 0.75] {
-        let _ = engine.mouse_down(window, 900.0 * side, y + h * 0.5, 0, 1);
-        let _ = engine.mouse_up(window, 900.0 * side, y + h * 0.5);
+        let _ = engine.mouse_down(window, Pt(450.0) * side, y + h * 0.5, 0, 1);
+        let _ = engine.mouse_up(window, Pt(450.0) * side, y + h * 0.5);
         settle(&mut engine);
         let (x, y, w, h) = engine
             .with_ime_client(
@@ -7966,7 +8763,7 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
             popup_standing,
         );
 
-        let _ = engine.mouse_move(window, x + w * 0.5, 690.0, 0).changed;
+        let _ = engine.mouse_move(window, x + w * 0.5, Pt(345.0), 0).changed;
         settle(&mut engine);
     }
 
@@ -7991,7 +8788,7 @@ fn hover_rest_mounts_a_markdown_popup_over_the_word() {
     assert!(engine.perform_command_at(Some(window), "peeker.toggle"));
     settle(&mut engine);
     let _ = engine
-        .mouse_move(window, x + w * 0.5 + 1.0, y + h * 0.5, 0)
+        .mouse_move(window, x + w * 0.5 + Pt(0.5), y + h * 0.5, 0)
         .changed;
     settle(&mut engine);
     assert!(
@@ -8018,7 +8815,13 @@ fn the_two_call_cut_protocol_cuts_once_and_fills_the_pasteboard() {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     // The fresh scratch pane holds text focus: type, then cmd-a.
     let body = "the text about to be cut";
@@ -8539,7 +9342,13 @@ fn two_sessions_on_one_folder_both_follow_a_commit() {
                session: &ahp_wire::SessionId,
                state: &ahp_session::session::state::SessionState| {
         let mut paint = gfx_raster::raster_tuple((900, 700)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let folder = ahp_session::session::folders::session_folders(engine.store(), session)
             .into_iter()
             .next()?;
@@ -8756,7 +9565,13 @@ fn cmd_shift_f_opens_then_focuses_the_search_dock() {
     )]);
 
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     assert!(
         engine.key_down(
@@ -8766,7 +9581,13 @@ fn cmd_shift_f_opens_then_focuses_the_search_dock() {
         ),
         "the chord reached the keymap fallback"
     );
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     assert_eq!(
         engine.dock_owner_for_tests(wid(window)),
         Some("search.view"),
@@ -8779,7 +9600,13 @@ fn cmd_shift_f_opens_then_focuses_the_search_dock() {
         u32::from('f'),
         HIMARK_MOD_COMMAND | HIMARK_MOD_SHIFT
     ));
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     assert_eq!(
         engine.dock_owner_for_tests(wid(window)),
         Some("search.view"),
@@ -8788,7 +9615,13 @@ fn cmd_shift_f_opens_then_focuses_the_search_dock() {
 
     // The toolbar's command still TOGGLES like every dock button.
     assert!(engine.perform_command_at(Some(window), "search.view"));
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     assert_eq!(
         engine.dock_owner_for_tests(wid(window)),
         None,
@@ -8802,18 +9635,30 @@ fn input_reaches_a_second_window() {
     let a = WindowEngine::open_window(&mut engine);
     let b = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(a, &surface.canvas(), 1100.0, 800.0, 1.0);
-    let _ = engine.draw(b, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        a,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
+    let _ = engine.draw(
+        b,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
 
     // The committed store is gathered for the primary window, so the
     // sibling's viewport must be answered from the live window state —
     // otherwise every event in the second window hit-tests a 1x1 layout.
     assert!(
-        engine.mouse_down(a, 550.0, 400.0, 0, 1),
+        engine.mouse_down(a, Pt(275.0), Pt(200.0), 0, 1),
         "a click lands in the first window"
     );
     assert!(
-        engine.mouse_down(b, 550.0, 400.0, 0, 1),
+        engine.mouse_down(b, Pt(275.0), Pt(200.0), 0, 1),
         "a click lands in the second window"
     );
 }
@@ -8843,14 +9688,26 @@ fn cmd_click_on_a_markdown_link_opens_the_browser() {
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
     let body = "see [site](https://example.com) here\n";
     open_picked(&mut engine, &_host.seat, window, &fs, &["page.md"], body);
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     let start = body.find("site").unwrap() as u32;
     settle_until(&mut engine, "the parse landed the link span", |engine| {
         let (document_id, _) = engine.focused_editor_id();
         documents::OpenDocuments::document_ref(engine.store(), engine.sole_documents(), document_id)
             .is_some_and(|entry| entry.link_range_at(start + 1) == Some(start..start + 4))
     });
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let door = Arc::clone(&opened);
@@ -8900,7 +9757,13 @@ fn cmd_hover_marks_the_link_under_the_pointer() {
         &["link.rs"],
         "let value = other;\n",
     );
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
 
     let document = |engine: &mut HimarkEngine| {
         let (document_id, editor_id) = engine.focused_editor_id();
@@ -8930,7 +9793,13 @@ fn cmd_hover_marks_the_link_under_the_pointer() {
     };
 
     let snapshot = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| -> Vec<u8> {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         let image = surface.snapshot();
         let data = image.encode_png().expect("encoded");
         data
@@ -8966,7 +9835,7 @@ fn cmd_hover_marks_the_link_under_the_pointer() {
     // the event's answer is the arrow — nothing stored, nothing to sync.
     let pointed = engine.mouse_move(window, x + w * 0.5, y + h * 0.5, HIMARK_MOD_COMMAND);
     assert_eq!(pointed.shape, PointerShape::Pointer);
-    let pointed = engine.mouse_move(window, 2.0, 2.0, HIMARK_MOD_COMMAND);
+    let pointed = engine.mouse_move(window, Pt(1.0), Pt(1.0), HIMARK_MOD_COMMAND);
     assert_eq!(
         pointed.shape,
         PointerShape::Default,
@@ -9169,7 +10038,13 @@ fn published_diagnostics_squiggle_the_open_document() {
     // cmd-hover underline once landed invisibly: line-local offsets).
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
     let snapshot = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| -> Vec<u8> {
-        let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(450.0),
+            Pt(350.0),
+            gfx::Density(2.0),
+        );
         // Mask the stats HUD before comparing: its text shows live
         // maxima (fps, slowest draw in the window), so it is chrome
         // outside the tree's determinism — and a draw-time blip must
@@ -9179,12 +10054,12 @@ fn published_diagnostics_squiggle_the_open_document() {
         let mut mask = gfx::Paint::default();
         mask.set_color(gfx::Color::BLACK);
         &surface.canvas().draw_rect(
-            gfx::Rect::from_xywh(
-                900.0 - chrome.right_margin - chrome.width - 2.0,
-                chrome.top - 2.0,
-                chrome.width + 4.0,
-                chrome.height + 4.0,
-            ),
+            SCREEN_2X.rect(gfx::Rect::from_xywh(
+                Pt(450.0) - chrome.right_margin - chrome.width - Pt(1.0),
+                chrome.top - Pt(1.0),
+                chrome.width + Pt(2.0),
+                chrome.height + Pt(2.0),
+            )),
             &mask,
         );
         let image = surface.snapshot();
@@ -9233,7 +10108,7 @@ fn published_diagnostics_squiggle_the_open_document() {
     // The pill stands against the right edge of the pane; its exact
     // left edge depends on the fonts, so the press walks in from the
     // right until the card opens.
-    let pressed_at = (0..40).map(|step| 890.0 - step as f32 * 10.0).find(|x| {
+    let pressed_at = (0..40).map(|step| Pt(445.0 - step as f32 * 5.0)).find(|x| {
         let _ = engine.mouse_down(window, *x, y + h * 0.5, 0, 1);
         let _ = engine.mouse_up(window, *x, y + h * 0.5);
         settle(&mut engine);
@@ -9244,8 +10119,8 @@ fn published_diagnostics_squiggle_the_open_document() {
         let frame = snapshot(&mut engine, &mut surface);
         std::fs::write(path, &frame).expect("the frame written");
     }
-    let _ = engine.mouse_down(window, 450.0, 650.0, 0, 1);
-    let _ = engine.mouse_up(window, 450.0, 650.0);
+    let _ = engine.mouse_down(window, Pt(225.0), Pt(325.0), 0, 1);
+    let _ = engine.mouse_up(window, Pt(225.0), Pt(325.0));
     settle(&mut engine);
     assert_eq!(
         postline(&engine).map(|(_, open)| open),
@@ -9406,8 +10281,8 @@ fn every_mounted_place_answers_inside_the_band_it_was_handed() {
         ),
     ];
 
-    const WIDTH: f32 = 560.0;
-    const FRAME: f32 = 800.0;
+    const WIDTH: Pt = Pt(280.0);
+    const FRAME: Pt = Pt(400.0);
     let mut measured = Vec::new();
     for (name, (place, how)) in places {
         let Some(bridge) = hiahp::arms::mount_place(&mut engine, &place, Some(session.clone()))
@@ -9415,7 +10290,7 @@ fn every_mounted_place_answers_inside_the_band_it_was_handed() {
             panic!("{name}: the place refused to mount");
         };
         let ask = match how {
-            Measured::Open => gfx::Size::new(WIDTH, f32::INFINITY),
+            Measured::Open => gfx::Size::new(WIDTH, Pt::INFINITY),
             Measured::Framed => gfx::Size::new(WIDTH, FRAME),
         };
         assert!(
@@ -9432,7 +10307,7 @@ fn every_mounted_place_answers_inside_the_band_it_was_handed() {
         );
         if let Measured::Framed = how {
             assert!(
-                (size.height - FRAME).abs() < 0.5,
+                (size.height - FRAME).abs() < Pt(0.25),
                 "{name}: a framed sheet fills its frame, answered {size:?}"
             );
         }
@@ -9499,9 +10374,10 @@ fn a_late_files_tree_stands_on_the_followed_file() {
                 tree,
                 imba::event::Event::Paint {
                     canvas: &surface.canvas(),
+                    grid: SCREEN_2X,
                     focused: true,
                 },
-                Some(gfx::Size::new(320.0, 40.0)),
+                Some(gfx::Size::new(Pt(160.0), Pt(20.0))),
                 0.0,
             );
             // The reveal rides the CLOCK road, and the MOUNTED clock is
@@ -9560,7 +10436,13 @@ fn a_hosted_sample_file_diagrams() {
         "the hosted fence births a RENDERED diagram",
         |engine| {
             surface.canvas().clear(gfx::Color::WHITE);
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 900.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(450.0),
+                gfx::Density(2.0),
+            );
             matches!(mermaid_state(engine), Some((true, _)))
         },
     );
@@ -9587,7 +10469,13 @@ fn mermaid_probe(name: &str, source: &str, band: std::ops::Range<usize>) {
     let mut engine = himark_plugins::with_fonts(AppFonts::embedded());
     let window = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 900)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 900.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(450.0),
+        gfx::Density(2.0),
+    );
 
     assert!(
         engine.open_document(window, name, source, true),
@@ -9619,7 +10507,13 @@ fn mermaid_probe(name: &str, source: &str, band: std::ops::Range<usize>) {
         "the fence births a RENDERED diagram inlay",
         |engine| {
             surface.canvas().clear(gfx::Color::WHITE);
-            let _ = engine.draw(window, &surface.canvas(), 900.0, 900.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(450.0),
+                Pt(450.0),
+                gfx::Density(2.0),
+            );
             matches!(mermaid_state(engine), Some((true, _)))
         },
     );
@@ -9640,7 +10534,13 @@ fn engine_resize_shape_meter() {
     assert!(engine.open_document(window, "wide.md", &body, true));
     let mut surface = gfx_raster::raster_tuple((1200, 900)).expect("surface");
     settle_until(&mut engine, "the document shows", |engine| {
-        let _ = engine.draw(window, &surface.canvas(), 1200.0, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(600.0),
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
         engine
             .substring(
                 window,
@@ -9653,10 +10553,16 @@ fn engine_resize_shape_meter() {
     });
 
     for step in 0..8 {
-        let width = 1200.0 - step as f32 * 23.0;
+        let width = Pt(600.0 - step as f32 * 11.5);
         let before = editor::parley_line::shaper(&engine.ui_ctx()).shapes_so_far();
         let started = std::time::Instant::now();
-        let _ = engine.draw(window, &surface.canvas(), width, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            width,
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
         let spent = started.elapsed();
         eprintln!(
             "[engine-resize] width {width:.0}: {spent:?} and {} shapes",
@@ -9749,11 +10655,23 @@ fn canvas_landing_of_large_diffs_spares_the_ui_thread() {
             imba::anim::AnimationClock::from_millis(ms),
         );
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(700.0),
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
     }
     settle_until(&mut engine, "the changed rows listed", |engine| {
         let mut paint = gfx_raster::raster_tuple((1400, 900)).expect("surface");
-        let _ = engine.draw(window, &paint.canvas(), 1400.0, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &paint.canvas(),
+            Pt(700.0),
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
         sole_entity(engine)
             .dock_panel()
             .and_then(|side| {
@@ -9852,7 +10770,13 @@ fn canvas_landing_of_large_diffs_spares_the_ui_thread() {
         // first stands, are the allowed exception, counted below.)
         let frame_born = editor::document::Document::born_on_this_thread();
         let frame = std::time::Instant::now();
-        let _ = engine.draw(window, &surface.canvas(), 1400.0, 900.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(700.0),
+            Pt(450.0),
+            gfx::Density(2.0),
+        );
         let drew = frame.elapsed();
         draws.push(drew);
         let drain = std::time::Instant::now();
@@ -9880,10 +10804,10 @@ fn canvas_landing_of_large_diffs_spares_the_ui_thread() {
     let row_y = changes_row_y(&engine, file0_at);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x_in(1400.0, 90.0),
+        dock_x_in(Pt(700.0), Pt(45.0)),
         row_y,
-        1400.0,
-        900.0
+        Pt(700.0),
+        Pt(450.0)
     ));
     let started = std::time::Instant::now();
     let horizon;
@@ -9905,10 +10829,10 @@ fn canvas_landing_of_large_diffs_spares_the_ui_thread() {
     let row_y = changes_row_y(&engine, monster_at);
     assert!(workbench_shell::test_driver::click(
         &mut engine,
-        dock_x_in(1400.0, 90.0),
+        dock_x_in(Pt(700.0), Pt(45.0)),
         row_y,
-        1400.0,
-        900.0
+        Pt(700.0),
+        Pt(450.0)
     ));
     let picked = std::time::Instant::now();
     let monster_landed;
@@ -10005,14 +10929,14 @@ fn a_bare_engine_mounts_a_scrolled_editor() {
 
     let bridge = himark::mounts::mount_scrolling_editor(&mut app, documents, document)
         .expect("the editor bridge");
-    let size = gfx::Size::new(800.0, 600.0);
+    let size = gfx::Size::new(Pt(400.0), Pt(300.0));
 
     // A click lands focus on the editor; typing then rides the
     // text-input road like any shell delivers it.
     app.dispatch_bridge(
         bridge,
         imba::event::Event::MouseDown {
-            point: gfx::Point::new(200.0, 30.0),
+            point: gfx::Point::new(Pt(100.0), Pt(15.0)),
             button: imba::event::MouseButton::Left,
             mods: imba::event::Modifiers::default(),
             count: 1,
@@ -10023,7 +10947,7 @@ fn a_bare_engine_mounts_a_scrolled_editor() {
     app.dispatch_bridge(
         bridge,
         imba::event::Event::MouseUp {
-            point: gfx::Point::new(200.0, 30.0),
+            point: gfx::Point::new(Pt(100.0), Pt(15.0)),
         },
         Some(size),
         0.0,
@@ -10056,6 +10980,7 @@ fn a_bare_engine_mounts_a_scrolled_editor() {
         bridge,
         imba::event::Event::Paint {
             canvas: &surface.canvas(),
+            grid: SCREEN_2X,
             focused: true,
         },
         Some(size),
@@ -10099,7 +11024,13 @@ fn the_tree_follows_filesystem_changes() {
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
@@ -10125,7 +11056,13 @@ fn the_tree_follows_filesystem_changes() {
 
     let row_y = tree_row_y(&engine, 0);
     assert!(
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0),
+        workbench_shell::test_driver::click(
+            &mut engine,
+            dock_x(Pt(20.0)),
+            row_y,
+            Pt(450.0),
+            Pt(350.0)
+        ),
         "the root row took the click"
     );
     settle_until(&mut engine, "the root listing landed", |engine| {
@@ -10615,7 +11552,13 @@ fn the_tree_follows_filesystem_changes_across_a_host_restart() {
     assert!(engine.perform_command_at(Some(window), "files.tree"));
     settle(&mut engine);
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 900.0, 700.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(450.0),
+        Pt(350.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
     let _ = workbench_shell::test_driver::animate(
         &mut engine,
@@ -10639,7 +11582,13 @@ fn the_tree_follows_filesystem_changes_across_a_host_restart() {
     };
     let row_y = tree_row_y(&engine, 0);
     assert!(
-        workbench_shell::test_driver::click(&mut engine, dock_x(40.0), row_y, 900.0, 700.0),
+        workbench_shell::test_driver::click(
+            &mut engine,
+            dock_x(Pt(20.0)),
+            row_y,
+            Pt(450.0),
+            Pt(350.0)
+        ),
         "the root row took the click"
     );
     settle_until(&mut engine, "the root listing landed", |engine| {
@@ -10674,7 +11623,13 @@ fn a_bare_changed_stream_releases_its_owner_after_a_pause() {
     let a = WindowEngine::open_window(&mut engine);
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let mut draw = |engine: &mut HimarkEngine| {
-        let _ = engine.draw(a, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            a,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
     };
     draw(&mut engine);
     open_demo_wall(&mut engine, a);
@@ -10687,30 +11642,30 @@ fn a_bare_changed_stream_releases_its_owner_after_a_pause() {
         settle(&mut engine);
         draw(&mut engine);
     }
-    let changed = |engine: &mut HimarkEngine, x: f32, dy: f32| {
+    let changed = |engine: &mut HimarkEngine, x: Pt, dy: Pt| {
         engine.scroll_phased_at_time(
             a,
             x,
-            400.0,
-            0.0,
+            Pt(200.0),
+            Pt(0.0),
             dy,
             himark_plugins::scroll_phase(HIMARK_SCROLL_PHASE_CHANGED),
             0.0,
         )
     };
-    let (left, right) = (275.0, 825.0);
+    let (left, right) = (Pt(137.5), Pt(412.5));
 
-    assert!(changed(&mut engine, left, 120.0));
+    assert!(changed(&mut engine, left, Pt(60.0)));
     assert!(engine.flush_scroll(a), "the stream claims the left pane");
     // Mid-stream, the claim holds: the right pane refuses.
-    assert!(changed(&mut engine, right, 40.0));
+    assert!(changed(&mut engine, right, Pt(20.0)));
     assert!(
         !engine.flush_scroll(a),
         "an unbroken stream stays the left pane's"
     );
 
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(changed(&mut engine, right, 40.0));
+    assert!(changed(&mut engine, right, Pt(20.0)));
     assert!(
         engine.flush_scroll(a),
         "after a pause the stream is a new gesture: the right pane scrolls"

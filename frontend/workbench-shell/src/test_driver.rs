@@ -1,14 +1,14 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Point, Size};
+use gfx::{Point, Pt, Size};
 use imba::anim::AnimationClock;
 use imba::event::{Event, Key, Modifiers, MouseButton};
 
 use crate::app::{Himark, WorkbenchShell as _};
 use crate::test_support::TestSupport as _;
 
-pub fn click(app: &mut Himark, x: f32, y: f32, width: f32, height: f32) -> bool {
+pub fn click(app: &mut Himark, x: Pt, y: Pt, width: Pt, height: Pt) -> bool {
     app.dispatch_timed(
         app.sole_window(),
         Event::MouseDown {
@@ -38,21 +38,16 @@ pub fn backspace(app: &mut Himark) -> bool {
     key(app, Key::Backspace, Modifiers::default())
 }
 
-pub fn scroll(app: &mut Himark, delta_y: f32) -> bool {
+pub fn scroll(app: &mut Himark, delta_y: Pt) -> bool {
     let size = app.viewport_size();
     scroll_at(app, size.width * 0.5, size.height * 0.5, delta_y)
 }
 
-pub fn mouse_move(app: &mut Himark, x: f32, y: f32) -> bool {
+pub fn mouse_move(app: &mut Himark, x: Pt, y: Pt) -> bool {
     mouse_move_with_mods(app, x, y, imba::event::Modifiers::default())
 }
 
-pub fn mouse_move_with_mods(
-    app: &mut Himark,
-    x: f32,
-    y: f32,
-    mods: imba::event::Modifiers,
-) -> bool {
+pub fn mouse_move_with_mods(app: &mut Himark, x: Pt, y: Pt, mods: imba::event::Modifiers) -> bool {
     let size = app.viewport_size();
     app.dispatch(
         app.sole_window(),
@@ -64,7 +59,7 @@ pub fn mouse_move_with_mods(
     )
 }
 
-pub fn scroll_at(app: &mut Himark, x: f32, y: f32, delta_y: f32) -> bool {
+pub fn scroll_at(app: &mut Himark, x: Pt, y: Pt, delta_y: Pt) -> bool {
     let gesture = imba::event::ScrollGesture::default();
     scroll_with(app, &gesture, x, y, delta_y)
 }
@@ -74,15 +69,15 @@ pub fn scroll_at(app: &mut Himark, x: f32, y: f32, delta_y: f32) -> bool {
 pub fn scroll_with(
     app: &mut Himark,
     gesture: &imba::event::ScrollGesture,
-    x: f32,
-    y: f32,
-    delta_y: f32,
+    x: Pt,
+    y: Pt,
+    delta_y: Pt,
 ) -> bool {
     let size = app.viewport_size();
     app.dispatch_timed(
         app.sole_window(),
         Event::Scroll {
-            delta_x: 0.0,
+            delta_x: Pt::ZERO,
             point: Point::new(x, y),
             delta_y,
             gesture,
@@ -93,7 +88,7 @@ pub fn scroll_with(
 }
 
 /// A horizontal scroll of one fresh gesture at a point.
-pub fn pan_at(app: &mut Himark, x: f32, y: f32, delta_x: f32) -> bool {
+pub fn pan_at(app: &mut Himark, x: Pt, y: Pt, delta_x: Pt) -> bool {
     let gesture = imba::event::ScrollGesture::default();
     let size = app.viewport_size();
     app.dispatch_timed(
@@ -101,7 +96,7 @@ pub fn pan_at(app: &mut Himark, x: f32, y: f32, delta_x: f32) -> bool {
         Event::Scroll {
             delta_x,
             point: Point::new(x, y),
-            delta_y: 0.0,
+            delta_y: Pt::ZERO,
             gesture: &gesture,
         },
         size,
@@ -109,7 +104,7 @@ pub fn pan_at(app: &mut Himark, x: f32, y: f32, delta_x: f32) -> bool {
     )
 }
 
-pub fn drag(app: &mut Himark, x: f32, y: f32) -> bool {
+pub fn drag(app: &mut Himark, x: Pt, y: Pt) -> bool {
     let size = app.viewport_size();
     app.dispatch_timed(
         app.sole_window(),
@@ -122,7 +117,7 @@ pub fn drag(app: &mut Himark, x: f32, y: f32) -> bool {
     )
 }
 
-pub fn mouse_up(app: &mut Himark, x: f32, y: f32) -> bool {
+pub fn mouse_up(app: &mut Himark, x: Pt, y: Pt) -> bool {
     let size = app.viewport_size();
     app.dispatch_timed(
         app.sole_window(),

@@ -6,7 +6,7 @@ use crate::theme::{StyleId, TextAttributes};
 
 use std::{ops::Range, sync::Arc};
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena, constraints::Constraints, dyn_view::DynCommand, store::Store, ui::UiCtx, Thunk,
     View,
@@ -410,7 +410,8 @@ impl BlockStyle {
                 StyleId::Indent(level) => {
                     let entry = styles.attributes(StyleId::Indent(0));
                     if let Some(inset) = entry.inset {
-                        merged.inset = Some(merged.inset.unwrap_or(0.0) + inset * f32::from(level));
+                        merged.inset =
+                            Some(merged.inset.unwrap_or(Pt::ZERO) + inset * f32::from(level));
                     }
                 }
                 id => merged.merge(styles.attributes(id)),
@@ -571,8 +572,8 @@ pub(crate) enum InlayAlignment {
 #[derive(Clone, Copy)]
 pub(crate) struct InlayPlaceholder {
     pub(crate) byte: u32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+    pub(crate) width: Pt,
+    pub(crate) height: Pt,
     pub(crate) align: InlayAlignment,
 }
 
@@ -939,13 +940,13 @@ impl InlayKey {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(crate) struct InlayMetrics {
-    pub(crate) above_height: f32,
+    pub(crate) above_height: Pt,
 
     /// The part of `above_height` that the before-cards take.
-    pub(crate) before_height: f32,
-    pub(crate) under_height: f32,
-    pub(crate) inline_height: f32,
-    pub(crate) instead_height: f32,
+    pub(crate) before_height: Pt,
+    pub(crate) under_height: Pt,
+    pub(crate) inline_height: Pt,
+    pub(crate) instead_height: Pt,
 
     pub(crate) instead_covered: bool,
 }
@@ -1298,7 +1299,7 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
 /// 2026-09-20).
 #[derive(Clone, Copy)]
 pub struct InlayMeasure<'a> {
-    pub width: f32,
+    pub width: Pt,
     pub store: &'a imba::store::Store,
     pub ui: &'a UiCtx,
 }
@@ -1357,7 +1358,7 @@ fn classify_line_marks<'a, 'm>(
         let mut metrics = InlayMetrics::default();
         let constraints = measure.map(|measure| Constraints {
             min: Size::default(),
-            max: Size::new(measure.width.max(1.0), f32::MAX),
+            max: Size::new(measure.width.max(Pt(0.5)), Pt::MAX),
         });
         inline.clear();
         hidden.clear();
@@ -1411,13 +1412,14 @@ fn classify_line_marks<'a, 'm>(
                         InlayMode::Left
                         | InlayMode::Right
                         | InlayMode::Instead(InsteadKind::Inline) => {
-                            metrics.inline_height = metrics.inline_height.max(size.height.max(0.0));
+                            metrics.inline_height =
+                                metrics.inline_height.max(size.height.max(Pt::ZERO));
                         }
-                        InlayMode::Under => metrics.under_height += size.height.max(0.0),
-                        InlayMode::Above => metrics.add_above(inlay, size.height.max(0.0)),
+                        InlayMode::Under => metrics.under_height += size.height.max(Pt::ZERO),
+                        InlayMode::Above => metrics.add_above(inlay, size.height.max(Pt::ZERO)),
                         InlayMode::Instead(InsteadKind::FullLine) => {
                             metrics.instead_height =
-                                metrics.instead_height.max(size.height.max(0.0));
+                                metrics.instead_height.max(size.height.max(Pt::ZERO));
                         }
                     }
                 }
@@ -1509,7 +1511,7 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
         let range = range.clone();
         let constraints = Constraints {
             min: Size::default(),
-            max: Size::new(measure.width.max(1.0), f32::MAX),
+            max: Size::new(measure.width.max(Pt(0.5)), Pt::MAX),
         };
         let mut metrics = InlayMetrics::default();
         for interval in hits {
@@ -1529,12 +1531,12 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
             );
             match interval.inlay.mode {
                 InlayMode::Left | InlayMode::Right | InlayMode::Instead(InsteadKind::Inline) => {
-                    metrics.inline_height = metrics.inline_height.max(size.height.max(0.0));
+                    metrics.inline_height = metrics.inline_height.max(size.height.max(Pt::ZERO));
                 }
-                InlayMode::Under => metrics.under_height += size.height.max(0.0),
-                InlayMode::Above => metrics.add_above(interval.inlay, size.height.max(0.0)),
+                InlayMode::Under => metrics.under_height += size.height.max(Pt::ZERO),
+                InlayMode::Above => metrics.add_above(interval.inlay, size.height.max(Pt::ZERO)),
                 InlayMode::Instead(InsteadKind::FullLine) => {
-                    metrics.instead_height = metrics.instead_height.max(size.height.max(0.0));
+                    metrics.instead_height = metrics.instead_height.max(size.height.max(Pt::ZERO));
                 }
             }
         }
@@ -1551,7 +1553,7 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
         }
         let constraints = Constraints {
             min: Size::default(),
-            max: Size::new(measure.width.max(1.0), f32::MAX),
+            max: Size::new(measure.width.max(Pt(0.5)), Pt::MAX),
         };
         let mut placeholders = Vec::new();
         for interval in self.all_inlays_in(range.clone()) {
@@ -1568,8 +1570,8 @@ impl<'e, 'a> OverlaidMarkup<'e, 'a> {
             let size = interval.inlay.size(measure.store, measure.ui, constraints);
             placeholders.push(InlayPlaceholder {
                 byte,
-                width: size.width.max(0.0),
-                height: size.height.max(0.0),
+                width: size.width.max(Pt::ZERO),
+                height: size.height.max(Pt::ZERO),
                 align: match interval.inlay.mode {
                     InlayMode::Instead(InsteadKind::Inline) => InlayAlignment::Top,
                     _ => InlayAlignment::Middle,
@@ -2256,28 +2258,32 @@ impl Markup {
 }
 
 impl InlayMetrics {
-    fn add_above(&mut self, inlay: &Inlay, height: f32) {
+    fn add_above(&mut self, inlay: &Inlay, height: Pt) {
         self.above_height += height;
         self.before_height += inlay
             .view_as::<crate::before_inlay::BeforeInlay>()
-            .map_or(0.0, |_| height);
+            .map_or(Pt::ZERO, |_| height);
     }
 
     pub(crate) fn has_instead(self) -> bool {
-        self.instead_height > 0.0 || self.instead_covered
+        self.instead_height > Pt::ZERO || self.instead_covered
     }
 
-    pub(crate) fn content_height(self, text_height: f32) -> f32 {
-        let text_height = if self.has_instead() { 0.0 } else { text_height };
+    pub(crate) fn content_height(self, text_height: Pt) -> Pt {
+        let text_height = if self.has_instead() {
+            Pt::ZERO
+        } else {
+            text_height
+        };
         text_height.max(self.inline_height).max(self.instead_height)
     }
 
-    pub(crate) fn total_height(self, text_height: f32) -> f32 {
+    pub(crate) fn total_height(self, text_height: Pt) -> Pt {
         self.above_height + self.content_height(text_height) + self.under_height
     }
 
-    pub(crate) fn content_height_from_total(self, total_height: f32) -> f32 {
-        (total_height - self.above_height - self.under_height).max(0.0)
+    pub(crate) fn content_height_from_total(self, total_height: Pt) -> Pt {
+        (total_height - self.above_height - self.under_height).max(Pt::ZERO)
     }
 }
 
@@ -2449,7 +2455,7 @@ pub(crate) fn inlay_anchor_byte(mode: InlayMode, interval: &Range<u32>) -> u32 {
 pub(crate) fn instead_constraints(mode: InlayMode, constraints: Constraints) -> Constraints {
     match mode {
         InlayMode::Instead(InsteadKind::FullLine) => Constraints {
-            min: Size::new(constraints.max.width, 0.0),
+            min: Size::new(constraints.max.width, Pt::ZERO),
             max: constraints.max,
         },
         _ => constraints,

@@ -14,8 +14,16 @@ use crate::{
     thunk_ext::ThunkExt,
     Thunk, View, Widget,
 };
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use std::cell::{Cell, RefCell};
+
+/// The grid of a paint that checks no pixels: one pixel per point, at the origin.
+fn unit_grid() -> gfx::Grid {
+    gfx::Grid {
+        density: gfx::Density(1.0),
+        origin: Point::new(Pt::ZERO, Pt::ZERO),
+    }
+}
 
 fn perform_into<V: View>(
     view: &mut V,
@@ -35,7 +43,7 @@ enum Command {
 
     Probe(&'static str, bool),
     Fallback,
-    Viewport { top: f32, bottom: f32 },
+    Viewport { top: Pt, bottom: Pt },
 }
 
 struct HitBox {
@@ -44,7 +52,7 @@ struct HitBox {
 }
 
 impl HitBox {
-    fn new(name: &'static str, width: f32, height: f32) -> Self {
+    fn new(name: &'static str, width: Pt, height: Pt) -> Self {
         Self {
             name,
             size: Size::new(width, height),
@@ -82,16 +90,24 @@ impl Widget<'_, Command> for HitBox {
 #[test]
 fn container_routes_mouse_to_topmost_child_in_local_coordinates() {
     let arena = Arena::default();
-    let mut widget = container(&arena, Size::new(100.0, 100.0));
-    widget.place(0.0, 0.0, crate::eager(HitBox::new("bottom", 80.0, 80.0)));
-    widget.place(10.0, 12.0, crate::eager(HitBox::new("top", 40.0, 40.0)));
+    let mut widget = container(&arena, Size::new(Pt(100.0), Pt(100.0)));
+    widget.place(
+        Pt(0.0),
+        Pt(0.0),
+        crate::eager(HitBox::new("bottom", Pt(80.0), Pt(80.0))),
+    );
+    widget.place(
+        Pt(10.0),
+        Pt(12.0),
+        crate::eager(HitBox::new("top", Pt(40.0), Pt(40.0))),
+    );
     let widget = widget
         .event(|_, _, _| EventResult::command(Command::Fallback))
         .realize(&arena, root_viewport());
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(18.0, 22.0),
+        point: Point::new(Pt(18.0), Pt(22.0)),
         button: MouseButton::Left,
         count: 1,
     };
@@ -100,23 +116,27 @@ fn container_routes_mouse_to_topmost_child_in_local_coordinates() {
 
     assert_eq!(
         result_command(result),
-        Command::Hit("top", Point::new(8.0, 10.0))
+        Command::Hit("top", Point::new(Pt(8.0), Pt(10.0)))
     );
-    assert_event_point(event, Point::new(18.0, 22.0));
+    assert_event_point(event, Point::new(Pt(18.0), Pt(22.0)));
 }
 
 #[test]
 fn container_falls_back_when_no_child_handles_event() {
     let arena = Arena::default();
-    let mut widget = container(&arena, Size::new(100.0, 100.0));
-    widget.place(10.0, 10.0, crate::eager(HitBox::new("child", 20.0, 20.0)));
+    let mut widget = container(&arena, Size::new(Pt(100.0), Pt(100.0)));
+    widget.place(
+        Pt(10.0),
+        Pt(10.0),
+        crate::eager(HitBox::new("child", Pt(20.0), Pt(20.0))),
+    );
     let widget = widget
         .event(|_, _, _| EventResult::command(Command::Fallback))
         .realize(&arena, root_viewport());
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(90.0, 90.0),
+        point: Point::new(Pt(90.0), Pt(90.0)),
         button: MouseButton::Left,
         count: 1,
     };
@@ -125,15 +145,23 @@ fn container_falls_back_when_no_child_handles_event() {
         result_command(widget.handle_event(&arena, &event, root_viewport())),
         Command::Fallback
     );
-    assert_event_point(event, Point::new(90.0, 90.0));
+    assert_event_point(event, Point::new(Pt(90.0), Pt(90.0)));
 }
 
 #[test]
 fn hit_test_hits_the_topmost_child_and_misses_the_covered_one() {
     let arena = Arena::default();
-    let mut widget = container(&arena, Size::new(100.0, 100.0));
-    widget.place(0.0, 0.0, crate::eager(HitBox::new("bottom", 80.0, 80.0)));
-    widget.place(10.0, 12.0, crate::eager(HitBox::new("top", 40.0, 40.0)));
+    let mut widget = container(&arena, Size::new(Pt(100.0), Pt(100.0)));
+    widget.place(
+        Pt(0.0),
+        Pt(0.0),
+        crate::eager(HitBox::new("bottom", Pt(80.0), Pt(80.0))),
+    );
+    widget.place(
+        Pt(10.0),
+        Pt(12.0),
+        crate::eager(HitBox::new("top", Pt(40.0), Pt(40.0))),
+    );
     let widget = widget.realize(&arena, root_viewport());
 
     // Topmost first — the DISPATCH is the probe: the top child's
@@ -141,7 +169,7 @@ fn hit_test_hits_the_topmost_child_and_misses_the_covered_one() {
     let result = widget.handle_event(
         &arena,
         &Event::HitTest {
-            point: Point::new(18.0, 22.0),
+            point: Point::new(Pt(18.0), Pt(22.0)),
             miss: false,
             mods: Default::default(),
         },
@@ -155,7 +183,7 @@ fn hit_test_hits_the_topmost_child_and_misses_the_covered_one() {
     let result = widget.handle_event(
         &arena,
         &Event::HitTest {
-            point: Point::new(18.0, 22.0),
+            point: Point::new(Pt(18.0), Pt(22.0)),
             miss: true,
             mods: Default::default(),
         },
@@ -172,7 +200,7 @@ fn hit_test_hits_the_topmost_child_and_misses_the_covered_one() {
     let result = widget.handle_event(
         &arena,
         &Event::HitTest {
-            point: Point::new(95.0, 95.0),
+            point: Point::new(Pt(95.0), Pt(95.0)),
             miss: false,
             mods: Default::default(),
         },
@@ -260,7 +288,7 @@ impl Widget<'_, ContentCommand> for FixedWidget {
 #[test]
 fn scroll_view_clamps_wheel_commands_to_content_bounds() {
     let view = ScrollView::new(FixedContent {
-        size: Size::new(100.0, 500.0),
+        size: Size::new(Pt(100.0), Pt(500.0)),
     });
     let arena = Arena::default();
     let store = Store::new();
@@ -268,25 +296,25 @@ fn scroll_view_clamps_wheel_commands_to_content_bounds() {
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 120.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(120.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(120.0)));
 
     let gesture = crate::event::ScrollGesture::default();
 
     let event = Event::Scroll {
-        delta_x: 0.0,
-        point: Point::new(50.0, 60.0),
-        delta_y: 1_000.0,
+        delta_x: Pt(0.0),
+        point: Point::new(Pt(50.0), Pt(60.0)),
+        delta_y: Pt(1000.0),
         gesture: &gesture,
     };
 
     match widget
-        .handle_event(&arena, &event, Rect::from_wh(100.0, 120.0))
+        .handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(120.0)))
         .into_command()
     {
         Some(ScrollCommand::SetScrollY(scroll_y)) => {
-            assert_eq!(scroll_y, 380.0);
+            assert_eq!(scroll_y, Pt(380.0));
         }
         _ => panic!("scroll should produce a clamped SetScrollY command"),
     }
@@ -297,17 +325,19 @@ fn a_partially_scrolled_painter_keeps_its_true_box() {
     use std::cell::Cell;
     let seen: std::rc::Rc<Cell<Option<Rect>>> = std::rc::Rc::default();
     let arena = Arena::default();
-    let thunk = crate::leaf::leaf::<u32>(100.0, 40.0).paint_instead({
+    let thunk = crate::leaf::leaf::<u32>(Pt(100.0), Pt(40.0)).paint_instead({
         let seen = std::rc::Rc::clone(&seen);
-        move |_arena, _canvas, rect| seen.set(Some(rect))
+        move |_arena, _canvas, _grid, rect| seen.set(Some(rect))
     });
-    let widget = crate::ThunkBox::new(&arena, thunk).realize(&arena, Rect::from_wh(100.0, 40.0));
+    let widget =
+        crate::ThunkBox::new(&arena, thunk).realize(&arena, Rect::from_wh(Pt(100.0), Pt(40.0)));
     let mut surface = gfx_raster::raster_tuple((100, 40)).expect("surface");
 
-    let band = Rect::from_ltrb(0.0, 25.0, 100.0, 40.0);
+    let band = Rect::from_ltrb(Pt(0.0), Pt(25.0), Pt(100.0), Pt(40.0));
     let _ = widget.handle_event(
         &arena,
         &Event::Paint {
+            grid: unit_grid(),
             canvas: &surface.canvas(),
             focused: true,
         },
@@ -315,7 +345,7 @@ fn a_partially_scrolled_painter_keeps_its_true_box() {
     );
     assert_eq!(
         seen.get(),
-        Some(Rect::from_wh(100.0, 40.0)),
+        Some(Rect::from_wh(Pt(100.0), Pt(40.0))),
         "the painter's rect is the widget box, whatever the band"
     );
 }
@@ -325,16 +355,16 @@ struct PanContent {
 }
 struct PanWidget {
     surface: crate::event::ScrollSurfaceId,
-    height: f32,
+    height: Pt,
 }
 impl View for PanContent {
-    type Command = f32;
+    type Command = Pt;
     fn perform(
         &mut self,
         _store: &mut Store,
         _ui: &crate::ui::UiCtx,
-        _command: f32,
-        _fx: &mut crate::effect::Effects<'_, f32>,
+        _command: Pt,
+        _fx: &mut crate::effect::Effects<'_, Pt>,
     ) {
     }
     fn display<'a>(
@@ -342,20 +372,20 @@ impl View for PanContent {
         _arena: &'a Arena,
         _store: &'a Store,
         _ui: &'a crate::ui::UiCtx,
-    ) -> impl crate::layout::Layout<'a, f32> + crate::layout::LayoutValue + 'a {
+    ) -> impl crate::layout::Layout<'a, Pt> + crate::layout::LayoutValue + 'a {
         crate::layout::fixed({
             crate::eager(PanWidget {
                 surface: self.surface,
-                height: 500.0,
+                height: Pt(500.0),
             })
         })
     }
 }
-impl Widget<'_, f32> for PanWidget {
+impl Widget<'_, Pt> for PanWidget {
     fn size(&self) -> Size {
-        Size::new(100.0, self.height)
+        Size::new(Pt(100.0), self.height)
     }
-    fn handle_event(&self, _arena: &Arena, event: &Event<'_>, _viewport: Rect) -> EventResult<f32> {
+    fn handle_event(&self, _arena: &Arena, event: &Event<'_>, _viewport: Rect) -> EventResult<Pt> {
         match event {
             Event::Scroll {
                 delta_x,
@@ -380,25 +410,25 @@ impl Widget<'_, f32> for PanWidget {
 fn scrolled(
     view: &ScrollView<PanContent>,
     gesture: &crate::event::ScrollGesture,
-    delta_x: f32,
-    delta_y: f32,
-) -> EventResult<ScrollCommand<f32>> {
+    delta_x: Pt,
+    delta_y: Pt,
+) -> EventResult<ScrollCommand<Pt>> {
     let arena = Arena::default();
     let store = Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 120.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(120.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(120.0)));
     let event = Event::Scroll {
-        point: Point::new(50.0, 60.0),
+        point: Point::new(Pt(50.0), Pt(60.0)),
         delta_x,
         delta_y,
         gesture,
     };
-    widget.handle_event(&arena, &event, Rect::from_wh(100.0, 120.0))
+    widget.handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(120.0)))
 }
 
 #[test]
@@ -407,19 +437,19 @@ fn an_exhausted_owner_eats_the_gesture() {
         surface: crate::event::ScrollSurfaceId::mint(),
     });
     let gesture = crate::event::ScrollGesture::default();
-    match scrolled(&view, &gesture, 0.0, 1_000.0).into_command() {
-        Some(ScrollCommand::SetScrollY(y)) => assert_eq!(y, 380.0),
+    match scrolled(&view, &gesture, Pt(0.0), Pt(1000.0)).into_command() {
+        Some(ScrollCommand::SetScrollY(y)) => assert_eq!(y, Pt(380.0)),
         _ => panic!("the view claims and scrolls"),
     }
-    view.set_scroll_y(380.0);
+    view.set_scroll_y(Pt(380.0));
 
-    match scrolled(&view, &gesture, 0.0, 100.0).into_handled() {
+    match scrolled(&view, &gesture, Pt(0.0), Pt(100.0)).into_handled() {
         Some(handled_) if handled_.commands.is_empty() => {}
         _ => panic!("an exhausted owner eats, never hands off"),
     }
 
     let fresh = crate::event::ScrollGesture::default();
-    match scrolled(&view, &fresh, 0.0, 100.0).into_handled() {
+    match scrolled(&view, &fresh, Pt(0.0), Pt(100.0)).into_handled() {
         Some(handled_) if handled_.commands.is_empty() => {}
         _ => panic!("re-captured and eaten"),
     }
@@ -431,19 +461,19 @@ fn a_claiming_content_owns_the_whole_gesture() {
         surface: crate::event::ScrollSurfaceId::mint(),
     });
     let gesture = crate::event::ScrollGesture::default();
-    match scrolled(&view, &gesture, 24.0, 4.0).into_command() {
-        Some(ScrollCommand::Content(delta)) => assert_eq!(delta, 24.0),
+    match scrolled(&view, &gesture, Pt(24.0), Pt(4.0)).into_command() {
+        Some(ScrollCommand::Content(delta)) => assert_eq!(delta, Pt(24.0)),
         _ => panic!("the x-dominant start belongs to the pan content"),
     }
 
-    match scrolled(&view, &gesture, 2.0, 60.0).into_command() {
+    match scrolled(&view, &gesture, Pt(2.0), Pt(60.0)).into_command() {
         Some(ScrollCommand::Content(_)) => {}
         _ => panic!("the owner keeps the gesture"),
     }
 
     let fresh = crate::event::ScrollGesture::default();
-    match scrolled(&view, &fresh, 0.0, 40.0).into_command() {
-        Some(ScrollCommand::SetScrollY(y)) => assert_eq!(y, 40.0),
+    match scrolled(&view, &fresh, Pt(0.0), Pt(40.0)).into_command() {
+        Some(ScrollCommand::SetScrollY(y)) => assert_eq!(y, Pt(40.0)),
         _ => panic!("a declined gesture is the view's"),
     }
 }
@@ -452,13 +482,13 @@ fn a_claiming_content_owns_the_whole_gesture() {
 fn a_fitted_view_never_claims() {
     struct Short;
     impl View for Short {
-        type Command = f32;
+        type Command = Pt;
         fn perform(
             &mut self,
             _store: &mut Store,
             _ui: &crate::ui::UiCtx,
-            _command: f32,
-            _fx: &mut crate::effect::Effects<'_, f32>,
+            _command: Pt,
+            _fx: &mut crate::effect::Effects<'_, Pt>,
         ) {
         }
         fn display<'a>(
@@ -466,8 +496,8 @@ fn a_fitted_view_never_claims() {
             _arena: &'a Arena,
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
-        ) -> impl crate::layout::Layout<'a, f32> + crate::layout::LayoutValue + 'a {
-            crate::layout::fixed(crate::leaf::leaf(100.0, 50.0))
+        ) -> impl crate::layout::Layout<'a, Pt> + crate::layout::LayoutValue + 'a {
+            crate::layout::fixed(crate::leaf::leaf(Pt(100.0), Pt(50.0)))
         }
     }
     let view = ScrollView::new(Short);
@@ -477,17 +507,17 @@ fn a_fitted_view_never_claims() {
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 120.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(120.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(120.0)));
     let gesture = crate::event::ScrollGesture::default();
     let event = Event::Scroll {
-        point: Point::new(50.0, 60.0),
-        delta_x: 0.0,
-        delta_y: 40.0,
+        point: Point::new(Pt(50.0), Pt(60.0)),
+        delta_x: Pt(0.0),
+        delta_y: Pt(40.0),
         gesture: &gesture,
     };
-    match widget.handle_event(&arena, &event, Rect::from_wh(100.0, 120.0)) {
+    match widget.handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(120.0))) {
         EventResult::Ignored => {}
         _ => panic!("nothing to scroll, nothing claimed"),
     }
@@ -500,36 +530,41 @@ fn a_fitted_view_never_claims() {
 #[test]
 fn scroll_view_translates_mouse_coordinates_into_scrolled_content_space() {
     let mut view = ScrollView::new(FixedContent {
-        size: Size::new(100.0, 500.0),
+        size: Size::new(Pt(100.0), Pt(500.0)),
     });
     let mut store = Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
-    perform_into(&mut view, &mut store, &ui, ScrollCommand::SetScrollY(75.0));
+    perform_into(
+        &mut view,
+        &mut store,
+        &ui,
+        ScrollCommand::SetScrollY(Pt(75.0)),
+    );
     let arena = Arena::default();
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 120.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(120.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 120.0));
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(120.0)));
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(20.0, 10.0),
+        point: Point::new(Pt(20.0), Pt(10.0)),
         button: MouseButton::Left,
         count: 1,
     };
 
     match widget
-        .handle_event(&arena, &event, Rect::from_wh(100.0, 120.0))
+        .handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(120.0)))
         .into_command()
     {
         Some(ScrollCommand::Content(ContentCommand::Click(point))) => {
-            assert_eq!(point, Point::new(20.0, 85.0));
+            assert_eq!(point, Point::new(Pt(20.0), Pt(85.0)));
         }
         _ => panic!("mouse down should be delivered to content"),
     }
-    assert_event_point(event, Point::new(20.0, 10.0));
+    assert_event_point(event, Point::new(Pt(20.0), Pt(10.0)));
 }
 
 #[test]
@@ -538,15 +573,16 @@ fn paint_modifiers_control_paint_order() {
     let log = RefCell::new(Vec::new());
     let mut surface = gfx_raster::raster_tuple((8, 8)).expect("raster surface");
     let event = Event::Paint {
+        grid: unit_grid(),
         focused: true,
         canvas: &surface.canvas(),
     };
     let widget = crate::eager(PaintTrace { log: &log })
-        .paint_below(|_, _, _| log.borrow_mut().push("below"))
-        .paint_above(|_, _, _| log.borrow_mut().push("above"))
-        .realize(&arena, Rect::from_wh(8.0, 8.0));
+        .paint_below(|_, _, _, _| log.borrow_mut().push("below"))
+        .paint_above(|_, _, _, _| log.borrow_mut().push("above"))
+        .realize(&arena, Rect::from_wh(Pt(8.0), Pt(8.0)));
 
-    widget.handle_event(&arena, &event, Rect::from_wh(8.0, 8.0));
+    widget.handle_event(&arena, &event, Rect::from_wh(Pt(8.0), Pt(8.0)));
 
     assert_eq!(log.borrow().as_slice(), ["below", "inner", "above"]);
 }
@@ -557,16 +593,17 @@ fn paint_instead_replaces_inner_paint() {
     let log = RefCell::new(Vec::new());
     let mut surface = gfx_raster::raster_tuple((8, 8)).expect("raster surface");
     let event = Event::Paint {
+        grid: unit_grid(),
         focused: true,
         canvas: &surface.canvas(),
     };
     let widget = crate::eager(PaintTrace { log: &log })
-        .paint_instead(|_, _, _| {
+        .paint_instead(|_, _, _, _| {
             log.borrow_mut().push("instead");
         })
-        .realize(&arena, Rect::from_wh(8.0, 8.0));
+        .realize(&arena, Rect::from_wh(Pt(8.0), Pt(8.0)));
 
-    widget.handle_event(&arena, &event, Rect::from_wh(8.0, 8.0));
+    widget.handle_event(&arena, &event, Rect::from_wh(Pt(8.0), Pt(8.0)));
 
     assert_eq!(log.borrow().as_slice(), ["instead"]);
 }
@@ -575,31 +612,38 @@ fn paint_instead_replaces_inner_paint() {
 fn lazy_defers_layout_until_event_viewport_is_known() {
     let arena = Arena::default();
     let layout_calls = Cell::new(0);
-    let widget = lazy(Size::new(40.0, 80.0), |viewport| {
+    let widget = lazy(Size::new(Pt(40.0), Pt(80.0)), |viewport| {
         layout_calls.set(layout_calls.get() + 1);
         crate::eager(ViewportTrace { viewport })
     });
 
-    assert_eq!(widget.size(), Size::new(40.0, 80.0));
+    assert_eq!(widget.size(), Size::new(Pt(40.0), Pt(80.0)));
     assert_eq!(layout_calls.get(), 0);
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(3.0, 4.0),
+        point: Point::new(Pt(3.0), Pt(4.0)),
         button: MouseButton::Left,
         count: 1,
     };
 
-    let widget = widget.realize(&arena, Rect::from_xywh(0.0, 17.0, 40.0, 25.0));
+    let widget = widget.realize(
+        &arena,
+        Rect::from_xywh(Pt(0.0), Pt(17.0), Pt(40.0), Pt(25.0)),
+    );
     assert_eq!(layout_calls.get(), 1);
-    let result = widget.handle_event(&arena, &event, Rect::from_xywh(0.0, 17.0, 40.0, 25.0));
+    let result = widget.handle_event(
+        &arena,
+        &event,
+        Rect::from_xywh(Pt(0.0), Pt(17.0), Pt(40.0), Pt(25.0)),
+    );
 
     assert_eq!(layout_calls.get(), 1);
     assert_eq!(
         result_command(result),
         Command::Viewport {
-            top: 17.0,
-            bottom: 42.0,
+            top: Pt(17.0),
+            bottom: Pt(42.0),
         }
     );
 }
@@ -610,7 +654,7 @@ struct PaintTrace<'a> {
 
 impl Widget<'_, ()> for PaintTrace<'_> {
     fn size(&self) -> Size {
-        Size::new(8.0, 8.0)
+        Size::new(Pt(8.0), Pt(8.0))
     }
 
     fn handle_event(&self, _arena: &Arena, event: &Event<'_>, _viewport: Rect) -> EventResult<()> {
@@ -663,7 +707,7 @@ fn assert_event_point(event: Event<'_>, expected: Point) {
 }
 
 fn root_viewport() -> Rect {
-    Rect::from_wh(100.0, 100.0)
+    Rect::from_wh(Pt(100.0), Pt(100.0))
 }
 
 #[test]
@@ -710,7 +754,7 @@ fn boxed_dyn_view_routes_commands_back_to_the_typed_view() {
         ) -> impl crate::layout::Layout<'a, Self::Command> + crate::layout::LayoutValue + 'a
         {
             crate::layout::fixed({
-                leaf(10.0, 10.0).event(|_, event, _| match event {
+                leaf(Pt(10.0), Pt(10.0)).event(|_, event, _| match event {
                     Event::MouseDown { .. } => EventResult::command(CounterCommand::Add(2)),
                     _ => EventResult::Ignored,
                 })
@@ -730,17 +774,17 @@ fn boxed_dyn_view_routes_commands_back_to_the_typed_view() {
         let widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(10.0, 10.0)),
+            Constraints::tight(Size::new(Pt(10.0), Pt(10.0))),
         )
-        .realize(&arena, Rect::from_wh(10.0, 10.0));
+        .realize(&arena, Rect::from_wh(Pt(10.0), Pt(10.0)));
         let event = Event::MouseDown {
             mods: Default::default(),
-            point: Point::new(5.0, 5.0),
+            point: Point::new(Pt(5.0), Pt(5.0)),
             button: MouseButton::Left,
             count: 1,
         };
         match widget
-            .handle_event(&arena, &event, Rect::from_wh(10.0, 10.0))
+            .handle_event(&arena, &event, Rect::from_wh(Pt(10.0), Pt(10.0)))
             .into_command()
         {
             Some(command) => command,
@@ -757,10 +801,10 @@ fn boxed_dyn_view_routes_commands_back_to_the_typed_view() {
 fn split_view_routes_clicks_to_the_pane_under_the_point() {
     let view = SplitView::row(
         FixedContent {
-            size: Size::new(100.0, 100.0),
+            size: Size::new(Pt(100.0), Pt(100.0)),
         },
         FixedContent {
-            size: Size::new(100.0, 100.0),
+            size: Size::new(Pt(100.0), Pt(100.0)),
         },
     );
     let arena = Arena::default();
@@ -769,23 +813,23 @@ fn split_view_routes_clicks_to_the_pane_under_the_point() {
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(200.0, 100.0)),
+        Constraints::tight(Size::new(Pt(200.0), Pt(100.0))),
     )
-    .realize(&arena, Rect::from_wh(200.0, 100.0));
+    .realize(&arena, Rect::from_wh(Pt(200.0), Pt(100.0)));
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(30.0, 40.0),
+        point: Point::new(Pt(30.0), Pt(40.0)),
         button: MouseButton::Left,
         count: 1,
     };
     match widget
-        .handle_event(&arena, &event, Rect::from_wh(200.0, 100.0))
+        .handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(100.0)))
         .into_command()
     {
         Some(SplitCommand::Focus(Pane::First, Some(command))) => match *command {
             SplitCommand::First(ContentCommand::Click(point)) => {
-                assert_eq!(point, Point::new(30.0, 40.0));
+                assert_eq!(point, Point::new(Pt(30.0), Pt(40.0)));
             }
             _ => panic!("the click's command should target the first pane"),
         },
@@ -794,19 +838,19 @@ fn split_view_routes_clicks_to_the_pane_under_the_point() {
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(130.0, 40.0),
+        point: Point::new(Pt(130.0), Pt(40.0)),
         button: MouseButton::Left,
         count: 1,
     };
     match widget
-        .handle_event(&arena, &event, Rect::from_wh(200.0, 100.0))
+        .handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(100.0)))
         .into_command()
     {
         Some(SplitCommand::Focus(Pane::Second, Some(command))) => match *command {
             SplitCommand::Second(ContentCommand::Click(point)) => {
                 assert_eq!(
                     point,
-                    Point::new(30.0, 40.0),
+                    Point::new(Pt(30.0), Pt(40.0)),
                     "the second pane sees local coordinates"
                 );
             }
@@ -820,10 +864,10 @@ fn split_view_routes_clicks_to_the_pane_under_the_point() {
 fn split_view_divides_the_main_axis_by_ratio() {
     let view = SplitView::column(
         FixedContent {
-            size: Size::new(100.0, 100.0),
+            size: Size::new(Pt(100.0), Pt(100.0)),
         },
         FixedContent {
-            size: Size::new(100.0, 100.0),
+            size: Size::new(Pt(100.0), Pt(100.0)),
         },
     )
     .with_ratio(0.25);
@@ -833,36 +877,36 @@ fn split_view_divides_the_main_axis_by_ratio() {
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 200.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(200.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 200.0));
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(200.0)));
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(10.0, 49.0),
+        point: Point::new(Pt(10.0), Pt(49.0)),
         button: MouseButton::Left,
         count: 1,
     };
     assert!(matches!(
         widget
-            .handle_event(&arena, &event, Rect::from_wh(100.0, 200.0))
+            .handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(200.0)))
             .into_command(),
         Some(SplitCommand::Focus(Pane::First, Some(_)))
     ));
 
     let event = Event::MouseDown {
         mods: Default::default(),
-        point: Point::new(10.0, 51.0),
+        point: Point::new(Pt(10.0), Pt(51.0)),
         button: MouseButton::Left,
         count: 1,
     };
     match widget
-        .handle_event(&arena, &event, Rect::from_wh(100.0, 200.0))
+        .handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(200.0)))
         .into_command()
     {
         Some(SplitCommand::Focus(Pane::Second, Some(command))) => match *command {
             SplitCommand::Second(ContentCommand::Click(point)) => {
-                assert_eq!(point, Point::new(10.0, 1.0));
+                assert_eq!(point, Point::new(Pt(10.0), Pt(1.0)));
             }
             _ => panic!("the click's command should target the second pane"),
         },
@@ -874,10 +918,10 @@ fn split_view_divides_the_main_axis_by_ratio() {
 fn split_view_perform_routes_to_the_addressed_pane() {
     let mut view = SplitView::row(
         ScrollView::new(FixedContent {
-            size: Size::new(100.0, 500.0),
+            size: Size::new(Pt(100.0), Pt(500.0)),
         }),
         ScrollView::new(FixedContent {
-            size: Size::new(100.0, 500.0),
+            size: Size::new(Pt(100.0), Pt(500.0)),
         }),
     );
     let mut store = Store::new();
@@ -887,21 +931,21 @@ fn split_view_perform_routes_to_the_addressed_pane() {
         &mut view,
         &mut store,
         &ui,
-        SplitCommand::Second(ScrollCommand::SetScrollY(75.0)),
+        SplitCommand::Second(ScrollCommand::SetScrollY(Pt(75.0))),
     );
 
-    assert_eq!(view.first().scroll_y(), 0.0);
-    assert_eq!(view.second().scroll_y(), 75.0);
+    assert_eq!(view.first().scroll_y(), Pt(0.0));
+    assert_eq!(view.second().scroll_y(), Pt(75.0));
 }
 
 #[test]
 fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
     let mut view = SplitView::row(
         ScrollView::new(FixedContent {
-            size: Size::new(100.0, 500.0),
+            size: Size::new(Pt(100.0), Pt(500.0)),
         }),
         ScrollView::new(FixedContent {
-            size: Size::new(100.0, 500.0),
+            size: Size::new(Pt(100.0), Pt(500.0)),
         }),
     );
     let mut store = Store::new();
@@ -912,19 +956,19 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
         let widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 120.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(120.0))),
         )
-        .realize(&arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(Pt(200.0), Pt(120.0)));
         let gesture = crate::event::ScrollGesture::default();
         let event = Event::Scroll {
-            delta_x: 0.0,
-            point: Point::new(150.0, 60.0),
-            delta_y: 50.0,
+            delta_x: Pt(0.0),
+            point: Point::new(Pt(150.0), Pt(60.0)),
+            delta_y: Pt(50.0),
             gesture: &gesture,
         };
         assert!(matches!(
             widget
-                .handle_event(&arena, &event, Rect::from_wh(200.0, 120.0))
+                .handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(120.0)))
                 .into_command(),
             Some(SplitCommand::Second(ScrollCommand::SetScrollY(_)))
         ));
@@ -936,17 +980,17 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
         let widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 120.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(120.0))),
         )
-        .realize(&arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(Pt(200.0), Pt(120.0)));
         let event = Event::MouseDown {
             mods: Default::default(),
-            point: Point::new(150.0, 60.0),
+            point: Point::new(Pt(150.0), Pt(60.0)),
             button: MouseButton::Left,
             count: 1,
         };
         match widget
-            .handle_event(&arena, &event, Rect::from_wh(200.0, 120.0))
+            .handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(120.0)))
             .into_command()
         {
             Some(command) => command,
@@ -964,12 +1008,12 @@ fn split_view_scrolls_the_pane_under_the_pointer_and_keys_follow_focus() {
         let widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 120.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(120.0))),
         )
-        .realize(&arena, Rect::from_wh(200.0, 120.0));
+        .realize(&arena, Rect::from_wh(Pt(200.0), Pt(120.0)));
         let event = Event::TextInput { text: "x" };
         assert!(matches!(
-            widget.handle_event(&arena, &event, Rect::from_wh(200.0, 120.0)),
+            widget.handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(120.0))),
             EventResult::Ignored
         ));
     }
@@ -989,11 +1033,11 @@ impl std::fmt::Display for RowCommand {
 
 #[derive(Clone)]
 struct Row {
-    height: f32,
+    height: Pt,
 }
 
 struct RowWidget {
-    height: f32,
+    height: Pt,
 }
 
 impl View for Row {
@@ -1034,7 +1078,7 @@ impl View for Row {
 
 impl Widget<'_, RowCommand> for RowWidget {
     fn size(&self) -> Size {
-        Size::new(100.0, self.height)
+        Size::new(Pt(100.0), self.height)
     }
 
     fn handle_event(
@@ -1058,28 +1102,28 @@ impl Widget<'_, RowCommand> for RowWidget {
 
 fn row_list() -> ListView<Row> {
     ListView::from_rope(crate::list::measured([
-        (Row { height: 10.0 }, 10.0),
-        (Row { height: 20.0 }, 20.0),
-        (Row { height: 30.0 }, 30.0),
+        (Row { height: Pt(10.0) }, Pt(10.0)),
+        (Row { height: Pt(20.0) }, Pt(20.0)),
+        (Row { height: Pt(30.0) }, Pt(30.0)),
     ]))
 }
 
 #[test]
 fn an_absurd_row_height_cannot_wrap_the_lists_offsets() {
-    // The Fill-under-unbounded class: a row measuring f32::MAX
+    // The Fill-under-unbounded class: a row measuring Pt::MAX
     // saturates the u32 row metric, and summing two such rows WRAPS
     // the cumulative offsets in release (debug: add-overflow panic)
     // — every later row painting on top of the others. The list's
     // measure clamps instead.
     let list: ListView<Row> = ListView::from_rope(crate::list::measured([
-        (Row { height: 10.0 }, 10.0),
-        (Row { height: 20.0 }, f32::MAX),
-        (Row { height: 30.0 }, 30.0),
-        (Row { height: 40.0 }, f32::INFINITY),
+        (Row { height: Pt(10.0) }, Pt(10.0)),
+        (Row { height: Pt(20.0) }, Pt::MAX),
+        (Row { height: Pt(30.0) }, Pt(30.0)),
+        (Row { height: Pt(40.0) }, Pt::INFINITY),
     ]));
     let total = list.total_height();
     assert!(
-        total.is_finite() && (2_000_040.0..=2_000_100.0).contains(&total),
+        total.is_finite() && (Pt(1_000_040.0)..=Pt(1_000_100.0)).contains(&total),
         "both absurd rows clamp, the real rows still count: {total}"
     );
 }
@@ -1095,14 +1139,18 @@ fn list_stacks_rows_and_a_click_focuses_the_hit_row() {
         let widget = crate::layout::Layout::layout(
             list.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(100.0, 60.0)),
+            Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
         )
         .realize(&arena, root_viewport());
-        assert_eq!(widget.size(), Size::new(100.0, 60.0), "heights stack");
+        assert_eq!(
+            widget.size(),
+            Size::new(Pt(100.0), Pt(60.0)),
+            "heights stack"
+        );
 
         let event = Event::MouseDown {
             mods: Default::default(),
-            point: Point::new(50.0, 15.0),
+            point: Point::new(Pt(50.0), Pt(15.0)),
             button: MouseButton::Left,
             count: 1,
         };
@@ -1121,15 +1169,15 @@ fn list_stacks_rows_and_a_click_focuses_the_hit_row() {
     let ListCommand::Child(1, RowCommand::Click(point)) = *inner else {
         panic!("expected the click routed to row 1");
     };
-    assert_eq!(point, Point::new(50.0, 5.0));
+    assert_eq!(point, Point::new(Pt(50.0), Pt(5.0)));
 
     perform_into(&mut list, &mut store, &ui, ListCommand::Focus(1, None));
     assert_eq!(list.focused(), Some(1));
 
-    assert_eq!(list.index_at_y(5.0), Some(0));
-    assert_eq!(list.index_at_y(15.0), Some(1));
-    assert_eq!(list.index_at_y(45.0), Some(2));
-    assert_eq!(list.total_height(), 60.0);
+    assert_eq!(list.index_at_y(Pt(5.0)), Some(0));
+    assert_eq!(list.index_at_y(Pt(15.0)), Some(1));
+    assert_eq!(list.index_at_y(Pt(45.0)), Some(2));
+    assert_eq!(list.total_height(), Pt(60.0));
 }
 
 #[test]
@@ -1143,7 +1191,7 @@ fn list_routes_position_less_events_to_the_focused_row() {
         let widget = crate::layout::Layout::layout(
             list.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(100.0, 60.0)),
+            Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
         )
         .realize(&arena, root_viewport());
         let event = Event::TextInput { text: "x" };
@@ -1158,7 +1206,7 @@ fn list_routes_position_less_events_to_the_focused_row() {
     let widget = crate::layout::Layout::layout(
         list.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 60.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
     )
     .realize(&arena, root_viewport());
     let event = Event::TextInput { text: "x" };
@@ -1189,13 +1237,13 @@ fn list_drops_commands_addressed_to_missing_rows() {
 
 struct WidthReporter {
     name: &'static str,
-    granted: f32,
-    stored: f32,
+    granted: Pt,
+    stored: Pt,
 }
 
 impl Widget<'_, Command> for WidthReporter {
     fn size(&self) -> Size {
-        Size::new(self.stored, 10.0)
+        Size::new(self.stored, Pt(10.0))
     }
 
     fn handle_event(
@@ -1205,8 +1253,8 @@ impl Widget<'_, Command> for WidthReporter {
         _viewport: Rect,
     ) -> EventResult<Command> {
         match event {
-            Event::Paint { .. } if (self.granted - self.stored).abs() > 1.0 => {
-                EventResult::command(Command::Hit(self.name, Point::new(self.granted, 0.0)))
+            Event::Paint { .. } if (self.granted - self.stored).abs() > Pt(1.0) => {
+                EventResult::command(Command::Hit(self.name, Point::new(self.granted, Pt(0.0))))
             }
             _ => EventResult::Ignored,
         }
@@ -1217,32 +1265,32 @@ impl Widget<'_, Command> for WidthReporter {
 fn paint_broadcasts_and_merges_every_mismatch() {
     let mut surface = gfx_raster::raster_tuple((100, 100)).expect("surface");
     let arena = Arena::default();
-    let mut widget = container(&arena, Size::new(100.0, 100.0));
+    let mut widget = container(&arena, Size::new(Pt(100.0), Pt(100.0)));
     widget.place(
-        0.0,
-        0.0,
+        Pt(0.0),
+        Pt(0.0),
         crate::eager(WidthReporter {
             name: "stale",
-            granted: 80.0,
-            stored: 50.0,
+            granted: Pt(80.0),
+            stored: Pt(50.0),
         }),
     );
     widget.place(
-        0.0,
-        20.0,
+        Pt(0.0),
+        Pt(20.0),
         crate::eager(WidthReporter {
             name: "settled",
-            granted: 80.0,
-            stored: 80.0,
+            granted: Pt(80.0),
+            stored: Pt(80.0),
         }),
     );
     widget.place(
-        0.0,
-        40.0,
+        Pt(0.0),
+        Pt(40.0),
         crate::eager(WidthReporter {
             name: "also stale",
-            granted: 80.0,
-            stored: 30.0,
+            granted: Pt(80.0),
+            stored: Pt(30.0),
         }),
     );
 
@@ -1250,6 +1298,7 @@ fn paint_broadcasts_and_merges_every_mismatch() {
     let result = widget.realize(&arena, root_viewport()).handle_event(
         &arena,
         &Event::Paint {
+            grid: unit_grid(),
             canvas,
             focused: true,
         },
@@ -1268,15 +1317,15 @@ fn list_paint_reconciles_stale_row_heights() {
     let arena = Arena::default();
 
     let mut list: ListView<Row> = ListView::from_rope(crate::list::measured([
-        (Row { height: 30.0 }, 10.0),
-        (Row { height: 20.0 }, 20.0),
+        (Row { height: Pt(30.0) }, Pt(10.0)),
+        (Row { height: Pt(20.0) }, Pt(20.0)),
     ]));
 
     let commands = {
         let widget = crate::layout::Layout::layout(
             list.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(100.0, 60.0)),
+            Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
         )
         .realize(&arena, root_viewport());
         let canvas = &surface.canvas();
@@ -1284,6 +1333,7 @@ fn list_paint_reconciles_stale_row_heights() {
             .handle_event(
                 &arena,
                 &Event::Paint {
+                    grid: unit_grid(),
                     canvas,
                     focused: true,
                 },
@@ -1295,12 +1345,16 @@ fn list_paint_reconciles_stale_row_heights() {
     for command in commands {
         perform_into(&mut list, &mut store, &ui, command);
     }
-    assert_eq!(list.total_height(), 50.0, "the fresh height is spliced in");
+    assert_eq!(
+        list.total_height(),
+        Pt(50.0),
+        "the fresh height is spliced in"
+    );
 
     let widget = crate::layout::Layout::layout(
         list.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 60.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
     )
     .realize(&arena, root_viewport());
     let canvas = &surface.canvas();
@@ -1308,6 +1362,7 @@ fn list_paint_reconciles_stale_row_heights() {
         .handle_event(
             &arena,
             &Event::Paint {
+                grid: unit_grid(),
                 canvas,
                 focused: true,
             },
@@ -1324,10 +1379,10 @@ fn list_paint_reconciles_stale_row_heights() {
 fn list_scroll_benchmark() {
     use std::time::Duration;
     const ROWS: usize = 100_000;
-    const ROW_HEIGHT: f32 = 24.0;
+    const ROW_HEIGHT: Pt = Pt(24.0);
     const VIEWPORT: Size = Size {
-        width: 400.0,
-        height: 900.0,
+        width: Pt(400.0),
+        height: Pt(900.0),
     };
 
     let mut store = Store::new();
@@ -1342,7 +1397,7 @@ fn list_scroll_benchmark() {
     let mut arena = Arena::default();
     let viewport = Rect::from_size(VIEWPORT);
 
-    let mut frame = |view: &mut ScrollView<ListView<Row>>, delta: f32| -> Duration {
+    let mut frame = |view: &mut ScrollView<ListView<Row>>, delta: Pt| -> Duration {
         arena.reset();
         let arena = &arena;
         let started = std::time::Instant::now();
@@ -1356,8 +1411,8 @@ fn list_scroll_benchmark() {
             .realize(&arena, viewport);
             let gesture = crate::event::ScrollGesture::default();
             let event = Event::Scroll {
-                delta_x: 0.0,
-                point: Point::new(200.0, 450.0),
+                delta_x: Pt(0.0),
+                point: Point::new(Pt(200.0), Pt(450.0)),
                 delta_y: delta,
                 gesture: &gesture,
             };
@@ -1381,6 +1436,7 @@ fn list_scroll_benchmark() {
             let _ = widget.handle_event(
                 &arena,
                 &Event::Paint {
+                    grid: unit_grid(),
                     canvas,
                     focused: true,
                 },
@@ -1391,11 +1447,11 @@ fn list_scroll_benchmark() {
     };
 
     for _ in 0..50 {
-        frame(&mut view, 512.0);
+        frame(&mut view, Pt(512.0));
     }
     let mut samples: Vec<Duration> = Vec::new();
     for _ in 0..2_000 {
-        samples.push(frame(&mut view, 512.0));
+        samples.push(frame(&mut view, Pt(512.0)));
     }
     samples.sort();
     let p50 = samples[samples.len() / 2].as_secs_f64() * 1000.0;
@@ -1507,7 +1563,7 @@ mod list_tree {
     fn slice(keys: &[u64]) -> ListSlice<Row, u64> {
         let mut slice = ListSlice::new();
         for key in keys {
-            slice.push_keyed_sized(*key, Row { height: 10.0 }, 10.0);
+            slice.push_keyed_sized(*key, Row { height: Pt(10.0) }, Pt(10.0));
         }
         slice
     }
@@ -1520,7 +1576,7 @@ mod list_tree {
         let range = list.row_range(&key).expect("node exists");
         let mut block = slice(&[key]);
         for child in children {
-            block.push_keyed_sized(*child, Row { height: 10.0 }, 10.0);
+            block.push_keyed_sized(*child, Row { height: Pt(10.0) }, Pt(10.0));
         }
         block.cover(key, 0..children.len() + 1);
         list.splice_slice(range, block);
@@ -1643,9 +1699,9 @@ mod list_tree {
     #[test]
     fn cursor_steps_over_keyed_rows_only() {
         let mut block: ListSlice<Row, u64> = ListSlice::new();
-        block.push_keyed_sized(1, Row { height: 10.0 }, 10.0);
-        block.push_sized(Row { height: 10.0 }, 10.0);
-        block.push_keyed_sized(2, Row { height: 10.0 }, 10.0);
+        block.push_keyed_sized(1, Row { height: Pt(10.0) }, Pt(10.0));
+        block.push_sized(Row { height: Pt(10.0) }, Pt(10.0));
+        block.push_keyed_sized(2, Row { height: Pt(10.0) }, Pt(10.0));
         let mut list = ListView::from_slice(block).with_selection(Default::default());
         list.select_only(1);
         list.cursor_step(1);
@@ -1697,7 +1753,7 @@ mod list_sticky {
         std::sync::Arc::new(|_store: &Store| StickyStyle {
             background: gfx::Color::WHITE,
             divider: gfx::Color::BLACK,
-            divider_width: 1.0,
+            divider_width: Pt(1.0),
         })
     }
 
@@ -1708,9 +1764,9 @@ mod list_sticky {
         let mut slice: ListSlice<Row, u64> = ListSlice::new();
         for (parent, kids) in [(1u64, 10u64), (2, 20)] {
             let start = slice.len();
-            slice.push_keyed_sized(parent, Row { height: 10.0 }, 10.0);
+            slice.push_keyed_sized(parent, Row { height: Pt(10.0) }, Pt(10.0));
             for k in 0..3u64 {
-                slice.push_keyed_sized(kids + k, Row { height: 10.0 }, 10.0);
+                slice.push_keyed_sized(kids + k, Row { height: Pt(10.0) }, Pt(10.0));
             }
             slice.cover(parent, start..start + 4);
         }
@@ -1725,14 +1781,14 @@ mod list_sticky {
         store: &'a Store,
         ui: &'a crate::ui::UiCtx,
         list: &'a ListView<Row, u64>,
-        top: f32,
+        top: Pt,
     ) -> Vec<crate::overlay::Overlay<'a, ListCommand<RowCommand>>> {
         crate::layout::Layout::layout(
             list.display(arena, store, ui),
             arena,
-            Constraints::tight(Size::new(100.0, 80.0)),
+            Constraints::tight(Size::new(Pt(100.0), Pt(80.0))),
         )
-        .realize(arena, Rect::from_xywh(0.0, top, 100.0, 40.0))
+        .realize(arena, Rect::from_xywh(Pt(0.0), top, Pt(100.0), Pt(40.0)))
         .overlays()
     }
 
@@ -1745,23 +1801,29 @@ mod list_sticky {
         let list = family();
 
         // At rest nothing plants.
-        assert!(sticky_overlays(&arena, &store, &ui, &list, 0.0).is_empty());
+        assert!(sticky_overlays(&arena, &store, &ui, &list, Pt(0.0)).is_empty());
 
         // Inside P1's kids the parent row has scrolled behind the
         // top edge — it plants, anchored at the viewport top.
-        let overlays = sticky_overlays(&arena, &store, &ui, &list, 15.0);
+        let overlays = sticky_overlays(&arena, &store, &ui, &list, Pt(15.0));
         assert_eq!(overlays.len(), 1);
         assert_eq!(overlays[0].host, STICKY_HOST);
-        assert_eq!(overlays[0].anchor, Rect::from_xywh(0.0, 15.0, 100.0, 10.0));
+        assert_eq!(
+            overlays[0].anchor,
+            Rect::from_xywh(Pt(0.0), Pt(15.0), Pt(100.0), Pt(10.0))
+        );
 
         // The boundary: P2's REAL row sits exactly at the top edge —
         // nothing plants, the handoff is seamless.
-        assert!(sticky_overlays(&arena, &store, &ui, &list, 40.0).is_empty());
+        assert!(sticky_overlays(&arena, &store, &ui, &list, Pt(40.0)).is_empty());
 
         // A hair past it, P2 plants.
-        let overlays = sticky_overlays(&arena, &store, &ui, &list, 45.0);
+        let overlays = sticky_overlays(&arena, &store, &ui, &list, Pt(45.0));
         assert_eq!(overlays.len(), 1);
-        assert_eq!(overlays[0].anchor, Rect::from_xywh(0.0, 45.0, 100.0, 10.0));
+        assert_eq!(
+            overlays[0].anchor,
+            Rect::from_xywh(Pt(0.0), Pt(45.0), Pt(100.0), Pt(10.0))
+        );
     }
 
     #[test]
@@ -1770,12 +1832,12 @@ mod list_sticky {
         let ui = crate::ui::UiCtx::dont_use_too_slow();
         let arena = Arena::default();
         let mut slice: ListSlice<Row, u64> = ListSlice::new();
-        slice.push_keyed_sized(1, Row { height: 10.0 }, 10.0);
-        slice.push_keyed_sized(11, Row { height: 10.0 }, 10.0);
-        slice.push_keyed_sized(12, Row { height: 10.0 }, 10.0);
+        slice.push_keyed_sized(1, Row { height: Pt(10.0) }, Pt(10.0));
+        slice.push_keyed_sized(11, Row { height: Pt(10.0) }, Pt(10.0));
+        slice.push_keyed_sized(12, Row { height: Pt(10.0) }, Pt(10.0));
         slice.cover(1, 0..3);
         let list = ListView::from_slice(slice);
-        assert!(sticky_overlays(&arena, &store, &ui, &list, 15.0).is_empty());
+        assert!(sticky_overlays(&arena, &store, &ui, &list, Pt(15.0)).is_empty());
     }
 
     #[test]
@@ -1786,7 +1848,7 @@ mod list_sticky {
         // 0:P1 [ 1:A [ 2:a1 3:a2 ] 4:b ] 5:P2 6:c
         let mut slice: ListSlice<Row, u64> = ListSlice::new();
         for key in [1u64, 11, 111, 112, 12, 2, 21] {
-            slice.push_keyed_sized(key, Row { height: 10.0 }, 10.0);
+            slice.push_keyed_sized(key, Row { height: Pt(10.0) }, Pt(10.0));
         }
         slice.cover(11, 1..4);
         slice.cover(1, 0..5);
@@ -1795,18 +1857,21 @@ mod list_sticky {
 
         // Probing inside A's kids: P1 plants, then (below the P1
         // plant) A plants; b breaks the chain at depth two.
-        let overlays = sticky_overlays(&arena, &store, &ui, &list, 25.0);
+        let overlays = sticky_overlays(&arena, &store, &ui, &list, Pt(25.0));
         assert_eq!(overlays.len(), 1);
         assert_eq!(
             overlays[0].anchor,
-            Rect::from_xywh(0.0, 25.0, 100.0, 20.0),
+            Rect::from_xywh(Pt(0.0), Pt(25.0), Pt(100.0), Pt(20.0)),
             "two planted lines stack into one band"
         );
 
         // Under row b only P1 encloses — a single plant again.
-        let overlays = sticky_overlays(&arena, &store, &ui, &list, 42.0);
+        let overlays = sticky_overlays(&arena, &store, &ui, &list, Pt(42.0));
         assert_eq!(overlays.len(), 1);
-        assert_eq!(overlays[0].anchor, Rect::from_xywh(0.0, 42.0, 100.0, 10.0));
+        assert_eq!(
+            overlays[0].anchor,
+            Rect::from_xywh(Pt(0.0), Pt(42.0), Pt(100.0), Pt(10.0))
+        );
     }
 
     #[test]
@@ -1816,24 +1881,24 @@ mod list_sticky {
         let arena = Arena::default();
         let list = family();
 
-        let mut overlays = sticky_overlays(&arena, &store, &ui, &list, 55.0);
+        let mut overlays = sticky_overlays(&arena, &store, &ui, &list, Pt(55.0));
         assert_eq!(overlays.len(), 1, "P2 is planted over its kids");
         let overlay = overlays.pop().unwrap();
         let anchor = overlay.anchor;
         let mut minted = overlay
             .content
-            .layout(&arena, Size::new(100.0, 40.0), anchor);
+            .layout(&arena, Size::new(Pt(100.0), Pt(40.0)), anchor);
         assert_eq!(minted.len(), 1);
         let (at, thunk) = minted.pop().unwrap();
-        assert_eq!(at, Point::new(0.0, anchor.top));
+        assert_eq!(at, Point::new(Pt(0.0), anchor.top));
 
-        let band = Rect::from_xywh(0.0, 0.0, 100.0, 10.0);
+        let band = Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(10.0));
         let widget = thunk.realize(&arena, band);
         let result = widget.handle_event(
             &arena,
             &Event::MouseDown {
                 mods: Default::default(),
-                point: Point::new(50.0, 5.0),
+                point: Point::new(Pt(50.0), Pt(5.0)),
                 button: MouseButton::Left,
                 count: 1,
             },
@@ -1845,7 +1910,7 @@ mod list_sticky {
         let ListCommand::Child(4, RowCommand::Click(point)) = *inner else {
             panic!("the press should route as the PLANTED row's own Child(4, Click)");
         };
-        assert_eq!(point, Point::new(50.0, 5.0));
+        assert_eq!(point, Point::new(Pt(50.0), Pt(5.0)));
     }
 }
 
@@ -1853,11 +1918,11 @@ mod animated_splice {
     use super::*;
     use crate::anim::AnimationClock;
 
-    fn heights(list: &ListView<Row>) -> Vec<f32> {
+    fn heights(list: &ListView<Row>) -> Vec<Pt> {
         list.rows().map(|row| row.height).collect()
     }
 
-    fn cached_total(list: &ListView<Row>) -> f32 {
+    fn cached_total(list: &ListView<Row>) -> Pt {
         list.total_height()
     }
 
@@ -1873,13 +1938,16 @@ mod animated_splice {
     #[test]
     fn spliced_rows_grow_into_place() {
         let mut store = Store::new();
-        let mut list = ListView::from_rope(crate::list::measured([(Row { height: 20.0 }, 20.0)]));
+        let mut list = ListView::from_rope(crate::list::measured([(
+            Row { height: Pt(20.0) },
+            Pt(20.0),
+        )]));
 
-        list.splice_animated(0..1, (0..4).map(|_| (Row { height: 20.0 }, 20.0)));
+        list.splice_animated(0..1, (0..4).map(|_| (Row { height: Pt(20.0) }, Pt(20.0))));
         assert_eq!(list.len(), 4);
         let entering = cached_total(&list);
         assert!(
-            (entering - 20.0).abs() < 2.0,
+            (entering - Pt(20.0)).abs() < Pt(2.0),
             "the block enters at the old extent: {entering}"
         );
 
@@ -1887,39 +1955,42 @@ mod animated_splice {
         tick(&mut list, &mut store, 80.0);
         let mid = cached_total(&list);
         assert!(
-            mid > 24.0 && mid < 79.0,
+            mid > Pt(24.0) && mid < Pt(79.0),
             "mid-flight the block is between the extents: {mid}"
         );
 
         tick(&mut list, &mut store, 400.0);
-        assert_eq!(heights(&list), vec![20.0; 4]);
-        assert!((cached_total(&list) - 80.0).abs() < 1.0);
+        assert_eq!(heights(&list), vec![Pt(20.0); 4]);
+        assert!((cached_total(&list) - Pt(80.0)).abs() < Pt(1.0));
     }
 
     #[test]
     fn a_fold_shrinks_into_place() {
         let mut store = Store::new();
         let mut list = ListView::from_rope(crate::list::measured(
-            (0..5).map(|_| (Row { height: 20.0 }, 20.0)),
+            (0..5).map(|_| (Row { height: Pt(20.0) }, Pt(20.0))),
         ));
-        list.splice_animated(1..4, [(Row { height: 20.0 }, 20.0)]);
+        list.splice_animated(1..4, [(Row { height: Pt(20.0) }, Pt(20.0))]);
         assert_eq!(list.len(), 3);
         let entering = cached_total(&list);
         assert!(
-            (entering - 100.0).abs() < 2.0,
+            (entering - Pt(100.0)).abs() < Pt(2.0),
             "the fold enters at the unfolded extent: {entering}"
         );
         tick(&mut list, &mut store, 0.0);
         tick(&mut list, &mut store, 400.0);
-        assert_eq!(heights(&list), vec![20.0; 3]);
+        assert_eq!(heights(&list), vec![Pt(20.0); 3]);
     }
 
     #[test]
     fn paint_does_not_snap_animating_rows() {
         let mut store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = ListView::from_rope(crate::list::measured([(Row { height: 20.0 }, 20.0)]));
-        list.splice_animated(0..1, (0..4).map(|_| (Row { height: 20.0 }, 20.0)));
+        let mut list = ListView::from_rope(crate::list::measured([(
+            Row { height: Pt(20.0) },
+            Pt(20.0),
+        )]));
+        list.splice_animated(0..1, (0..4).map(|_| (Row { height: Pt(20.0) }, Pt(20.0))));
         let entering = cached_total(&list);
 
         let arena = Arena::default();
@@ -1930,17 +2001,18 @@ mod animated_splice {
                 &arena,
                 Constraints {
                     min: Size::default(),
-                    max: Size::new(100.0, f32::MAX),
+                    max: Size::new(Pt(100.0), Pt::MAX),
                 },
             )
-            .realize(&arena, Rect::from_wh(100.0, 200.0));
+            .realize(&arena, Rect::from_wh(Pt(100.0), Pt(200.0)));
             widget.handle_event(
                 &arena,
                 &Event::Paint {
+                    grid: unit_grid(),
                     focused: false,
                     canvas: &surface.canvas(),
                 },
-                Rect::from_wh(100.0, 200.0),
+                Rect::from_wh(Pt(100.0), Pt(200.0)),
             )
         };
 
@@ -1948,47 +2020,57 @@ mod animated_splice {
             perform_into(&mut list, &mut store, &ui, command);
         }
         assert!(
-            (cached_total(&list) - entering).abs() < 1.0,
+            (cached_total(&list) - entering).abs() < Pt(1.0),
             "paint left the animated heights alone: entered {entering}, now {}",
             cached_total(&list)
         );
 
         tick(&mut list, &mut store, 0.0);
         tick(&mut list, &mut store, 400.0);
-        assert_eq!(heights(&list), vec![20.0; 4]);
+        assert_eq!(heights(&list), vec![Pt(20.0); 4]);
     }
 
     #[test]
     fn a_new_splice_settles_the_animation_it_lands_on() {
         let mut store = Store::new();
-        let mut list = ListView::from_rope(crate::list::measured([(Row { height: 20.0 }, 20.0)]));
-        list.splice_animated(0..1, (0..4).map(|_| (Row { height: 20.0 }, 20.0)));
+        let mut list = ListView::from_rope(crate::list::measured([(
+            Row { height: Pt(20.0) },
+            Pt(20.0),
+        )]));
+        list.splice_animated(0..1, (0..4).map(|_| (Row { height: Pt(20.0) }, Pt(20.0))));
         tick(&mut list, &mut store, 0.0);
         tick(&mut list, &mut store, 40.0);
 
-        list.splice(3..4, [(Row { height: 30.0 }, 30.0)]);
-        assert_eq!(heights(&list), vec![20.0, 20.0, 20.0, 30.0]);
+        list.splice(3..4, [(Row { height: Pt(30.0) }, Pt(30.0))]);
+        assert_eq!(heights(&list), vec![Pt(20.0), Pt(20.0), Pt(20.0), Pt(30.0)]);
 
-        let mut list = ListView::from_rope(crate::list::measured([(Row { height: 20.0 }, 20.0)]));
-        list.splice_animated(0..0, (0..2).map(|_| (Row { height: 20.0 }, 20.0)));
+        let mut list = ListView::from_rope(crate::list::measured([(
+            Row { height: Pt(20.0) },
+            Pt(20.0),
+        )]));
+        list.splice_animated(0..0, (0..2).map(|_| (Row { height: Pt(20.0) }, Pt(20.0))));
         tick(&mut list, &mut store, 0.0);
-        list.splice(2..2, [(Row { height: 40.0 }, 40.0)]);
+        list.splice(2..2, [(Row { height: Pt(40.0) }, Pt(40.0))]);
         tick(&mut list, &mut store, 400.0);
-        assert_eq!(heights(&list), vec![20.0, 20.0, 40.0, 20.0]);
+        assert_eq!(heights(&list), vec![Pt(20.0), Pt(20.0), Pt(40.0), Pt(20.0)]);
     }
 }
 
 mod reveal {
     use crate::event::{reveal_satisfied, reveal_scroll_target, EventResult, Reveal};
-    use gfx::Rect;
+    use gfx::{Pt, Rect};
 
     #[test]
     fn merge_carries_commands_and_reveal_together() {
         // The NORMALIZED law: a sibling's command must not eat a
         // reveal (it did — a canvas revealing its row lost the ask
         // to its own animation tick, every tick).
-        let reveal: EventResult<u32> =
-            EventResult::reveal(Reveal::visible(Rect::from_xywh(0.0, 0.0, 1.0, 1.0)));
+        let reveal: EventResult<u32> = EventResult::reveal(Reveal::visible(Rect::from_xywh(
+            Pt(0.0),
+            Pt(0.0),
+            Pt(1.0),
+            Pt(1.0),
+        )));
         let merged = reveal
             .merge(EventResult::command(7))
             .into_handled()
@@ -1999,81 +2081,99 @@ mod reveal {
             "the reveal rides beside the commands"
         );
 
-        let reveal: EventResult<u32> =
-            EventResult::reveal(Reveal::visible(Rect::from_xywh(1.0, 2.0, 3.0, 4.0)));
+        let reveal: EventResult<u32> = EventResult::reveal(Reveal::visible(Rect::from_xywh(
+            Pt(1.0),
+            Pt(2.0),
+            Pt(3.0),
+            Pt(4.0),
+        )));
         let merged = reveal.merge(EventResult::Ignored).into_handled().unwrap();
         assert_eq!(
             merged
                 .reveal
                 .expect("a lone reveal survives the merge")
                 .rect,
-            Rect::from_xywh(1.0, 2.0, 3.0, 4.0)
+            Rect::from_xywh(Pt(1.0), Pt(2.0), Pt(3.0), Pt(4.0))
         );
 
-        let first: EventResult<u32> =
-            EventResult::reveal(Reveal::visible(Rect::from_xywh(1.0, 0.0, 1.0, 1.0)));
-        let second: EventResult<u32> =
-            EventResult::reveal(Reveal::visible(Rect::from_xywh(2.0, 0.0, 1.0, 1.0)));
+        let first: EventResult<u32> = EventResult::reveal(Reveal::visible(Rect::from_xywh(
+            Pt(1.0),
+            Pt(0.0),
+            Pt(1.0),
+            Pt(1.0),
+        )));
+        let second: EventResult<u32> = EventResult::reveal(Reveal::visible(Rect::from_xywh(
+            Pt(2.0),
+            Pt(0.0),
+            Pt(1.0),
+            Pt(1.0),
+        )));
         let merged = first.merge(second).into_handled().unwrap();
         assert_eq!(
             merged.reveal.expect("one reveal survives").rect.left,
-            1.0,
+            Pt(1.0),
             "the first reveal wins"
         );
     }
 
     #[test]
     fn scroll_targets_land_at_the_golden_section() {
-        let golden = |target: f32, expected: f32| {
+        let golden = |target: Pt, expected: Pt| {
             assert!(
-                (target - expected).abs() < 0.001,
+                (target - expected).abs() < Pt(0.001),
                 "target {target} vs golden {expected}"
             );
         };
 
-        assert_eq!(reveal_scroll_target(100.0, 50.0, 110.0, 140.0), 100.0);
-
-        golden(
-            reveal_scroll_target(0.0, 50.0, 80.0, 100.0),
-            80.0 - 50.0 * 0.381_966,
+        assert_eq!(
+            reveal_scroll_target(Pt(100.0), Pt(50.0), Pt(110.0), Pt(140.0)),
+            Pt(100.0)
         );
 
         golden(
-            reveal_scroll_target(100.0, 50.0, 20.0, 40.0),
-            20.0 - 50.0 * 0.381_966,
+            reveal_scroll_target(Pt(0.0), Pt(50.0), Pt(80.0), Pt(100.0)),
+            Pt(80.0 - 50.0 * 0.381_966),
         );
 
         golden(
-            reveal_scroll_target(0.0, 50.0, 200.0, 400.0),
-            200.0 - 50.0 * 0.381_966,
+            reveal_scroll_target(Pt(100.0), Pt(50.0), Pt(20.0), Pt(40.0)),
+            Pt(20.0 - 50.0 * 0.381_966),
         );
 
-        assert_eq!(reveal_scroll_target(190.0, 50.0, 200.0, 400.0), 190.0);
+        golden(
+            reveal_scroll_target(Pt(0.0), Pt(50.0), Pt(200.0), Pt(400.0)),
+            Pt(200.0 - 50.0 * 0.381_966),
+        );
+
+        assert_eq!(
+            reveal_scroll_target(Pt(190.0), Pt(50.0), Pt(200.0), Pt(400.0)),
+            Pt(190.0)
+        );
     }
 
     #[test]
     fn satisfied_matches_the_target_rule() {
-        let viewport = Rect::from_xywh(0.0, 100.0, 200.0, 50.0);
+        let viewport = Rect::from_xywh(Pt(0.0), Pt(100.0), Pt(200.0), Pt(50.0));
         assert!(reveal_satisfied(
             viewport,
-            Rect::from_xywh(10.0, 110.0, 20.0, 30.0)
+            Rect::from_xywh(Pt(10.0), Pt(110.0), Pt(20.0), Pt(30.0))
         ));
         assert!(!reveal_satisfied(
             viewport,
-            Rect::from_xywh(10.0, 90.0, 20.0, 30.0)
+            Rect::from_xywh(Pt(10.0), Pt(90.0), Pt(20.0), Pt(30.0))
         ));
         assert!(!reveal_satisfied(
             viewport,
-            Rect::from_xywh(10.0, 140.0, 20.0, 30.0)
+            Rect::from_xywh(Pt(10.0), Pt(140.0), Pt(20.0), Pt(30.0))
         ));
 
         assert!(reveal_satisfied(
             viewport,
-            Rect::from_xywh(10.0, 100.0, 20.0, 300.0)
+            Rect::from_xywh(Pt(10.0), Pt(100.0), Pt(20.0), Pt(300.0))
         ));
         assert!(!reveal_satisfied(
             viewport,
-            Rect::from_xywh(10.0, 200.0, 20.0, 300.0)
+            Rect::from_xywh(Pt(10.0), Pt(200.0), Pt(20.0), Pt(300.0))
         ));
     }
 }
@@ -2081,11 +2181,11 @@ mod reveal {
 fn scrollbar_style() -> crate::scroll::ScrollbarStyle {
     crate::scroll::ScrollbarStyle {
         color: gfx::Color::WHITE,
-        width: 4.0,
-        margin: 7.0,
-        radius: 2.0,
-        min_knob: 28.0,
-        track_inset: 12.0,
+        width: Pt(4.0),
+        margin: Pt(7.0),
+        radius: Pt(2.0),
+        min_knob: Pt(28.0),
+        track_inset: Pt(12.0),
     }
 }
 
@@ -2102,10 +2202,10 @@ fn knob_event(
     let widget = crate::layout::Layout::layout(
         view.display(&arena, &store, &ui),
         &arena,
-        Constraints::tight(Size::new(100.0, 120.0)),
+        Constraints::tight(Size::new(Pt(100.0), Pt(120.0))),
     )
-    .realize(&arena, Rect::from_wh(100.0, 120.0));
-    widget.handle_event(&arena, &event, Rect::from_wh(100.0, 120.0))
+    .realize(&arena, Rect::from_wh(Pt(100.0), Pt(120.0)));
+    widget.handle_event(&arena, &event, Rect::from_wh(Pt(100.0), Pt(120.0)))
 }
 
 fn knob_perform(view: &mut ScrollView<FixedContent>, command: ScrollCommand<ContentCommand>) {
@@ -2117,7 +2217,7 @@ fn knob_perform(view: &mut ScrollView<FixedContent>, command: ScrollCommand<Cont
 #[test]
 fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
     let mut view = ScrollView::new(FixedContent {
-        size: Size::new(100.0, 500.0),
+        size: Size::new(Pt(100.0), Pt(500.0)),
     });
 
     // A press ON the knob (band x 93..97, knob y 12..40) arms the
@@ -2125,7 +2225,7 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
     let press = knob_event(
         &view,
         Event::MouseDown {
-            point: Point::new(96.0, 20.0),
+            point: Point::new(Pt(96.0), Pt(20.0)),
             button: MouseButton::Left,
             mods: Default::default(),
             count: 1,
@@ -2135,20 +2235,23 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
         Some(ScrollCommand::BeginKnobDrag { scroll_y, grab }) => (scroll_y, grab),
         _ => panic!("the knob press arms the drag"),
     };
-    assert_eq!((scroll_y, grab), (0.0, 8.0));
+    assert_eq!((scroll_y, grab), (Pt(0.0), Pt(8.0)));
     knob_perform(&mut view, ScrollCommand::BeginKnobDrag { scroll_y, grab });
 
     // Dragging tracks the pointer proportionally — X free to wander.
     let drag = knob_event(
         &view,
         Event::MouseDrag {
-            point: Point::new(30.0, 54.0),
+            point: Point::new(Pt(30.0), Pt(54.0)),
             mods: Default::default(),
         },
     );
     match drag.into_command() {
         Some(ScrollCommand::SetScrollY(next)) => {
-            assert!((next - 190.0).abs() < 0.01, "half the travel: {next}");
+            assert!(
+                (next - Pt(190.0)).abs() < Pt(0.01),
+                "half the travel: {next}"
+            );
             knob_perform(&mut view, ScrollCommand::SetScrollY(next));
         }
         _ => panic!("a drag steers the scroll, not the content"),
@@ -2158,12 +2261,12 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
     let drag = knob_event(
         &view,
         Event::MouseDrag {
-            point: Point::new(96.0, 400.0),
+            point: Point::new(Pt(96.0), Pt(400.0)),
             mods: Default::default(),
         },
     );
     match drag.into_command() {
-        Some(ScrollCommand::SetScrollY(next)) => assert_eq!(next, 380.0),
+        Some(ScrollCommand::SetScrollY(next)) => assert_eq!(next, Pt(380.0)),
         _ => panic!("the clamped drag still lands"),
     }
 
@@ -2171,7 +2274,7 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
     let up = knob_event(
         &view,
         Event::MouseUp {
-            point: Point::new(96.0, 400.0),
+            point: Point::new(Pt(96.0), Pt(400.0)),
         },
     );
     match up.into_command() {
@@ -2181,7 +2284,7 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
     let after = knob_event(
         &view,
         Event::MouseDrag {
-            point: Point::new(30.0, 54.0),
+            point: Point::new(Pt(30.0), Pt(54.0)),
             mods: Default::default(),
         },
     );
@@ -2194,14 +2297,14 @@ fn the_knob_drags_the_scroll_and_releases_back_to_the_content() {
 #[test]
 fn a_track_press_jumps_the_knob_under_the_pointer() {
     let view = ScrollView::new(FixedContent {
-        size: Size::new(100.0, 500.0),
+        size: Size::new(Pt(100.0), Pt(500.0)),
     });
     // y = 80 is track below the knob: the knob centers there
     // (top 80 - 14 = 66) and the drag arms in the same grip.
     let press = knob_event(
         &view,
         Event::MouseDown {
-            point: Point::new(96.0, 80.0),
+            point: Point::new(Pt(96.0), Pt(80.0)),
             button: MouseButton::Left,
             mods: Default::default(),
             count: 1,
@@ -2209,10 +2312,10 @@ fn a_track_press_jumps_the_knob_under_the_pointer() {
     );
     match press.into_command() {
         Some(ScrollCommand::BeginKnobDrag { scroll_y, grab }) => {
-            assert_eq!(grab, 14.0);
-            let expected = (66.0 - 12.0) / 68.0 * 380.0;
+            assert_eq!(grab, Pt(14.0));
+            let expected = Pt((66.0 - 12.0) / 68.0 * 380.0);
             assert!(
-                (scroll_y - expected).abs() < 0.01,
+                (scroll_y - expected).abs() < Pt(0.01),
                 "{scroll_y} vs {expected}"
             );
         }
@@ -2223,7 +2326,7 @@ fn a_track_press_jumps_the_knob_under_the_pointer() {
     let press = knob_event(
         &view,
         Event::MouseDown {
-            point: Point::new(50.0, 80.0),
+            point: Point::new(Pt(50.0), Pt(80.0)),
             button: MouseButton::Left,
             mods: Default::default(),
             count: 1,
@@ -2244,21 +2347,21 @@ mod viewport_preservation {
     use crate::list::{ListSlice, ListView};
     use crate::scroll::{ScrollCommand, ScrollView};
 
-    fn keyed_rows(rows: &[(u64, f32)]) -> ListView<Row, u64> {
+    fn keyed_rows(rows: &[(u64, Pt)]) -> ListView<Row, u64> {
         let mut slice: ListSlice<Row, u64> = ListSlice::new();
         for (key, height) in rows {
             slice.push_keyed_sized(*key, Row { height: *height }, *height);
         }
-        ListView::from_slice_at(100.0, slice)
+        ListView::from_slice_at(Pt(100.0), slice)
     }
 
-    fn observe_top(list: &mut ListView<Row, u64>, store: &mut Store, top: f32) {
+    fn observe_top(list: &mut ListView<Row, u64>, store: &mut Store, top: Pt) {
         let ui = crate::ui::UiCtx::dont_use_too_slow();
         let mut batch: crate::effect::Batch<ListCommand<RowCommand>> = crate::effect::Batch::new();
         list.perform(
             store,
             &ui,
-            ListCommand::ViewportTop(top, 300.0),
+            ListCommand::ViewportTop(top, Pt(300.0)),
             &mut batch.effects(),
         );
     }
@@ -2276,7 +2379,7 @@ mod viewport_preservation {
             &arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(100.0, f32::MAX),
+                max: Size::new(Pt(100.0), Pt::MAX),
             },
         )
         .realize(&arena, viewport);
@@ -2291,12 +2394,12 @@ mod viewport_preservation {
         // third row (key 3, offset 40). The enclosing scroll pushes
         // the top in through the `scrolled` hook — retained state,
         // mutated where every scroll mutation happens.
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
-        observe_top(&mut list, &mut store, 45.0);
-        let viewport = Rect::from_xywh(0.0, 45.0, 100.0, 60.0);
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
+        observe_top(&mut list, &mut store, Pt(45.0));
+        let viewport = Rect::from_xywh(Pt(0.0), Pt(45.0), Pt(100.0), Pt(60.0));
 
         // Three 30px rows land ABOVE the viewport.
-        list.splice(0..0, (0..3).map(|_| (Row { height: 30.0 }, 30.0)));
+        list.splice(0..0, (0..3).map(|_| (Row { height: Pt(30.0) }, Pt(30.0))));
 
         let reveal = pulse_list(&list, &store, &ui, &Event::Settle, viewport)
             .into_handled()
@@ -2304,18 +2407,19 @@ mod viewport_preservation {
             .expect("the settle pulse re-aims the moved anchor");
         assert_eq!(reveal.placement, Placement::TopLeftAt);
         assert_eq!(
-            reveal.rect.top, 135.0,
+            reveal.rect.top,
+            Pt(135.0),
             "the anchored row's dy is preserved to the pixel"
         );
 
         // The correction lands as a scroll — which supersedes it.
-        observe_top(&mut list, &mut store, 135.0);
+        observe_top(&mut list, &mut store, Pt(135.0));
         let result = pulse_list(
             &list,
             &store,
             &ui,
             &Event::Settle,
-            Rect::from_xywh(0.0, 135.0, 100.0, 60.0),
+            Rect::from_xywh(Pt(0.0), Pt(135.0), Pt(100.0), Pt(60.0)),
         );
         assert!(
             result
@@ -2329,11 +2433,11 @@ mod viewport_preservation {
     fn a_splice_below_the_viewport_disturbs_nothing() {
         let mut store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
-        observe_top(&mut list, &mut store, 45.0);
-        let viewport = Rect::from_xywh(0.0, 45.0, 100.0, 60.0);
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
+        observe_top(&mut list, &mut store, Pt(45.0));
+        let viewport = Rect::from_xywh(Pt(0.0), Pt(45.0), Pt(100.0), Pt(60.0));
 
-        list.splice(10..10, (0..3).map(|_| (Row { height: 30.0 }, 30.0)));
+        list.splice(10..10, (0..3).map(|_| (Row { height: Pt(30.0) }, Pt(30.0))));
 
         assert!(
             pulse_list(&list, &store, &ui, &Event::Settle, viewport)
@@ -2348,19 +2452,19 @@ mod viewport_preservation {
         let mut store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
         let mut scroll = ScrollView::new(keyed_rows(
-            &(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>(),
+            &(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>(),
         ));
-        scroll.set_scroll_y(45.0);
+        scroll.set_scroll_y(Pt(45.0));
 
         let pulse = |scroll: &ScrollView<ListView<Row, u64>>, store: &Store| {
             let arena = Arena::default();
             let result = crate::layout::Layout::layout(
                 scroll.display(&arena, store, &ui),
                 &arena,
-                Constraints::tight(Size::new(100.0, 60.0)),
+                Constraints::tight(Size::new(Pt(100.0), Pt(60.0))),
             )
-            .realize(&arena, Rect::from_wh(100.0, 60.0))
-            .handle_event(&arena, &Event::Settle, Rect::from_wh(100.0, 60.0));
+            .realize(&arena, Rect::from_wh(Pt(100.0), Pt(60.0)))
+            .handle_event(&arena, &Event::Settle, Rect::from_wh(Pt(100.0), Pt(60.0)));
             result
         };
 
@@ -2373,7 +2477,7 @@ mod viewport_preservation {
         assert!(!commands.is_empty(), "round one reports the top");
         assert!(commands.iter().any(|command| matches!(
             command,
-            ScrollCommand::Content(ListCommand::ViewportTop(top, _)) if *top == 45.0
+            ScrollCommand::Content(ListCommand::ViewportTop(top, _)) if *top == Pt(45.0)
         )));
         for command in commands {
             scroll.perform(&mut store, &ui, command, &mut batch.effects());
@@ -2381,12 +2485,16 @@ mod viewport_preservation {
 
         scroll
             .content_mut()
-            .splice(0..0, (0..3).map(|_| (Row { height: 30.0 }, 30.0)));
+            .splice(0..0, (0..3).map(|_| (Row { height: Pt(30.0) }, Pt(30.0))));
 
         // Round two: the door's correction, exact.
         match pulse(&scroll, &store).into_command() {
             Some(ScrollCommand::JumpTo(target)) => {
-                assert_eq!(target, 135.0, "the corner lands back on the anchored row");
+                assert_eq!(
+                    target,
+                    Pt(135.0),
+                    "the corner lands back on the anchored row"
+                );
             }
             _ => panic!("the settle pulse becomes an exact jump"),
         }
@@ -2399,12 +2507,12 @@ mod row_reveal {
     use crate::event::Placement;
     use crate::list::{ListSlice, ListView};
 
-    fn keyed_rows(rows: &[(u64, f32)]) -> ListView<Row, u64> {
+    fn keyed_rows(rows: &[(u64, Pt)]) -> ListView<Row, u64> {
         let mut slice: ListSlice<Row, u64> = ListSlice::new();
         for (key, height) in rows {
             slice.push_keyed_sized(*key, Row { height: *height }, *height);
         }
-        ListView::from_slice_at(100.0, slice)
+        ListView::from_slice_at(Pt(100.0), slice)
     }
 
     fn revealed(result: EventResult<ListCommand<RowCommand>>) -> bool {
@@ -2429,7 +2537,7 @@ mod row_reveal {
             &arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(100.0, f32::MAX),
+                max: Size::new(Pt(100.0), Pt::MAX),
             },
         )
         .realize(&arena, viewport)
@@ -2441,15 +2549,20 @@ mod row_reveal {
     fn a_top_left_reveal_aims_the_row_exactly_and_disarms_on_landing() {
         let store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
         list.reveal_row(7, Placement::TopLeftAt);
 
-        let reveal = clock(&list, &store, &ui, Rect::from_xywh(0.0, 0.0, 100.0, 60.0))
-            .into_handled()
-            .and_then(|handled| handled.reveal)
-            .expect("an armed reveal emits on the clock");
+        let reveal = clock(
+            &list,
+            &store,
+            &ui,
+            Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(60.0)),
+        )
+        .into_handled()
+        .and_then(|handled| handled.reveal)
+        .expect("an armed reveal emits on the clock");
         assert_eq!(reveal.placement, Placement::TopLeftAt);
-        assert_eq!(reveal.rect.top, 120.0, "key 7 starts at 6 rows of 20px");
+        assert_eq!(reveal.rect.top, Pt(120.0), "key 7 starts at 6 rows of 20px");
 
         // The scroll landed the jump: the next clock answers Revealed,
         // and performing it disarms the slot.
@@ -2458,7 +2571,7 @@ mod row_reveal {
                 &list,
                 &store,
                 &ui,
-                Rect::from_xywh(0.0, 120.0, 100.0, 60.0)
+                Rect::from_xywh(Pt(0.0), Pt(120.0), Pt(100.0), Pt(60.0))
             )),
             "a placed reveal reports Revealed"
         );
@@ -2467,7 +2580,12 @@ mod row_reveal {
         list.perform(&mut store, &ui, ListCommand::Revealed, &mut batch.effects());
         assert!(
             matches!(
-                clock(&list, &store, &ui, Rect::from_xywh(0.0, 120.0, 100.0, 60.0)),
+                clock(
+                    &list,
+                    &store,
+                    &ui,
+                    Rect::from_xywh(Pt(0.0), Pt(120.0), Pt(100.0), Pt(60.0))
+                ),
                 EventResult::Ignored
             ),
             "a disarmed reveal stays quiet"
@@ -2479,13 +2597,18 @@ mod row_reveal {
         let store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
         // 10 rows x 20px = 200px; a 60px viewport clamps at 140.
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
         list.reveal_row(10, Placement::TopLeftAt);
 
         assert!(
-            clock(&list, &store, &ui, Rect::from_xywh(0.0, 0.0, 100.0, 60.0))
-                .into_handled()
-                .is_some_and(|handled| handled.reveal.is_some()),
+            clock(
+                &list,
+                &store,
+                &ui,
+                Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(60.0))
+            )
+            .into_handled()
+            .is_some_and(|handled| handled.reveal.is_some()),
             "the tail row still asks for its jump"
         );
         // The scroll could only reach the clamp — that IS placed.
@@ -2494,7 +2617,7 @@ mod row_reveal {
                 &list,
                 &store,
                 &ui,
-                Rect::from_xywh(0.0, 140.0, 100.0, 60.0)
+                Rect::from_xywh(Pt(0.0), Pt(140.0), Pt(100.0), Pt(60.0))
             )),
             "a clamped tail reveal satisfies at max scroll"
         );
@@ -2504,34 +2627,43 @@ mod row_reveal {
     fn a_reveal_survives_a_splice_between_arming_and_the_clock() {
         let store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
         list.reveal_row(7, Placement::TopLeftAt);
 
         // Three 30px rows land above before the clock fires: the
         // reveal resolves against the LIVE rope, not a stale rect.
-        list.splice(0..0, (0..3).map(|_| (Row { height: 30.0 }, 30.0)));
+        list.splice(0..0, (0..3).map(|_| (Row { height: Pt(30.0) }, Pt(30.0))));
 
-        let reveal = clock(&list, &store, &ui, Rect::from_xywh(0.0, 0.0, 100.0, 60.0))
-            .into_handled()
-            .and_then(|handled| handled.reveal)
-            .expect("the reveal re-aims through the splice");
-        assert_eq!(reveal.rect.top, 210.0, "90px of landings shifted the row");
+        let reveal = clock(
+            &list,
+            &store,
+            &ui,
+            Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(60.0)),
+        )
+        .into_handled()
+        .and_then(|handled| handled.reveal)
+        .expect("the reveal re-aims through the splice");
+        assert_eq!(
+            reveal.rect.top,
+            Pt(210.0),
+            "90px of landings shifted the row"
+        );
     }
 
     #[test]
     fn a_lost_key_disarms_instead_of_arming_forever() {
         let store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
         list.reveal_row(7, Placement::TopLeftAt);
-        list.splice(6..7, std::iter::empty::<(Row, f32)>());
+        list.splice(6..7, std::iter::empty::<(Row, Pt)>());
 
         assert!(
             revealed(clock(
                 &list,
                 &store,
                 &ui,
-                Rect::from_xywh(0.0, 0.0, 100.0, 60.0)
+                Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(60.0))
             )),
             "a reveal whose key left the list asks to be disarmed"
         );
@@ -2541,13 +2673,18 @@ mod row_reveal {
     fn an_ensure_visible_reveal_keeps_the_golden_section_road() {
         let store = Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
-        let mut list = keyed_rows(&(1..=10).map(|key| (key, 20.0)).collect::<Vec<_>>());
+        let mut list = keyed_rows(&(1..=10).map(|key| (key, Pt(20.0))).collect::<Vec<_>>());
         list.reveal_row(7, Placement::EnsureVisible);
 
-        let reveal = clock(&list, &store, &ui, Rect::from_xywh(0.0, 0.0, 100.0, 60.0))
-            .into_handled()
-            .and_then(|handled| handled.reveal)
-            .expect("an off-screen row asks to be scrolled into view");
+        let reveal = clock(
+            &list,
+            &store,
+            &ui,
+            Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(60.0)),
+        )
+        .into_handled()
+        .and_then(|handled| handled.reveal)
+        .expect("an off-screen row asks to be scrolled into view");
         assert_eq!(reveal.placement, Placement::EnsureVisible);
         // Fully visible already → satisfied without moving.
         assert!(
@@ -2555,7 +2692,7 @@ mod row_reveal {
                 &list,
                 &store,
                 &ui,
-                Rect::from_xywh(0.0, 110.0, 100.0, 60.0)
+                Rect::from_xywh(Pt(0.0), Pt(110.0), Pt(100.0), Pt(60.0))
             )),
             "a visible row satisfies in place"
         );
@@ -2602,10 +2739,11 @@ fn fallback_script_text_paints_ink_through_the_skia_backend() {
     ));
     ui.set(world);
     let shaper = crate::shape::Shaper::of(&ui);
+    // The surface is pixels at density 2: 12pt type is 24px, as before.
     let line = shaper.shape(
         "привет мир",
         "Bricolage Grotesque",
-        24.0,
+        Pt(12.0),
         &[crate::shape::SpanStyle::plain(gfx::Color::BLACK)],
     );
     let (families, notdefs, total) = shaper.coverage_for_test(&line);
@@ -2615,7 +2753,11 @@ fn fallback_script_text_paints_ink_through_the_skia_backend() {
     let mut surface = gfx_raster::raster_tuple((300, 48)).expect("surface");
     let canvas = surface.canvas();
     canvas.clear(gfx::Color::WHITE);
-    line.paint(&canvas, (4.0, 32.0));
+    let grid = gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: Point::new(Pt::ZERO, Pt::ZERO),
+    };
+    line.paint(&canvas, grid, (Pt(2.0), Pt(16.0)));
     let (_, _, pixels) = surface.rgba();
     let ink = pixels
         .chunks_exact(4)

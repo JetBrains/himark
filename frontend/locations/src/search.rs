@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -392,7 +392,11 @@ impl<'a> SearchViewLayout<'a> {
         // The query: the input editor on its band, a hairline
         // under it — no box, no button; Enter takes the keyboard
         // to the results.
-        let editor_h = this.input.content_height().max(1.0).min(find.query_band);
+        let editor_h = this
+            .input
+            .content_height()
+            .max(Pt(0.5))
+            .min(find.query_band);
         let focused_input = this.focus == SearchArea::Input;
         let input = this
             .input
@@ -448,7 +452,7 @@ impl<'a> SearchViewLayout<'a> {
             line = line.child_by_baseline(hikit::ui::text(style, span));
         }
         let line = line
-            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .on_event(
                 move |_arena: &Arena, event: &Event<'_>, _size| match event {
                     Event::MouseDown { .. } if running => {
@@ -461,14 +465,14 @@ impl<'a> SearchViewLayout<'a> {
         // The head's bands size to their own text: the column's
         // width, any height.
         let head = Constraints {
-            min: Size::new(constraints.min.width, 0.0),
-            max: Size::new(constraints.max.width, f32::INFINITY),
+            min: Size::new(constraints.min.width, Pt(0.0)),
+            max: Size::new(constraints.max.width, Pt::INFINITY),
         };
         let edges = imba::layout::Insets {
             left: window.side_text_edge,
-            top: 0.0,
+            top: Pt(0.0),
             right: window.side_trailing,
-            bottom: 0.0,
+            bottom: Pt(0.0),
         };
         let field = imba::layout::Column::new(arena)
             .child(label)
@@ -494,11 +498,11 @@ impl<'a> SearchViewLayout<'a> {
         // band under the counts. The dock lays the panel TIGHT
         // (dock.rs), so the band is the remainder; an unbounded
         // probe gets the tree's own extent and the scroll idles.
-        let open = constraints.reserve(Size::new(0.0, tree_top)).max;
+        let open = constraints.reserve(Size::new(Pt(0.0), tree_top)).max;
         let band_size = Size::new(
             match open.width.is_finite() {
                 true => open.width,
-                false => this.search.laid_width().max(1.0),
+                false => this.search.laid_width().max(Pt(0.5)),
             },
             match open.height.is_finite() {
                 true => open.height,
@@ -522,8 +526,8 @@ impl<'a> SearchViewLayout<'a> {
         // Bottom-most: a press anywhere on the head focuses the
         // input (the editor sits on top).
         panel.place(
-            0.0,
-            0.0,
+            Pt(0.0),
+            Pt(0.0),
             imba::leaf::leaf::<SearchCommand>(size.width, input_bottom).event(
                 |_arena, event, _size| match event {
                     Event::MouseDown {
@@ -534,9 +538,9 @@ impl<'a> SearchViewLayout<'a> {
                 },
             ),
         );
-        panel.place_boxed(0.0, 0.0, field);
-        panel.place_boxed(0.0, input_bottom, band);
-        panel.place(0.0, tree_top, tree);
+        panel.place_boxed(Pt(0.0), Pt(0.0), field);
+        panel.place_boxed(Pt(0.0), input_bottom, band);
+        panel.place(Pt(0.0), tree_top, tree);
         // The refresh probe: a 1px leaf whose own paint files
         // Refresh when the feed moved — the PANEL keeps painting;
         // hijacking its Paint blanked a frame per landed batch
@@ -544,14 +548,14 @@ impl<'a> SearchViewLayout<'a> {
         let stale = this.search.stale(store, feed);
         if stale {
             panel.place(
-                0.0,
-                0.0,
-                imba::leaf::leaf::<SearchCommand>(1.0, 1.0).event(move |_arena, event, _size| {
-                    match event {
+                Pt(0.0),
+                Pt(0.0),
+                imba::leaf::leaf::<SearchCommand>(Pt(0.5), Pt(0.5)).event(
+                    move |_arena, event, _size| match event {
                         Event::Paint { .. } => EventResult::command(SearchCommand::Refresh),
                         _ => EventResult::Ignored,
-                    }
-                }),
+                    },
+                ),
             );
         }
         panel.wrap_realized(move |panel| SearchPanelWidget {
@@ -580,7 +584,7 @@ impl<'a> imba::layout::Layout<'a, <SearchView as imba::View>::Command> for Searc
 struct SearchPanelWidget<'a> {
     panel: imba::container::RealizedContainer<'a, SearchCommand>,
     size: Size,
-    input_bottom: f32,
+    input_bottom: Pt,
 }
 
 impl<'a> imba::Widget<'a, SearchCommand> for SearchPanelWidget<'a> {
@@ -672,7 +676,8 @@ fn seeded_input(store: &imba::store::Store, ui: &imba::ui::UiCtx, text: &str) ->
     );
     let document =
         editor::document::Document::new(text::text::Text::from_string_exact(text), markup);
-    let mut input = EditorView::of_document(document, 600.0, store, ui, &editor::theme::embedded());
+    let mut input =
+        EditorView::of_document(document, Pt(300.0), store, ui, &editor::theme::embedded());
     input
         .document
         .mark_input(input.editor, editor::theme::StyleId::QuerySmall);
@@ -875,21 +880,21 @@ mod tests {
         let _ = hikit::modal::ModalView::take_request(&mut view);
 
         let mut opened = false;
-        let mut y = 4.0;
-        while y < 396.0 && !opened {
+        let mut y = Pt(4.0);
+        while y < Pt(396.0) && !opened {
             let commands = {
                 let arena = Arena::default();
                 let widget = imba::Thunk::realize(
                     imba::layout::Layout::layout(
                         view.display(&arena, &store, &ui),
                         &arena,
-                        imba::constraints::Constraints::tight(Size::new(400.0, 400.0)),
+                        imba::constraints::Constraints::tight(Size::new(Pt(400.0), Pt(400.0))),
                     ),
                     &arena,
-                    gfx::Rect::from_wh(400.0, 400.0),
+                    gfx::Rect::from_wh(Pt(400.0), Pt(400.0)),
                 );
                 let event = Event::MouseDown {
-                    point: gfx::Point::new(200.0, y),
+                    point: gfx::Point::new(Pt(200.0), y),
                     button: imba::event::MouseButton::Left,
                     mods: imba::event::Modifiers::default(),
                     count: 1,
@@ -898,7 +903,7 @@ mod tests {
                     &widget,
                     &arena,
                     &event,
-                    gfx::Rect::from_wh(400.0, 400.0),
+                    gfx::Rect::from_wh(Pt(400.0), Pt(400.0)),
                 )
                 .into_commands()
             };
@@ -911,7 +916,7 @@ mod tests {
             ) {
                 opened = true;
             }
-            y += 8.0;
+            y += Pt(8.0);
         }
         assert!(opened, "a click on a results row opens its location");
     }
@@ -1024,13 +1029,18 @@ mod tests {
             imba::layout::Layout::layout(
                 view.display(&arena, store, ui),
                 &arena,
-                Constraints::tight(Size::new(400.0, 400.0)),
+                Constraints::tight(Size::new(Pt(400.0), Pt(400.0))),
             ),
             &arena,
-            gfx::Rect::from_wh(400.0, 400.0),
+            gfx::Rect::from_wh(Pt(400.0), Pt(400.0)),
         );
-        imba::Widget::handle_event(&widget, &arena, event, gfx::Rect::from_wh(400.0, 400.0))
-            .into_commands()
+        imba::Widget::handle_event(
+            &widget,
+            &arena,
+            event,
+            gfx::Rect::from_wh(Pt(400.0), Pt(400.0)),
+        )
+        .into_commands()
     }
 
     fn scroll_move(command: &SearchCommand) -> bool {
@@ -1071,10 +1081,10 @@ mod tests {
         view.perform(
             &mut store,
             &ui,
-            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(300.0)),
+            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(Pt(300.0))),
             &mut batch.effects(),
         );
-        assert_eq!(view.search.scroll_y(), 300.0);
+        assert_eq!(view.search.scroll_y(), Pt(300.0));
 
         // More results land: the face refreshes.
         tall_feed(&mut store, lists, 20, false);
@@ -1085,7 +1095,11 @@ mod tests {
             &mut batch.effects(),
         );
 
-        assert_eq!(view.search.scroll_y(), 300.0, "the landing kept the scroll");
+        assert_eq!(
+            view.search.scroll_y(),
+            Pt(300.0),
+            "the landing kept the scroll"
+        );
         assert_eq!(
             view.search.tree().inner().list().cursor().cloned(),
             cursor,
@@ -1132,7 +1146,7 @@ mod tests {
         view.perform(
             &mut store,
             &ui,
-            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(300.0)),
+            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(Pt(300.0))),
             &mut batch.effects(),
         );
 
@@ -1146,7 +1160,11 @@ mod tests {
             &mut batch.effects(),
         );
 
-        assert_eq!(view.search.scroll_y(), 0.0, "the new set starts at the top");
+        assert_eq!(
+            view.search.scroll_y(),
+            Pt(0.0),
+            "the new set starts at the top"
+        );
         assert_eq!(
             view.search.tree().inner().list().cursor(),
             None,
@@ -1173,7 +1191,7 @@ mod tests {
         let view = view(&mut store, &ui, lists);
         let widest = view.search.tree().inner().list().widest_row();
         assert!(
-            widest > 1000.0,
+            widest > Pt(1000.0),
             "the row holds the whole context, not the width of the dock: {widest}"
         );
     }
@@ -1190,17 +1208,17 @@ mod tests {
         view.perform(
             &mut store,
             &ui,
-            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(300.0)),
+            SearchCommand::List(imba::scroll::ScrollCommand::SetScrollY(Pt(300.0))),
             &mut batch.effects(),
         );
-        assert_eq!(view.search.scroll_y(), 300.0, "the TREE scrolled");
+        assert_eq!(view.search.scroll_y(), Pt(300.0), "the TREE scrolled");
 
         let commands = pump(
             &view,
             &store,
             &ui,
             &Event::MouseDown {
-                point: gfx::Point::new(200.0, 10.0),
+                point: gfx::Point::new(Pt(200.0), Pt(10.0)),
                 button: imba::event::MouseButton::Left,
                 mods: imba::event::Modifiers::default(),
                 count: 1,

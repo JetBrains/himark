@@ -6,6 +6,7 @@ use documents::entity_view::EditorIdView;
 use editor::editor_view::EditorCommand;
 use editor::reparse::ReparseOutcome;
 use editor::reparse::ReparseWork;
+use gfx::Pt;
 use imba::{store::Store, View};
 
 fn test_docs() -> imba::store::Id<documents::OpenDocuments> {
@@ -61,7 +62,7 @@ fn search_doc_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
     let mut store = Store::new();
     let mut document = document_from_markdown(source, &store, ui, &test_theme());
     let narrow_editor = document.add_editor(
-        320.0,
+        Pt(160.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -71,7 +72,7 @@ fn search_doc_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
         &mut imba::effect::Batch::new().effects(),
     );
     let wide_editor = document.add_editor(
-        720.0,
+        Pt(360.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -130,13 +131,13 @@ fn search_doc_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
             }
             5 => {
                 let mut view = editor;
-                let y = (rand() % 12_000) as f32;
+                let y = Pt((rand() % 12_000) as f32 * 0.5);
                 view.perform(
                     &mut store,
                     ::editor::test_document::test_ui(),
                     EditorCommand::Click {
                         kind: editor::editor_view::ClickKind::Set,
-                        point: gfx::Point::new((rand() % 500) as f32, y),
+                        point: gfx::Point::new(Pt((rand() % 500) as f32 * 0.5), y),
                     },
                     &mut batch.effects(),
                 );
@@ -242,7 +243,7 @@ fn the_search_design_doc_survives_the_bounded_open_tail() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     let mut store = imba::store::Store::new();

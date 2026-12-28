@@ -10,14 +10,15 @@
 //! windows), displacement + ⌘I mid-stream, and a verbatim REPLAY of
 //! the stream (an overlapping subscription must fold to one copy).
 
+#[allow(unused_imports)]
+#[allow(unused_imports)]
+use gfx::Pt;
 use himark_plugins::EngineAgents as _;
 #[allow(unused_imports)]
 use himark_plugins::HimarkEngineExt as _;
 use workbench_shell::app::WorkbenchShell as _;
 #[allow(unused_imports)]
 use workbench_shell::app_ext::AppExt as _;
-#[allow(unused_imports)]
-#[allow(unused_imports)]
 use workbench_shell::capi::WindowEngine;
 #[allow(unused_imports)]
 use workbench_shell::test_support::TestSupport as _;
@@ -450,7 +451,13 @@ fn settle_until(
             "never settled: {what}; transcript: {:?}",
             transcript(engine)
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(engine);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -618,7 +625,13 @@ fn two_windows_hold_one_conversation() {
         }),
     )]));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(second, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        second,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
     for batch in long_turn_stream("t-live") {
@@ -627,7 +640,13 @@ fn two_windows_hold_one_conversation() {
     settle_until(&mut engine, window, "the stream closed", |engine| {
         turn_text(&transcript(engine), "t-live").contains("the closing word")
     });
-    let _ = engine.draw(second, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        second,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(&mut engine);
 
     let views = chat_record(&engine).expect("the chat").view_transcripts();
@@ -725,7 +744,13 @@ fn said(engine: &HimarkEngine) -> String {
 
 fn paint(engine: &mut HimarkEngine, window: himark::bridge::ViewBridgeId) {
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+    let _ = engine.draw(
+        window,
+        &surface.canvas(),
+        Pt(550.0),
+        Pt(400.0),
+        gfx::Density(2.0),
+    );
     settle(engine);
 }
 
@@ -1009,7 +1034,13 @@ fn a_turn_of_hundreds_of_edits_never_stalls_a_frame() {
 
             let born_before = editor::document::Document::born_on_this_thread();
             let frame = std::time::Instant::now();
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             engine.drain();
             frames.push(frame.elapsed());
             assert_eq!(
@@ -1150,22 +1181,41 @@ fn a_scroll_tick_builds_one_tree() {
     // (a fling culls the middle — unpainted rows never wake), the
     // worker landing builds between steps.
     for _ in 0..90 {
-        let _ = workbench_shell::test_driver::scroll_at(&mut engine, 550.0, 400.0, 600.0);
+        let _ =
+            workbench_shell::test_driver::scroll_at(&mut engine, Pt(275.0), Pt(200.0), Pt(300.0));
         engine.worker().run_pending();
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
     }
     // Land every straggler, then return to the top and settle.
     for _ in 0..60 {
         engine.worker().run_pending();
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let _ = workbench_shell::test_driver::scroll(&mut engine, -10_000_000.0);
+    let _ = workbench_shell::test_driver::scroll(&mut engine, Pt(-10_000_000.0));
     for _ in 0..30 {
         engine.worker().run_pending();
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
     }
 
@@ -1178,12 +1228,19 @@ fn a_scroll_tick_builds_one_tree() {
     let mut ticks: Vec<std::time::Duration> = Vec::new();
     for at in 0..TICKS {
         let started = std::time::Instant::now();
-        let _ = workbench_shell::test_driver::scroll_at(&mut engine, 550.0, 400.0, 90.0);
+        let _ =
+            workbench_shell::test_driver::scroll_at(&mut engine, Pt(275.0), Pt(200.0), Pt(45.0));
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
             imba::anim::AnimationClock::from_millis(60_000.0 + at as f64 * 8.0),
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
         ticks.push(started.elapsed());
     }
@@ -1247,16 +1304,22 @@ fn a_panned_gesture_scrolls_the_chat_up() {
             &mut engine,
             imba::anim::AnimationClock::from_millis(now),
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
     }
 
     let before = chat_record(&engine)
         .expect("the chat record")
         .rows_scroll_probe();
-    let tail = before.iter().cloned().fold(0.0f32, f32::max);
+    let tail = before.iter().cloned().fold(Pt::ZERO, Pt::max);
     assert!(
-        tail > 1000.0,
+        tail > Pt(500.0),
         "the transcript opened pinned to a tall tail: {before:?}"
     );
 
@@ -1265,24 +1328,35 @@ fn a_panned_gesture_scrolls_the_chat_up() {
     let gesture = imba::event::ScrollGesture::default();
     gesture.begin();
     for _ in 0..10 {
-        let _ =
-            workbench_shell::test_driver::scroll_with(&mut engine, &gesture, 550.0, 400.0, -60.0);
+        let _ = workbench_shell::test_driver::scroll_with(
+            &mut engine,
+            &gesture,
+            Pt(275.0),
+            Pt(200.0),
+            Pt(-30.0),
+        );
         now += 16.0;
         let _ = workbench_shell::test_driver::animate(
             &mut engine,
             imba::anim::AnimationClock::from_millis(now),
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
     }
 
     let after = chat_record(&engine)
         .expect("the chat record")
         .rows_scroll_probe();
-    let panned = after.iter().cloned().fold(f32::MAX, f32::min);
+    let panned = after.iter().cloned().fold(Pt::MAX, Pt::min);
     assert!(
-        panned < tail - 300.0,
-        "ten 60px pan deltas moved the transcript from {tail} to {after:?} — the scroll was consumed but never applied"
+        panned < tail - Pt(150.0),
+        "ten 30pt pan deltas moved the transcript from {tail} to {after:?} — the scroll was consumed but never applied"
     );
 }
 
@@ -1313,7 +1387,13 @@ fn idle_clock_ticks_are_quiet() {
             &mut engine,
             imba::anim::AnimationClock::from_millis(now),
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         engine.drain();
     }
 

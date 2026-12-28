@@ -276,7 +276,7 @@ impl View for FolderPicker {
         let gap = chrome.footer_gap;
         let lead = |first: bool| Insets {
             left: match first {
-                true => 0.0,
+                true => gfx::Pt::ZERO,
                 false => gap,
             },
             ..Default::default()
@@ -324,7 +324,7 @@ impl View for FolderPicker {
         // The tree takes what the bands leave.
         let rule = || {
             imba::layout::Fill::<FolderPickerCommand>::new()
-                .height(1.0)
+                .height(gfx::Pt(0.5))
                 .backdrop(hikit::ui::ground(ink.rule.0))
         };
         let column = Column::new(arena)

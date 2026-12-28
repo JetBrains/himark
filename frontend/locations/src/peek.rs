@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use gfx::{Paint, Rect, Size};
+use gfx::{Paint, Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -36,9 +36,9 @@ use hikit::{list_keyboard::ListKeyCommand, list_keyboard::ListKeyboardController
 use hikit::{tree_item::tree_toggle, tree_item::TreeListCommand};
 use imba::list::{ActivateTrigger, ListOps};
 
-const PEEK_HEIGHT: f32 = 280.0;
+const PEEK_HEIGHT: Pt = Pt(140.0);
 
-const HEADER_HEIGHT: f32 = 24.0;
+const HEADER_HEIGHT: Pt = Pt(12.0);
 
 #[derive(Clone)]
 pub(crate) enum PeekCommand {
@@ -79,7 +79,7 @@ pub(crate) struct PeekView {
     /// push → swap two-step so the card can remove itself.
     host: Option<documents::DocumentId>,
     key: Option<InlayKey>,
-    width: f32,
+    width: Pt,
     lists: imba::store::Id<LocationLists>,
     feed: FeedId,
 
@@ -122,7 +122,7 @@ impl PeekView {
     pub fn new(
         store: &Store,
         host: Option<documents::DocumentId>,
-        width: f32,
+        width: Pt,
         lists: imba::store::Id<LocationLists>,
         feed: FeedId,
         promote: Arc<dyn Fn(&mut Store) + Send + Sync>,
@@ -314,7 +314,7 @@ impl PeekView {
         let reveal = view
             .document
             .caret_content_rect(editor, hit, store, ui, &theme)
-            .map(|(_, y, _, _)| (y - PEEK_HEIGHT / 3.0).max(0.0));
+            .map(|(_, y, _, _)| (y - PEEK_HEIGHT / 3.0).max(Pt(0.0)));
         if let Some(reveal) = reveal {
             preview.set_scroll_y(reveal);
         }
@@ -364,7 +364,7 @@ impl PeekView {
             document.replace_markup(markup, tints, &[target.clone()], store, ui, &theme, fx)
         });
 
-        let detail = (self.width * 0.6 - 1.0).max(120.0);
+        let detail = (self.width * 0.6 - Pt(0.5)).max(Pt(60.0));
         let editor = fx.scope(scoped, |fx| {
             document.add_editor(
                 detail,
@@ -383,14 +383,14 @@ impl PeekView {
         });
         let reveal = document
             .caret_content_rect(editor, hit, store, ui, &theme)
-            .map(|(_, y, _, _)| (y - PEEK_HEIGHT / 3.0).max(0.0))
-            .unwrap_or(0.0);
+            .map(|(_, y, _, _)| (y - PEEK_HEIGHT / 3.0).max(Pt(0.0)))
+            .unwrap_or(Pt(0.0));
         let mut view = EditorView {
             document,
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         };
         view.set_caret(hit);
@@ -597,35 +597,38 @@ impl<'a> PeekViewLayout<'a> {
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <PeekView as imba::View>::Command> + 'a {
         let PeekViewLayout { this, store, ui } = *self;
-        let width = constraints.max.width.min(this.width).max(120.0);
+        let width = constraints.max.width.min(this.width).max(Pt(60.0));
         let size = Size::new(width, PEEK_HEIGHT);
         let chrome = editor::env::Themes::of(store).part(::hikit::chrome::PeekerChrome::KEY);
         let fill = chrome.background.0;
         let rule = chrome.rule.0;
-        let master = (width * 0.4).max(120.0);
+        let master = (width * 0.4).max(Pt(60.0));
 
         let mut card = imba::container::container(arena, size);
         let backdrop = imba::leaf::leaf::<PeekCommand>(width, PEEK_HEIGHT).paint_instead(
-            move |_arena, canvas, rect| {
+            move |_arena, canvas, grid, rect| {
                 let mut paint = Paint::default();
                 paint.set_color(fill);
-                canvas.draw_rect(rect, &paint);
+                canvas.draw_rect(grid.rect(rect), &paint);
                 paint.set_color(rule);
-                for y in [rect.top, rect.top + HEADER_HEIGHT, rect.bottom - 1.0] {
-                    canvas.draw_rect(Rect::from_xywh(rect.left, y, rect.width(), 1.0), &paint);
+                for y in [rect.top, rect.top + HEADER_HEIGHT, rect.bottom - Pt(0.5)] {
+                    canvas.draw_rect(
+                        grid.rect(Rect::from_xywh(rect.left, y, rect.width(), Pt(0.5))),
+                        &paint,
+                    );
                 }
                 canvas.draw_rect(
-                    Rect::from_xywh(
+                    grid.rect(Rect::from_xywh(
                         rect.left + master,
                         rect.top + HEADER_HEIGHT,
-                        1.0,
+                        Pt(0.5),
                         rect.height() - HEADER_HEIGHT,
-                    ),
+                    )),
                     &paint,
                 );
             },
         );
-        card.place(0.0, 0.0, backdrop);
+        card.place(Pt(0.0), Pt(0.0), backdrop);
 
         // The header: the feed's title and stream state, plus the
         // promote chip fronting the SAME feed in the Search tab.
@@ -655,30 +658,30 @@ impl<'a> PeekViewLayout<'a> {
                     max: Size::new(width, HEADER_HEIGHT),
                 },
             );
-        card.place_boxed(0.0, 0.0, header);
+        card.place_boxed(Pt(0.0), Pt(0.0), header);
 
         card.place(
-            0.0,
-            HEADER_HEIGHT + 1.0,
+            Pt(0.0),
+            HEADER_HEIGHT + Pt(0.5),
             imba::layout::Layout::layout(
                 this.tree.display(arena, store, ui),
                 arena,
-                Constraints::tight(Size::new(master, PEEK_HEIGHT - HEADER_HEIGHT - 2.0)),
+                Constraints::tight(Size::new(master, PEEK_HEIGHT - HEADER_HEIGHT - Pt(1.0))),
             )
             .map(PeekCommand::Tree),
         );
         if let Some(preview) = &this.preview {
             card.place(
-                master + 1.0,
-                HEADER_HEIGHT + 1.0,
+                master + Pt(0.5),
+                HEADER_HEIGHT + Pt(0.5),
                 imba::layout::Layout::layout(
                     preview.display(arena, store, ui),
                     arena,
                     Constraints {
                         min: Size::default(),
                         max: Size::new(
-                            (width - master - 1.0).max(1.0),
-                            PEEK_HEIGHT - HEADER_HEIGHT - 2.0,
+                            (width - master - Pt(0.5)).max(Pt(0.5)),
+                            PEEK_HEIGHT - HEADER_HEIGHT - Pt(1.0),
                         ),
                     },
                 )
@@ -692,14 +695,14 @@ impl<'a> PeekViewLayout<'a> {
             .is_some_and(|row| row.generation != this.shown);
         if stale {
             card.place(
-                0.0,
-                0.0,
-                imba::leaf::leaf::<PeekCommand>(1.0, 1.0).event(move |_arena, event, _size| {
-                    match event {
+                Pt(0.0),
+                Pt(0.0),
+                imba::leaf::leaf::<PeekCommand>(Pt(0.5), Pt(0.5)).event(
+                    move |_arena, event, _size| match event {
                         Event::Paint { .. } => EventResult::command(PeekCommand::Refresh),
                         _ => EventResult::Ignored,
-                    }
-                }),
+                    },
+                ),
             );
         }
         card.wrap_realized(move |card| PeekWidget { card, size })
@@ -883,7 +886,7 @@ mod tests {
         let mut view = PeekView::new(
             &store,
             None,
-            600.0,
+            Pt(600.0),
             lists,
             feed,
             Arc::new(|_: &mut Store| {}),
@@ -947,7 +950,7 @@ mod tests {
         let mut view = PeekView::new(
             &store,
             None,
-            600.0,
+            Pt(600.0),
             lists,
             feed,
             Arc::new(|_: &mut Store| {}),
@@ -969,7 +972,7 @@ mod tests {
         let theme = editor::theme::embedded();
         let mut batch = imba::effect::Batch::new();
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             ::editor::document::EditorBuild::Complete,
             &[],
@@ -1017,7 +1020,7 @@ mod tests {
         let theme = editor::theme::embedded();
         let mut batch = imba::effect::Batch::new();
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             ::editor::document::EditorBuild::Complete,
             &[],
@@ -1047,17 +1050,17 @@ mod tests {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         };
-        let viewport = gfx::Rect::from_wh(600.0, 500.0);
+        let viewport = gfx::Rect::from_wh(Pt(600.0), Pt(500.0));
         let dispatch = |view: &editor::editor_view::EditorView, event: &imba::event::Event<'_>| {
             let arena = imba::arena::Arena::default();
             let widget = imba::Thunk::realize(
                 imba::layout::Layout::layout(
                     imba::View::display(view, &arena, store, ui),
                     &arena,
-                    imba::constraints::Constraints::tight(gfx::Size::new(600.0, 500.0)),
+                    imba::constraints::Constraints::tight(gfx::Size::new(Pt(600.0), Pt(500.0))),
                 ),
                 &arena,
                 viewport,
@@ -1068,7 +1071,7 @@ mod tests {
         let click = dispatch(
             &view,
             &imba::event::Event::MouseDown {
-                point: gfx::Point::new(100.0, line + 150.0),
+                point: gfx::Point::new(Pt(100.0), line + Pt(150.0)),
                 button: imba::event::MouseButton::Left,
                 mods: Default::default(),
                 count: 1,
@@ -1082,9 +1085,9 @@ mod tests {
         let commands = dispatch(
             &view,
             &imba::event::Event::Scroll {
-                point: gfx::Point::new(100.0, line + 150.0),
-                delta_x: 0.0,
-                delta_y: 40.0,
+                point: gfx::Point::new(Pt(100.0), line + Pt(150.0)),
+                delta_x: Pt(0.0),
+                delta_y: Pt(40.0),
                 gesture: &gesture,
             },
         );
@@ -1104,9 +1107,9 @@ mod tests {
         let slam = dispatch(
             &view,
             &imba::event::Event::Scroll {
-                point: gfx::Point::new(100.0, line + 150.0),
-                delta_x: 0.0,
-                delta_y: 5_000.0,
+                point: gfx::Point::new(Pt(100.0), line + Pt(150.0)),
+                delta_x: Pt(0.0),
+                delta_y: Pt(5000.0),
                 gesture: &gesture,
             },
         );
@@ -1118,9 +1121,9 @@ mod tests {
         let again = dispatch(
             &view,
             &imba::event::Event::Scroll {
-                point: gfx::Point::new(100.0, line + 150.0),
-                delta_x: 0.0,
-                delta_y: 40.0,
+                point: gfx::Point::new(Pt(100.0), line + Pt(150.0)),
+                delta_x: Pt(0.0),
+                delta_y: Pt(40.0),
                 gesture: &gesture,
             },
         );
@@ -1164,7 +1167,9 @@ mod tests {
             ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
             use imba::layout::LayoutExt as _;
-            self.scroll.display(arena, store, ui).sized(200.0, 300.0)
+            self.scroll
+                .display(arena, store, ui)
+                .sized(Pt(200.0), Pt(300.0))
         }
     }
 
@@ -1188,7 +1193,7 @@ mod tests {
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
             use imba::thunk_ext::ThunkExt as _;
-            imba::layout::fixed(imba::leaf::leaf::<u32>(200.0, 2000.0).event(
+            imba::layout::fixed(imba::leaf::leaf::<u32>(Pt(200.0), Pt(2000.0)).event(
                 |_arena, event, _size| match event {
                     imba::event::Event::MouseDown { .. } => imba::event::EventResult::command(7),
                     _ => imba::event::EventResult::Ignored,
@@ -1216,12 +1221,15 @@ mod tests {
             _store: &'a imba::store::Store,
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-            imba::layout::fixed(imba::leaf::leaf::<std::convert::Infallible>(200.0, 111.0))
+            imba::layout::fixed(imba::leaf::leaf::<std::convert::Infallible>(
+                Pt(200.0),
+                Pt(111.0),
+            ))
         }
     }
 }
 
-const GOTO_FALLBACK_WIDTH: f32 = 600.0;
+const GOTO_FALLBACK_WIDTH: Pt = Pt(300.0);
 
 fn peek_markup() -> editor::markup::MarkupId {
     static ID: std::sync::OnceLock<editor::markup::MarkupId> = std::sync::OnceLock::new();
@@ -1297,7 +1305,7 @@ impl documents::dynamic::DocumentCommand for GoToReference {
         crate::open_feed(store, lists, feed, "References".to_owned(), String::new());
         let theme = ::editor::env::Themes::of(store);
         let width = match document.layout_width(editor) {
-            width if width > 1.0 => width,
+            width if width > Pt(0.5) => width,
             _ => GOTO_FALLBACK_WIDTH,
         };
         let host = Some(document_id);

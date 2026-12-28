@@ -9,9 +9,8 @@ import UIKit
 /// (frontend/editor/assets/theme-ios.json, theme-ios-light.json):
 /// the `ink` the engine paints with and the `shell` section no Rust
 /// part reads — the bar, the section words, and the ramp they are set
-/// in. The files speak physical pixels at the pair's `scale`; every
-/// metric here is already in points, so a word SwiftUI sets stands
-/// exactly as tall as the engine's next to it. Nothing in the views
+/// in. The files speak points, as the engine and SwiftUI do, so a
+/// word SwiftUI sets stands exactly as tall as the engine's next to it. Nothing in the views
 /// names a size or a color: it all comes from here.
 struct ShellTheme {
     /// One rung of the ramp: the size and tracking in points, the
@@ -73,11 +72,10 @@ struct ShellTheme {
         guard
             let ui = json["ui"] as? [String: Any],
             let ink = ui["ink"] as? [String: Any],
-            let shell = ui["shell"] as? [String: Any],
-            let scale = shell["scale"] as? Double, scale > 0
+            let shell = ui["shell"] as? [String: Any]
         else { return nil }
         let points = { (key: String) -> CGFloat? in
-            (shell[key] as? Double).map { CGFloat($0 / scale) }
+            (shell[key] as? Double).map { CGFloat($0) }
         }
         let color = { (key: String) -> Color? in
             (ink[key] as? String).flatMap(Color.init(hex:))
@@ -91,8 +89,8 @@ struct ShellTheme {
                 let tracking = rung["tracking"] as? Double
             else { return nil }
             return Role(
-                size: CGFloat(size / scale), weight: CGFloat(weight), width: CGFloat(width),
-                tracking: CGFloat(tracking / scale))
+                size: CGFloat(size), weight: CGFloat(weight), width: CGFloat(width),
+                tracking: CGFloat(tracking))
         }
         guard
             let ground = color("ground"), let rule = color("rule"),

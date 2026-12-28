@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use gfx::{Canvas, Rect, Size};
+use gfx::{Canvas, Pt, Rect, Size};
 
 use crate::{
     arena::Arena,
@@ -31,7 +31,7 @@ pub trait ThunkExt<'a, Command>: Thunk<'a, Command> + Sized {
     where
         Self: 'a,
         Command: 'a,
-        F: Fn(&Arena, &Canvas<'_>, Rect) + 'a,
+        F: Fn(&Arena, &Canvas<'_>, gfx::Grid, Rect) + 'a,
     {
         PaintThunk {
             inner: self,
@@ -45,7 +45,7 @@ pub trait ThunkExt<'a, Command>: Thunk<'a, Command> + Sized {
     where
         Self: 'a,
         Command: 'a,
-        F: Fn(&Arena, &Canvas<'_>, Rect) + 'a,
+        F: Fn(&Arena, &Canvas<'_>, gfx::Grid, Rect) + 'a,
     {
         PaintThunk {
             inner: self,
@@ -59,7 +59,7 @@ pub trait ThunkExt<'a, Command>: Thunk<'a, Command> + Sized {
     where
         Self: 'a,
         Command: 'a,
-        F: Fn(&Arena, &Canvas<'_>, Rect) + 'a,
+        F: Fn(&Arena, &Canvas<'_>, gfx::Grid, Rect) + 'a,
     {
         PaintThunk {
             inner: self,
@@ -162,7 +162,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -189,7 +189,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -219,7 +219,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -245,13 +245,13 @@ struct PaintThunk<Inner, Command, F> {
 impl<'a, Command: 'a, Inner, F> Thunk<'a, Command> for PaintThunk<Inner, Command, F>
 where
     Inner: Thunk<'a, Command> + 'a,
-    F: Fn(&Arena, &Canvas<'_>, Rect) + 'a,
+    F: Fn(&Arena, &Canvas<'_>, gfx::Grid, Rect) + 'a,
 {
     fn size(&self) -> Size {
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -285,7 +285,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -317,7 +317,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -355,7 +355,7 @@ where
         self.inner.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.inner.first_baseline()
     }
 
@@ -389,10 +389,15 @@ where
         viewport: Rect,
     ) -> EventResult<Command> {
         match event {
-            Event::Paint { canvas, focused } => self.inner.handle_event(
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => self.inner.handle_event(
                 arena,
                 &Event::Paint {
                     canvas: *canvas,
+                    grid: *grid,
                     focused: *focused && self.focused,
                 },
                 viewport,
@@ -483,7 +488,7 @@ struct PaintWidget<Inner, F> {
 impl<'a, Command: 'a, Inner, F> Widget<'a, Command> for PaintWidget<Inner, F>
 where
     Inner: Widget<'a, Command>,
-    F: Fn(&Arena, &Canvas<'_>, Rect),
+    F: Fn(&Arena, &Canvas<'_>, gfx::Grid, Rect),
 {
     fn size(&self) -> Size {
         self.inner.size()
@@ -509,14 +514,16 @@ where
         event: &Event<'_>,
         viewport: Rect,
     ) -> EventResult<Command> {
-        let (canvas, rect) = match event {
-            Event::Paint { canvas, .. } => (*canvas, Rect::from_size(self.inner.size())),
+        let (canvas, grid, rect) = match event {
+            Event::Paint { canvas, grid, .. } => {
+                (*canvas, *grid, Rect::from_size(self.inner.size()))
+            }
             _ => return self.inner.handle_event(arena, event, viewport),
         };
 
         match self.mode {
             PaintMode::Below => {
-                (self.paint)(arena, canvas, rect);
+                (self.paint)(arena, canvas, grid, rect);
                 match self.inner.handle_event(arena, event, viewport) {
                     EventResult::Ignored => EventResult::handled(),
                     result => result,
@@ -524,14 +531,14 @@ where
             }
             PaintMode::Above => {
                 let result = self.inner.handle_event(arena, event, viewport);
-                (self.paint)(arena, canvas, rect);
+                (self.paint)(arena, canvas, grid, rect);
                 match result {
                     EventResult::Ignored => EventResult::handled(),
                     result => result,
                 }
             }
             PaintMode::Instead => {
-                (self.paint)(arena, canvas, rect);
+                (self.paint)(arena, canvas, grid, rect);
                 EventResult::handled()
             }
         }

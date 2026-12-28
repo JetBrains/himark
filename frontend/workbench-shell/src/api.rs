@@ -188,7 +188,7 @@ impl WindowRecord {
             "id" => Some(self.id.raw().into()),
             "size" => {
                 let size = window.viewport_size();
-                Some(json!([size.width, size.height]))
+                Some(json!([size.width.0, size.height.0]))
             }
             "session" => Some(crate::place_codecs::session_json(store, &home())),
             "focus" => Some(focus(window).into()),

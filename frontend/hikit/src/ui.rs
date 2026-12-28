@@ -7,23 +7,25 @@
 //! (`ListRow`, `Surface`) and pick roles; a bare f32 in a view is a
 //! smell.
 
-use gfx::{Color, Paint, Rect};
+use gfx::{Color, Paint, Pt, Rect};
 use imba::{
     arena::Arena, constraints::Constraints, layout::LayoutExt as _, store::Store, ui::UiCtx,
 };
 
 /// The spacing scale — every inset and gap is one of these.
 pub mod space {
-    pub const XS: f32 = 4.0;
-    pub const S: f32 = 8.0;
-    pub const M: f32 = 12.0;
-    pub const L: f32 = 16.0;
-    pub const XL: f32 = 24.0;
+    use gfx::Pt;
+
+    pub const XS: Pt = Pt(2.0);
+    pub const S: Pt = Pt(4.0);
+    pub const M: Pt = Pt(6.0);
+    pub const L: Pt = Pt(8.0);
+    pub const XL: Pt = Pt(12.0);
 }
 
 /// Corner radii: cards, wells, chips.
-pub const RADIUS: f32 = 10.0;
-pub const RADIUS_S: f32 = 6.0;
+pub const RADIUS: Pt = Pt(5.0);
+pub const RADIUS_S: Pt = Pt(3.0);
 
 /// A typography role resolved against the theme: font, color,
 /// tracking. Placement is never part of the style — text sits on the
@@ -32,7 +34,7 @@ pub const RADIUS_S: f32 = 6.0;
 pub struct TextStyle {
     pub font: gfx::Font,
     pub color: Color,
-    pub tracking: f32,
+    pub tracking: Pt,
     pub shaper: std::rc::Rc<imba::layout::TextShaper>,
 }
 
@@ -42,14 +44,14 @@ impl TextStyle {
         self
     }
 
-    pub fn sized(mut self, size: f32) -> Self {
+    pub fn sized(mut self, size: Pt) -> Self {
         self.font.set_size(size);
         self
     }
 
     /// The role's line height, from the font's own metrics (ascent
     /// plus descent, rounded up) — what a row of this text is tall.
-    pub fn line_height(&self) -> f32 {
+    pub fn line_height(&self) -> Pt {
         let metrics = self.font.metrics().1;
         (-metrics.ascent + metrics.descent).ceil()
     }
@@ -188,7 +190,7 @@ pub fn text(style: &TextStyle, content: impl Into<String>) -> imba::layout::Text
 pub struct Surface {
     pub fill: Option<Color>,
     pub border: Option<Color>,
-    pub radius: f32,
+    pub radius: Pt,
 }
 
 impl Surface {
@@ -216,14 +218,14 @@ impl Surface {
         }
     }
 
-    pub fn radius(mut self, radius: f32) -> Self {
+    pub fn radius(mut self, radius: Pt) -> Self {
         self.radius = radius;
         self
     }
 
     /// The painter, for `.backdrop(...)`.
-    pub fn painter(self) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
-        move |_arena, canvas, rect| self.paint(canvas, rect)
+    pub fn painter(self) -> impl Fn(&Arena, &gfx::Canvas<'_>, gfx::Grid, Rect) {
+        move |_arena, canvas, grid, rect| self.paint(canvas, grid, rect)
     }
 
     /// The DECORATOR: the surface takes the widget it decorates
@@ -232,24 +234,27 @@ impl Surface {
         self,
         inner: impl imba::thunk_ext::ThunkExt<'a, Command> + 'a,
     ) -> impl imba::Thunk<'a, Command> + 'a {
-        inner.paint_below(move |_arena, canvas, rect| self.paint(canvas, rect))
+        inner.paint_below(move |_arena, canvas, grid, rect| self.paint(canvas, grid, rect))
     }
 
-    fn paint(&self, canvas: &gfx::Canvas<'_>, rect: Rect) {
+    fn paint(&self, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
+        let rect = grid.rect(rect);
+        let radius = grid.length(self.radius);
         if let Some(fill) = self.fill {
             paint.set_color(fill);
-            canvas.draw_round_rect(rect, self.radius, self.radius, &paint);
+            canvas.draw_round_rect(rect, radius, radius, &paint);
         }
         if let Some(border) = self.border {
+            let stroke = grid.length(Pt(0.5));
             paint.set_stroke(true);
-            paint.set_stroke_width(1.0);
+            paint.set_stroke_width(stroke);
             paint.set_color(border);
             canvas.draw_round_rect(
-                rect.with_inset((0.5, 0.5)),
-                self.radius,
-                self.radius,
+                rect.with_inset((stroke * 0.5, stroke * 0.5)),
+                radius,
+                radius,
                 &paint,
             );
         }
@@ -270,7 +275,7 @@ impl LinkState {
     /// The mark of the state: a dot in the added ink when connected,
     /// a quiet ring while the connect is on its way, a dot in the
     /// removed ink when the host is offline.
-    pub fn mark(self, store: &Store, diameter: f32, stroke: f32) -> Disc {
+    pub fn mark(self, store: &Store, diameter: Pt, stroke: Pt) -> Disc {
         let ink = ::editor::env::Themes::of(store).part(::editor::theme::InkChrome::KEY);
         match self {
             LinkState::Connected => Disc::filled(ink.added.0, diameter),
@@ -286,13 +291,13 @@ impl LinkState {
 #[derive(Clone, Copy)]
 pub struct Disc {
     pub color: Color,
-    pub diameter: f32,
+    pub diameter: Pt,
     /// `Some(width)` draws a ring of that stroke; `None` fills.
-    pub stroke: Option<f32>,
+    pub stroke: Option<Pt>,
 }
 
 impl Disc {
-    pub fn filled(color: Color, diameter: f32) -> Self {
+    pub fn filled(color: Color, diameter: Pt) -> Self {
         Self {
             color,
             diameter,
@@ -300,7 +305,7 @@ impl Disc {
         }
     }
 
-    pub fn ring(color: Color, diameter: f32, stroke: f32) -> Self {
+    pub fn ring(color: Color, diameter: Pt, stroke: Pt) -> Self {
         Self {
             color,
             diameter,
@@ -328,15 +333,17 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Disc {
             arena,
             imba::thunk_ext::ThunkExt::paint_instead(
                 imba::leaf::leaf::<Command>(diameter, diameter),
-                move |_arena, canvas, rect| {
+                move |_arena, canvas, grid, rect| {
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
                     paint.set_color(color);
+                    let rect = grid.rect(rect);
                     let mut radius = rect.width().min(rect.height()) * 0.5;
                     if let Some(stroke) = stroke {
+                        let stroke = grid.length(stroke);
                         paint.set_stroke(true);
                         paint.set_stroke_width(stroke);
-                        radius = (radius - stroke * 0.5).max(0.5);
+                        radius = (radius - stroke * 0.5).max(gfx::Px(0.5));
                     }
                     let center = (
                         rect.left + rect.width() * 0.5,
@@ -351,37 +358,37 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Disc {
 
 /// A FLAT GROUND painter, for `.backdrop(...)`: the page color under
 /// a column, a sheet — the one fill the redesign keeps (no wells).
-pub fn ground(color: Color) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
-    move |_arena, canvas, rect| {
+pub fn ground(color: Color) -> impl Fn(&Arena, &gfx::Canvas<'_>, gfx::Grid, Rect) {
+    move |_arena, canvas, grid, rect| {
         let mut paint = Paint::default();
         paint.set_color(color);
-        canvas.draw_rect(rect, &paint);
+        canvas.draw_rect(grid.rect(rect), &paint);
     }
 }
 
-/// A vertical hairline RULE as a layout: one pixel wide, the given
+/// A vertical hairline RULE as a layout: half a point wide, the given
 /// height — the column divider.
 pub fn rule_v<'a, Command: 'a>(
     color: Color,
-    height: f32,
+    height: Pt,
 ) -> impl imba::layout::Layout<'a, Command> + imba::layout::LayoutValue + 'a {
     imba::layout::Fill::<Command>::new()
-        .sized(1.0, height)
+        .sized(Pt(0.5), height)
         .backdrop(ground(color))
 }
 
-/// A horizontal hairline RULE as a layout: the given width, one
-/// pixel tall — the rule between bands.
+/// A horizontal hairline RULE as a layout: the given width, half a
+/// point tall — the rule between bands.
 pub fn rule_h<'a, Command: 'a>(
     color: Color,
-    width: f32,
+    width: Pt,
 ) -> impl imba::layout::Layout<'a, Command> + imba::layout::LayoutValue + 'a {
     imba::layout::Fill::<Command>::new()
-        .sized(width, 1.0)
+        .sized(width, Pt(0.5))
         .backdrop(ground(color))
 }
 
-/// Per-edge 1px rules — the hairlines a sheet or panel wears where
+/// Per-edge hairline rules — the hairlines a sheet or panel wears where
 /// a full `Surface::outline` would be too much chrome.
 #[derive(Clone, Copy)]
 pub struct Hairline {
@@ -435,8 +442,8 @@ impl Hairline {
 
     /// The rules as a painter — for `LayoutExt::backdrop` and
     /// `LayoutExt::paint_above`.
-    pub fn painter(self) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
-        move |_arena, canvas, rect| self.paint(canvas, rect)
+    pub fn painter(self) -> impl Fn(&Arena, &gfx::Canvas<'_>, gfx::Grid, Rect) {
+        move |_arena, canvas, grid, rect| self.paint(canvas, grid, rect)
     }
 
     /// The DECORATOR: the rules take the widget they decorate and
@@ -445,33 +452,37 @@ impl Hairline {
         self,
         inner: impl imba::thunk_ext::ThunkExt<'a, Command> + 'a,
     ) -> impl imba::Thunk<'a, Command> + 'a {
-        inner.paint_below(move |_arena, canvas, rect| self.paint(canvas, rect))
+        inner.paint_below(move |_arena, canvas, grid, rect| self.paint(canvas, grid, rect))
     }
 
-    fn paint(&self, canvas: &gfx::Canvas<'_>, rect: Rect) {
+    fn paint(&self, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let mut paint = Paint::default();
         paint.set_color(self.color);
+        // The outer edges stand on the rect's own pixel lines; the
+        // rule's thickness is a stroke width, never lost to rounding.
+        let rect = grid.rect(rect);
+        let rule = grid.length(Pt(0.5));
         if self.top {
             canvas.draw_rect(
-                Rect::from_xywh(rect.left, rect.top, rect.width(), 1.0),
+                Rect::from_xywh(rect.left, rect.top, rect.width(), rule),
                 &paint,
             );
         }
         if self.bottom {
             canvas.draw_rect(
-                Rect::from_xywh(rect.left, rect.bottom - 1.0, rect.width(), 1.0),
+                Rect::from_xywh(rect.left, rect.bottom - rule, rect.width(), rule),
                 &paint,
             );
         }
         if self.left {
             canvas.draw_rect(
-                Rect::from_xywh(rect.left, rect.top, 1.0, rect.height()),
+                Rect::from_xywh(rect.left, rect.top, rule, rect.height()),
                 &paint,
             );
         }
         if self.right {
             canvas.draw_rect(
-                Rect::from_xywh(rect.right - 1.0, rect.top, 1.0, rect.height()),
+                Rect::from_xywh(rect.right - rule, rect.top, rule, rect.height()),
                 &paint,
             );
         }
@@ -484,16 +495,16 @@ impl Hairline {
 #[derive(Clone)]
 pub struct RowStyle {
     /// The label's left inset.
-    pub inset: f32,
+    pub inset: Pt,
     /// The last trail's right inset — separate because a frame (the
     /// tree's indent) may own the left inset while the row still
     /// keeps its trails off the right edge.
-    pub trail_inset: f32,
+    pub trail_inset: Pt,
     pub label: TextStyle,
     pub trail: TextStyle,
     /// The symmetric breathing room above and below the text block —
     /// the row's height is the text plus twice this.
-    pub air: f32,
+    pub air: Pt,
 }
 
 impl RowStyle {
@@ -515,7 +526,7 @@ impl RowStyle {
     pub fn drawer(store: &Store, ui: &UiCtx) -> Self {
         let tree = editor::env::Themes::of(store).part(crate::chrome::TreeChrome::KEY);
         Self {
-            inset: 0.0,
+            inset: Pt::ZERO,
             trail_inset: space::L,
             label: label(store, ui).sized(tree.font_size),
             trail: caption(store, ui).sized(tree.font_size),
@@ -663,7 +674,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command>
                 // not against it.
                 right: match trails.is_empty() && suffix.is_none() {
                     true => style.trail_inset,
-                    false => 0.0,
+                    false => Pt::ZERO,
                 },
                 ..Default::default()
             }));
@@ -672,7 +683,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command>
             row = row.child_by_baseline(suffix.pad_insets(imba::layout::Insets {
                 right: match trails.is_empty() {
                     true => style.trail_inset,
-                    false => 0.0,
+                    false => Pt::ZERO,
                 },
                 ..Default::default()
             }));
@@ -681,14 +692,14 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for ListRow<'a, Command>
         // stretch to the row's height and drag the baseline group's
         // extent with it — the texts would ride the row's top instead
         // of centering.
-        row = row.weighted(1.0, imba::layout::Fill::new().height(0.0));
+        row = row.weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)));
         let last = trails.len().saturating_sub(1);
         for (index, entry) in trails.iter().enumerate() {
             let insets = imba::layout::Insets {
                 left: space::S,
                 right: match index == last {
                     true => style.trail_inset,
-                    false => 0.0,
+                    false => Pt::ZERO,
                 },
                 ..Default::default()
             };
@@ -776,14 +787,14 @@ mod tests {
             &arena,
             Constraints {
                 min: gfx::Size::default(),
-                max: gfx::Size::new(400.0, f32::MAX),
+                max: gfx::Size::new(Pt(400.0), Pt::MAX),
             },
         );
         let baseline = thunk
             .first_baseline()
             .expect("the label answers a baseline");
         assert!(
-            (baseline - expected).abs() < 1.5,
+            (baseline - expected).abs() < Pt(1.5),
             "the label's baseline centers: {baseline} vs expected {expected}"
         );
     }

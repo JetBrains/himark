@@ -4,6 +4,7 @@
 use super::*;
 use crate::theme::ThemeStyles as _;
 use gfx::Painter as _;
+use gfx::Pt;
 
 /// The spike's parity meter: both roads shape the SAME bytes
 /// (the embedded face), paint through skia, and the diff metric
@@ -30,15 +31,15 @@ fn parley_shapes_paints_and_answers_geometry() {
         size,
         &[SpanStyle::plain(color)],
     );
-    assert!(line.width() > 0.0, "the line has advance");
+    assert!(line.width() > Pt(0.0), "the line has advance");
     assert!(line.first_baseline().is_some(), "the line has a baseline");
 
     // Caret x is monotonic over char boundaries.
-    let mut last = -1.0f32;
+    let mut last = Pt(-1.0);
     for (byte, _) in text.char_indices() {
         let x = line.caret_x(byte);
         assert!(
-            x >= last - 0.01,
+            x >= last - Pt(0.01),
             "caret x goes backwards at byte {byte}: {x} < {last}"
         );
         last = x;
@@ -61,7 +62,13 @@ fn parley_shapes_paints_and_answers_geometry() {
         pixmap.bytes().to_vec()
     };
 
-    let parley_pixels = paint_to(&|canvas| line.paint(canvas, (0.0, 4.0)));
+    let parley_pixels = paint_to(&|canvas| {
+        line.paint(
+            canvas,
+            crate::test_document::test_grid(),
+            (Pt(0.0), Pt(2.0)),
+        )
+    });
     assert!(
         parley_pixels.iter().any(|byte| *byte != 0xff),
         "parley painted something"
@@ -73,10 +80,11 @@ fn parley_shapes_paints_and_answers_geometry() {
         color,
         crate::test_document::test_ui(),
         &theme,
-        900.0,
-        0.0,
+        Pt(450.0),
+        Pt(0.0),
     );
-    let skparagraph_pixels = paint_to(&|canvas| shaped.paint(canvas, 4.0));
+    let skparagraph_pixels =
+        paint_to(&|canvas| shaped.paint(canvas, crate::test_document::test_grid(), Pt(2.0)));
 
     let mut diff_sum: u64 = 0;
     let mut diff_pixels = 0usize;
@@ -138,7 +146,12 @@ fn fallback_corpus_keeps_its_eyes_open() {
 
     let mut failures = Vec::new();
     for (name, text, must) in corpus {
-        let line = shaper().shape(text, "Menlo", 24.0, &[SpanStyle::plain(gfx::Color::BLACK)]);
+        let line = shaper().shape(
+            text,
+            "Menlo",
+            Pt(24.0),
+            &[SpanStyle::plain(gfx::Color::BLACK)],
+        );
         let (families, notdefs, total) = shaper().coverage_for_test(&line);
         let verdict = if notdefs == 0 { "ok" } else { "TOFU" };
         eprintln!(
@@ -165,7 +178,7 @@ fn styled_spans_reach_the_blobs() {
     let line = shaper().shape(
         text,
         crate::embedded_fonts::FAMILY,
-        24.0,
+        Pt(24.0),
         &[
             SpanStyle::plain(gfx::Color::BLACK),
             SpanStyle {
@@ -205,14 +218,14 @@ fn the_editor_family_chain_lands_monospace() {
     let narrow = shaper().shape_with_families(
         "iiiiiiiiii",
         &families,
-        24.0,
+        Pt(24.0),
         None,
         &[SpanStyle::plain(gfx::Color::BLACK)],
     );
     let wide = shaper().shape_with_families(
         "mmmmmmmmmm",
         &families,
-        24.0,
+        Pt(24.0),
         None,
         &[SpanStyle::plain(gfx::Color::BLACK)],
     );
@@ -222,7 +235,7 @@ fn the_editor_family_chain_lands_monospace() {
         wide.width()
     );
     assert!(
-        (narrow.width() - wide.width()).abs() < 0.5,
+        (narrow.width() - wide.width()).abs() < Pt(0.5),
         "the chain resolved to a proportional face: i {} vs m {}",
         narrow.width(),
         wide.width()
@@ -240,7 +253,7 @@ fn bold_runs_resolve_a_bold_cut() {
     let line = shaper().shape_with_families(
         text,
         &["SF Mono", "Menlo", "monospace"],
-        24.0,
+        Pt(24.0),
         None,
         &[
             SpanStyle::plain(gfx::Color::BLACK),
@@ -279,7 +292,7 @@ fn variable_fonts_rasterize_the_shaped_instance() {
         let line = shaper().shape_with_families(
             text,
             &["JetBrains Mono"],
-            16.0,
+            Pt(16.0),
             None,
             &[SpanStyle {
                 bold,
@@ -312,7 +325,7 @@ fn variable_fonts_rasterize_the_shaped_instance() {
         let line = shaper().shape_with_families(
             text,
             &families,
-            16.0,
+            Pt(16.0),
             None,
             &[SpanStyle {
                 bold,
@@ -340,7 +353,7 @@ fn caret_x_round_trips_through_hit_testing() {
     let line = shaper().shape_with_families(
         text,
         &["JetBrains Mono"],
-        14.0,
+        Pt(14.0),
         None,
         &[SpanStyle::plain(gfx::Color::BLACK)],
     );
@@ -372,7 +385,7 @@ fn typeface_bridge_caches_hold_across_shapes() {
             let line = shaper().shape_with_families(
                 text,
                 &families,
-                15.0,
+                Pt(15.0),
                 None,
                 &[SpanStyle {
                     bold,

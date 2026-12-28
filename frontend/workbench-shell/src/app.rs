@@ -299,7 +299,13 @@ pub trait WorkbenchShell {
     fn register_toolbar_button(&mut self, button: ::workbench::toolbar::ToolbarButton);
     fn register_row_minter(&mut self, minter: std::sync::Arc<hikit::panel::RowMinter>);
     fn dock_owner_for_tests(&self, window: WindowId) -> Option<&'static str>;
-    fn dispatch_paint(&mut self, window: WindowId, canvas: &Canvas<'_>, size: Size) -> bool;
+    fn dispatch_paint(
+        &mut self,
+        window: WindowId,
+        canvas: &Canvas<'_>,
+        size: Size,
+        density: gfx::Density,
+    ) -> bool;
     fn dispatch_timed(
         &mut self,
         window: WindowId,
@@ -325,12 +331,14 @@ pub trait WorkbenchShell {
         &mut self,
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
+        density: gfx::Density,
     ) -> bool;
     fn draw_window_sized(
         &mut self,
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
         size: gfx::Size,
+        density: gfx::Density,
     ) -> bool;
     #[cfg(any(test, feature = "test-support"))]
     fn draw_window_profiled(
@@ -338,6 +346,7 @@ pub trait WorkbenchShell {
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
         size: gfx::Size,
+        density: gfx::Density,
     ) -> std::time::Duration;
 }
 
@@ -446,13 +455,24 @@ impl WorkbenchShell for Himark {
             .and_then(|entity| entity.dock_owner())
     }
 
-    fn dispatch_paint(&mut self, window: WindowId, canvas: &Canvas<'_>, size: Size) -> bool {
+    fn dispatch_paint(
+        &mut self,
+        window: WindowId,
+        canvas: &Canvas<'_>,
+        size: Size,
+        density: gfx::Density,
+    ) -> bool {
+        let grid = gfx::Grid {
+            density,
+            origin: gfx::Point::new(gfx::Pt::ZERO, gfx::Pt::ZERO),
+        };
         let (id, live) = self.window_origin(window, size);
         let reconciled = self
             .dispatch_bridge(
                 id,
                 imba::event::Event::Paint {
                     canvas,
+                    grid,
                     focused: true,
                 },
                 Some(size),
@@ -465,6 +485,7 @@ impl WorkbenchShell for Himark {
             let theme = ::editor::env::Themes::of(self.store());
             self.stats_mut().paint(
                 canvas,
+                grid,
                 Rect::from_size(size),
                 &theme.part(himark::stats_chrome::StatsChrome::KEY),
             );
@@ -616,19 +637,22 @@ impl WorkbenchShell for Himark {
         }
     }
 
-    /// TEST SUPPORT: no production caller outside this crate.
+    /// TEST SUPPORT: no production caller outside this crate. The
+    /// window fills the canvas, whose pixels stand `density` to a
+    /// point.
     #[doc(hidden)]
     fn draw_window(
         &mut self,
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
+        density: gfx::Density,
     ) -> bool {
-        let size = canvas.base_layer_size();
-        self.draw_window_sized(
-            window,
-            canvas,
-            gfx::Size::new(size.width as f32, size.height as f32),
-        )
+        let pixels = canvas.base_layer_size();
+        let size = gfx::Size::new(
+            gfx::Pt(pixels.width.0 / density.0),
+            gfx::Pt(pixels.height.0 / density.0),
+        );
+        self.draw_window_sized(window, canvas, size, density)
     }
 
     fn draw_window_sized(
@@ -636,6 +660,7 @@ impl WorkbenchShell for Himark {
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
         size: gfx::Size,
+        density: gfx::Density,
     ) -> bool {
         self.stats_mut().begin_frame();
 
@@ -654,7 +679,7 @@ impl WorkbenchShell for Himark {
 
         let render_started = std::time::Instant::now();
 
-        let reconciled = self.dispatch_paint(window, canvas, size);
+        let reconciled = self.dispatch_paint(window, canvas, size, density);
         self.stats_mut().record_reconcile(reconciled);
         self.stats_mut()
             .record_render_sample(render_started.elapsed());
@@ -670,11 +695,12 @@ impl WorkbenchShell for Himark {
         window: ::workbench::window::WindowId,
         canvas: &gfx::Canvas<'_>,
         size: gfx::Size,
+        density: gfx::Density,
     ) -> std::time::Duration {
         self.stats_mut().begin_frame();
         self.sync_viewport_window(window, size);
         let paint_started = std::time::Instant::now();
-        let _ = self.dispatch_paint(window, canvas, size);
+        let _ = self.dispatch_paint(window, canvas, size, density);
         paint_started.elapsed()
     }
 }
@@ -1179,8 +1205,8 @@ impl himark::bridge::BridgeView for WorkbenchView {
 
         let mut container = imba::container::container(arena, size);
         container.place(
-            0.0,
-            0.0,
+            gfx::Pt::ZERO,
+            gfx::Pt::ZERO,
             content
                 .map(move |command| crate::shell::content(window, command))
                 .overlay_host(imba::overlay::WINDOW),

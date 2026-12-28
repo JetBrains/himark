@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -141,9 +141,9 @@ pub enum EditorCommand {
     },
 
     Viewport {
-        width: f32,
-        top: f32,
-        bottom: f32,
+        width: Pt,
+        top: Pt,
+        bottom: Pt,
         anchor: u32,
     },
 
@@ -151,11 +151,11 @@ pub enum EditorCommand {
     /// settle pulse, or paint (docs/editor/viewport-preservation.md §3.1).
     /// Refreshes the retained viewport and supersedes any pending
     /// correction; the full `Viewport` report stays throttled.
-    ViewportTop(f32),
+    ViewportTop(Pt),
 
     ToggleSoftwrap,
 
-    HorizontalScroll(f32),
+    HorizontalScroll(Pt),
 
     Hover(Option<Point>),
 
@@ -189,8 +189,8 @@ pub enum EditorCommand {
     MentionPicked(crate::completion::PickedFile),
 
     Retheme {
-        top: f32,
-        bottom: f32,
+        top: Pt,
+        bottom: Pt,
         anchor: u32,
     },
 
@@ -304,7 +304,7 @@ impl<'a> SharedViewport<'a> {
     /// build paint reads.
     fn viewport(
         &self,
-        band: std::ops::Range<f32>,
+        band: std::ops::Range<Pt>,
     ) -> std::cell::Ref<'_, crate::viewport::EditorViewport> {
         if self.cell.borrow().is_none() {
             *self.cell.borrow_mut() = Some(crate::viewport::EditorViewport::build(
@@ -331,7 +331,7 @@ struct EditorCoreView<'a> {
 
     surface: imba::event::ScrollSurfaceId,
 
-    target_width: f32,
+    target_width: Pt,
 
     reports_geometry: bool,
 
@@ -343,7 +343,7 @@ struct EditorGutterView<'a> {
     size: Size,
 }
 
-pub(crate) fn gutter_font(size: f32) -> gfx::Font {
+pub(crate) fn gutter_font(size: Pt) -> gfx::Font {
     static TYPEFACE: std::sync::OnceLock<gfx::Typeface> = std::sync::OnceLock::new();
     let typeface = TYPEFACE.get_or_init(|| {
         gfx::font::default_typeface(gfx::FontStyle::normal()).expect("a system typeface")
@@ -365,7 +365,12 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
         viewport: Rect,
     ) -> EventResult<EditorCommand> {
         match event {
-            Event::Paint { canvas, focused: _ } => {
+            Event::Paint {
+                canvas,
+                grid,
+                focused: _,
+            } => {
+                let grid = *grid;
                 let chrome = self
                     .shared
                     .theme
@@ -395,12 +400,12 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
                                     _ => chrome.stripe_modified.0,
                                 });
                                 canvas.draw_rect(
-                                    gfx::Rect::from_xywh(
+                                    grid.rect(gfx::Rect::from_xywh(
                                         chrome.stripe_inset,
                                         line.top,
                                         chrome.stripe_width,
                                         line.height,
-                                    ),
+                                    )),
                                     &stripe,
                                 );
                             }
@@ -408,20 +413,29 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
                                 stripe.set_color(chrome.stripe_deleted.0);
                                 match line.before_extent() {
                                     Some(card) => canvas.draw_rect(
-                                        gfx::Rect::from_xywh(
+                                        grid.rect(gfx::Rect::from_xywh(
                                             chrome.stripe_inset,
                                             card.start,
                                             chrome.stripe_width,
                                             card.end - card.start,
-                                        ),
+                                        )),
                                         &stripe,
                                     ),
                                     None => {
                                         let size = chrome.stripe_width * 2.0;
                                         let mut path = gfx::PathBuilder::new();
-                                        path.move_to((chrome.stripe_inset, line.top - size * 0.5));
-                                        path.line_to((chrome.stripe_inset, line.top + size * 0.5));
-                                        path.line_to((chrome.stripe_inset + size, line.top));
+                                        path.move_to(grid.point(Point::new(
+                                            chrome.stripe_inset,
+                                            line.top - size * 0.5,
+                                        )));
+                                        path.line_to(grid.point(Point::new(
+                                            chrome.stripe_inset,
+                                            line.top + size * 0.5,
+                                        )));
+                                        path.line_to(grid.point(Point::new(
+                                            chrome.stripe_inset + size,
+                                            line.top,
+                                        )));
                                         path.close();
                                         canvas.draw_path(&path.detach(), &stripe);
                                     }
@@ -439,7 +453,12 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
                         use std::fmt::Write;
                         let _ = write!(digits, "{number}");
                         let width = font.measure_str(&digits);
-                        canvas.draw_str(&digits, (right - width, baseline).into(), &font, &paint);
+                        canvas.draw_str(
+                            &digits,
+                            grid.point(Point::new(right - width, baseline)),
+                            &font.px(grid.density),
+                            &paint,
+                        );
                     }
 
                     if let Some(foldable) = &line.foldable {
@@ -447,16 +466,21 @@ impl<'a> Widget<'a, EditorCommand> for EditorGutterView<'a> {
                         stroke.set_anti_alias(true);
                         stroke.set_color(chrome.number_color.0);
                         stroke.set_style(gfx::paint::Style::Stroke);
-                        stroke.set_stroke_width(2.0);
-                        let cx = fold_right - chrome.fold_size * 0.5;
-                        let cy = baseline + metrics.ascent * 0.35;
-                        let arm = chrome.fold_size * 0.22;
+                        stroke.set_stroke_width(grid.length(Pt(1.0)));
+                        // The chevron keeps its shape: its centre lands
+                        // on the pixel grid and its arm is one length.
+                        let centre = grid.point(Point::new(
+                            fold_right - chrome.fold_size * 0.5,
+                            baseline + metrics.ascent * 0.35,
+                        ));
+                        let (cx, cy) = (centre.x, centre.y);
+                        let arm = grid.length(chrome.fold_size * 0.22);
                         let mut path = gfx::PathBuilder::new();
                         path.move_to((cx - arm, cy - arm * 0.6));
                         path.line_to((cx, cy + arm * 0.8));
                         path.line_to((cx + arm, cy - arm * 0.6));
                         canvas.save();
-                        canvas.rotate(-90.0 * foldable.spin, Some(gfx::Point::new(cx, cy)));
+                        canvas.rotate(-90.0 * foldable.spin, Some(centre));
                         canvas.draw_path(&path.detach(), &stroke);
                         canvas.restore();
                     }
@@ -499,8 +523,8 @@ impl EditorGutterView<'_> {
     /// layout cursor's).
     fn line_hit<R>(
         &self,
-        band: std::ops::Range<f32>,
-        y: f32,
+        band: std::ops::Range<Pt>,
+        y: Pt,
         pick: impl FnOnce(&crate::viewport::ViewportLine) -> R,
     ) -> Option<R> {
         let data = self.shared.viewport(band);
@@ -510,11 +534,11 @@ impl EditorGutterView<'_> {
             .map(pick)
     }
 
-    fn row_start_at(&self, band: std::ops::Range<f32>, y: f32) -> Option<u32> {
+    fn row_start_at(&self, band: std::ops::Range<Pt>, y: Pt) -> Option<u32> {
         self.line_hit(band, y, |line| line.byte_start)
     }
 
-    fn foldable_at(&self, band: std::ops::Range<f32>, y: f32) -> Option<std::ops::Range<u32>> {
+    fn foldable_at(&self, band: std::ops::Range<Pt>, y: Pt) -> Option<std::ops::Range<u32>> {
         self.line_hit(band, y, |line| {
             line.foldable
                 .as_ref()
@@ -533,7 +557,7 @@ pub struct EditorView {
 
     pub location: Option<crate::location::ResourceLocation>,
 
-    pub gutter_width: f32,
+    pub gutter_width: Pt,
 
     pub base: Option<(Document, crate::diff::DiffId)>,
 }
@@ -541,7 +565,7 @@ pub struct EditorView {
 impl EditorView {
     pub fn of_document(
         mut document: Document,
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -562,14 +586,14 @@ impl EditorView {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt::ZERO,
             base: None,
         }
     }
 
     pub fn complete(
         mut document: Document,
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -590,12 +614,12 @@ impl EditorView {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt::ZERO,
             base: None,
         }
     }
 
-    pub fn input(width: f32, store: &imba::store::Store, ui: &imba::ui::UiCtx) -> Self {
+    pub fn input(width: Pt, store: &imba::store::Store, ui: &imba::ui::UiCtx) -> Self {
         Self::input_styled(width, store, ui, crate::theme::StyleId::Input)
     }
 
@@ -605,7 +629,7 @@ impl EditorView {
     /// style covers the whole text, shapes the placeholder and
     /// marks the caret live.
     pub fn input_styled(
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         style: crate::theme::StyleId,
@@ -654,11 +678,11 @@ impl EditorView {
             .set_placeholder(self.editor, placeholder, ui, theme);
     }
 
-    pub fn content_height(&self) -> f32 {
+    pub fn content_height(&self) -> Pt {
         self.document.content_height(self.editor)
     }
 
-    pub fn layout_width(&self) -> f32 {
+    pub fn layout_width(&self) -> Pt {
         self.document.layout_width(self.editor)
     }
 
@@ -671,7 +695,7 @@ impl EditorView {
     /// TEST SUPPORT: no production caller outside this crate.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn element_heights(&self) -> Vec<(u32, f32)> {
+    pub fn element_heights(&self) -> Vec<(u32, Pt)> {
         self.document.element_heights(self.editor)
     }
 
@@ -714,7 +738,7 @@ impl EditorView {
 
         let constraints = Constraints {
             min: Size::default(),
-            max: Size::new(data.layout_width.max(1.0), f32::MAX),
+            max: Size::new(data.layout_width.max(Pt(0.5)), Pt::MAX),
         };
         for line in &data.lines {
             let line_range = line.byte_start..line.byte_end;
@@ -742,7 +766,7 @@ impl EditorView {
 
                 let widget = interval.inlay.layout(arena, store, ui, constraints);
                 let size = widget.size();
-                let y_centered = content_top + (content_height - size.height).max(0.0) * 0.5;
+                let y_centered = content_top + (content_height - size.height).max(Pt::ZERO) * 0.5;
                 let (x, y) = match interval.inlay.mode {
                     InlayMode::Left
                     | InlayMode::Right
@@ -816,9 +840,9 @@ impl EditorView {
 /// and the visible box of the text.
 #[derive(Clone, Copy)]
 struct PostlineBox {
-    text_left: f32,
-    left: f32,
-    right: f32,
+    text_left: Pt,
+    left: Pt,
+    right: Pt,
 }
 
 /// The room between the text of a line and its postline, the least
@@ -885,7 +909,9 @@ impl EditorView {
                         let x = right - size.width;
                         root.place(
                             x,
-                            line.text_top + row_top + (row_height - size.height).max(0.0) * 0.5,
+                            line.text_top
+                                + row_top
+                                + (row_height - size.height).max(Pt::ZERO) * 0.5,
                             widget.map(move |command| EditorCommand::Postline { key, command }),
                         );
                         x - row_height * POSTLINE_MARGIN
@@ -920,7 +946,7 @@ struct PositionerEntry {
     revision: u64,
     markup_generation: u64,
     line_end: u32,
-    width: f32,
+    width: Pt,
     theme: std::sync::Arc<str>,
     shaped: std::rc::Rc<crate::shaped_line::ShapedLine>,
 }
@@ -968,7 +994,7 @@ fn positioner_line(
     let shaped = std::rc::Rc::new(document.shape_line(
         editor_id,
         line_range.clone(),
-        0.0,
+        Pt::ZERO,
         true,
         store,
         ui,
@@ -1172,7 +1198,7 @@ impl<'a> EditorViewLayout<'a> {
         let EditorViewLayout { this, store, ui } = *self;
         let document = &this.document;
         let editor_id = this.editor;
-        let gutter = this.gutter_width.max(0.0);
+        let gutter = this.gutter_width.max(Pt::ZERO);
 
         let stripes = this.base.as_ref().map(|(_, id)| *id);
 
@@ -1193,7 +1219,7 @@ impl<'a> EditorViewLayout<'a> {
         };
         let size = match softwrap {
             true => Size::new(core_size.width + gutter, core_size.height),
-            false => Size::new(gutter + target_width.max(0.0), core_size.height),
+            false => Size::new(gutter + target_width.max(Pt::ZERO), core_size.height),
         };
         let focused = match crate::env::FrameFocus::of(store) {
             Some(seat) => document.seat_key(editor_id) == Some(seat),
@@ -1206,16 +1232,16 @@ impl<'a> EditorViewLayout<'a> {
                 theme: crate::env::Themes::of(store),
                 store,
                 ui,
-                number_lines: gutter > 0.0,
+                number_lines: gutter > Pt::ZERO,
                 stripes,
                 focused,
                 cell: std::cell::RefCell::new(None),
             });
             let mut root = container(arena, size);
-            if gutter > 0.0 {
+            if gutter > Pt::ZERO {
                 root.place(
-                    0.0,
-                    0.0,
+                    Pt::ZERO,
+                    Pt::ZERO,
                     imba::eager(EditorGutterView {
                         shared: shared.clone(),
                         size: Size::new(gutter, size.height),
@@ -1225,8 +1251,8 @@ impl<'a> EditorViewLayout<'a> {
 
             let mut core = container(arena, core_size);
             core.place(
-                0.0,
-                0.0,
+                Pt::ZERO,
+                Pt::ZERO,
                 imba::eager(EditorCoreView {
                     shared: shared.clone(),
                     size: core_size,
@@ -1245,18 +1271,18 @@ impl<'a> EditorViewLayout<'a> {
             // horizontal scroll inside a clipping window. Popups
             // and overlays anchor from the same origin.
             let scroll_x = match softwrap {
-                true => 0.0,
+                true => Pt::ZERO,
                 false => document
                     .scroll_x(editor_id)
-                    .min((core_size.width - target_width).max(0.0)),
+                    .min((core_size.width - target_width).max(Pt::ZERO)),
             };
             match softwrap {
-                true => root.place(gutter, 0.0, core),
+                true => root.place(gutter, Pt::ZERO, core),
                 false => {
                     let mut window =
-                        container(arena, Size::new(target_width.max(0.0), size.height));
-                    window.place(-scroll_x, 0.0, core);
-                    root.place(gutter, 0.0, window);
+                        container(arena, Size::new(target_width.max(Pt::ZERO), size.height));
+                    window.place(-scroll_x, Pt::ZERO, core);
+                    root.place(gutter, Pt::ZERO, window);
                 }
             }
 
@@ -1265,7 +1291,7 @@ impl<'a> EditorViewLayout<'a> {
             // moves, so it never scrolls away.
             if let Some(find) = document.find(editor_id) {
                 root.place(
-                    0.0,
+                    Pt::ZERO,
                     viewport.top,
                     find.layout(arena, store, ui, size.width)
                         .map(EditorCommand::Find),
@@ -1292,11 +1318,11 @@ impl<'a> EditorViewLayout<'a> {
                             true => core_size.width.min(target_width),
                             false => target_width,
                         }
-                        .max(0.0),
+                        .max(Pt::ZERO),
                 },
             );
 
-            let popup_origin = gfx::Point::new(gutter - scroll_x, 0.0);
+            let popup_origin = gfx::Point::new(gutter - scroll_x, Pt::ZERO);
             let mut popups = this.assist_overlays(arena, store, ui, popup_origin);
             popups.extend(crate::popup::projected_overlays(
                 &document,
@@ -1308,7 +1334,7 @@ impl<'a> EditorViewLayout<'a> {
                 popup_origin,
             ));
 
-            if gutter > 0.0 {
+            if gutter > Pt::ZERO {
                 popups.extend(crate::sticky::sticky_overlays(
                     &document,
                     editor_id,
@@ -1532,7 +1558,7 @@ impl EditorView {
         store: &'a Store,
         viewport: Rect,
     ) -> Vec<imba::overlay::Overlay<'a, EditorCommand>> {
-        if self.gutter_width <= 0.0 {
+        if self.gutter_width <= Pt::ZERO {
             return Vec::new();
         }
         crate::scroll_stripe::scroll_stripe_overlays(
@@ -1785,7 +1811,7 @@ impl EditorView {
         let rect_at = |byte: u32| {
             document
                 .caret_content_rect(editor, byte, store, ui, &theme)
-                .map(|(x, y, w, h)| Rect::from_xywh(origin.x + x, origin.y + y, w.max(1.0), h))
+                .map(|(x, y, w, h)| Rect::from_xywh(origin.x + x, origin.y + y, w.max(Pt(0.5)), h))
         };
         let mut overlays = Vec::new();
         let completion = document.completion(editor);
@@ -1898,7 +1924,7 @@ impl<'a> imba::Widget<'a, EditorCommand> for EditorChain<'a> {
                 let ui = self.ui;
                 LayoutData {
                     ime: Some(imba::focus::ImeSeat {
-                        origin: gfx::Point::new(view.gutter_width.max(0.0), 0.0),
+                        origin: gfx::Point::new(view.gutter_width.max(Pt::ZERO), Pt::ZERO),
                         clip: None,
                         ask: Box::new(move |origin, clip, visit| {
                             let mut client = EditorImeClient {
@@ -1911,7 +1937,7 @@ impl<'a> imba::Widget<'a, EditorCommand> for EditorChain<'a> {
                                 clip,
 
                                 bounds: Size::new(
-                                    (bounds.width - view.gutter_width.max(0.0)).max(0.0),
+                                    (bounds.width - view.gutter_width.max(Pt::ZERO)).max(Pt::ZERO),
                                     bounds.height,
                                 ),
                                 command: None,
@@ -1957,7 +1983,7 @@ impl EditorCoreView<'_> {
             bottom: viewport.bottom,
             anchor: self
                 .document()
-                .first_visible_byte(self.editor(), viewport.top.max(0.0)),
+                .first_visible_byte(self.editor(), viewport.top.max(Pt::ZERO)),
         }
     }
 }
@@ -1981,7 +2007,7 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                 // supersedes any pending correction (docs §3.1).
                 let retained = self.document().viewport(self.editor());
                 let drifted = match &retained {
-                    Some(held) => (held.start - viewport.top).abs() > 0.5,
+                    Some(held) => (held.start - viewport.top).abs() > Pt(0.25),
                     None => true,
                 };
                 if drifted {
@@ -1994,13 +2020,13 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                 // exactly. The target is absolute; re-emitting until
                 // the next Viewport report clears it converges at
                 // the scroll.
-                if viewport.top <= 0.5 {
+                if viewport.top <= Pt(0.25) {
                     return EventResult::Ignored;
                 }
                 match self.document().settle_target(self.editor()) {
                     Some(fresh) => {
                         EventResult::reveal(imba::event::Reveal::top_left_at(Rect::from_xywh(
-                            0.0,
+                            Pt::ZERO,
                             fresh,
                             imba::Widget::size(self).width,
                             viewport.height(),
@@ -2009,13 +2035,18 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                     None => EventResult::Ignored,
                 }
             }
-            Event::Paint { canvas, focused } => {
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => {
                 {
                     let data = self.shared.viewport(viewport.top..viewport.bottom);
                     self.document().paint_with(
                         self.editor(),
                         &data,
                         *canvas,
+                        *grid,
                         *focused,
                         self.shared.store,
                         self.shared.ui,
@@ -2029,10 +2060,11 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                 let width = self.target_width;
 
                 let current = match self.document().reported_width(self.editor()) {
-                    width if width > 0.0 => width,
+                    width if width > Pt::ZERO => width,
                     _ => self.document().layout_width(self.editor()),
                 };
-                let resized = width.is_finite() && width > 0.0 && (width - current).abs() > 1.0;
+                let resized =
+                    width.is_finite() && width > Pt::ZERO && (width - current).abs() > Pt(0.5);
                 let painted = viewport.top..viewport.bottom;
 
                 let bounded = self
@@ -2042,13 +2074,13 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                 let known = self.document().viewport(self.editor());
                 let grown = !bounded
                     && known.clone().is_none_or(|known| {
-                        ((known.end - known.start) - (painted.end - painted.start)).abs() > 0.5
+                        ((known.end - known.start) - (painted.end - painted.start)).abs() > Pt(0.25)
                     });
 
                 let moved = !bounded
                     && known.is_some_and(|known| {
                         (known.start - painted.start).abs()
-                            > ((painted.end - painted.start) * 0.5).max(1.0)
+                            > ((painted.end - painted.start) * 0.5).max(Pt(0.5))
                     });
 
                 if self.theme_stale() {
@@ -2066,7 +2098,7 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                         bottom: painted.end,
                         anchor: self
                             .document()
-                            .first_visible_byte(self.editor(), viewport.top.max(0.0)),
+                            .first_visible_byte(self.editor(), viewport.top.max(Pt::ZERO)),
                     });
                 }
                 EventResult::handled()
@@ -2085,7 +2117,7 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
             } => {
                 let pans = !self.document().softwrap(self.editor());
                 if gesture.owned_by(self.surface) {
-                    return match pans && delta_x.abs() > 0.01 {
+                    return match pans && delta_x.abs() > Pt(0.005) {
                         true => EventResult::command(EditorCommand::HorizontalScroll(*delta_x)),
                         false => EventResult::handled(),
                     };
@@ -2093,7 +2125,7 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                 if gesture.owned_by_other(self.surface)
                     || !pans
                     || delta_x.abs() <= delta_y.abs()
-                    || delta_x.abs() <= 0.01
+                    || delta_x.abs() <= Pt(0.005)
                 {
                     return EventResult::Ignored;
                 }
@@ -2119,16 +2151,16 @@ impl<'a> Widget<'a, EditorCommand> for EditorCoreView<'a> {
                     Some(rect) => rect,
 
                     None => (
-                        0.0,
+                        Pt::ZERO,
                         self.document().height_before(self.editor(), caret),
-                        2.0,
-                        24.0,
+                        Pt(1.0),
+                        Pt(12.0),
                     ),
                 };
                 let content_bottom = self.document().content_height(self.editor());
                 let rect = Rect::from_ltrb(
                     x,
-                    (y - h).max(0.0),
+                    (y - h).max(Pt::ZERO),
                     x + w,
                     (y + h * 2.0).min(content_bottom.max(y + h)),
                 );
@@ -2284,7 +2316,7 @@ impl imba::ime::ImeClient for EditorImeClient<'_> {
         self.document.text().view().byte_to_utf16(u32::MAX)
     }
 
-    fn first_rect(&self, start: u32, _len: u32) -> Option<(f32, f32, f32, f32)> {
+    fn first_rect(&self, start: u32, _len: u32) -> Option<(Pt, Pt, Pt, Pt)> {
         let byte = self.document.text().view().utf16_to_byte(start);
         let (x, y, w, h) =
             self.document
@@ -2292,7 +2324,7 @@ impl imba::ime::ImeClient for EditorImeClient<'_> {
         Some((x - self.origin.x, y - self.origin.y, w, h))
     }
 
-    fn selection_rects(&self, start: u32, len: u32) -> Vec<(f32, f32, f32, f32)> {
+    fn selection_rects(&self, start: u32, len: u32) -> Vec<(Pt, Pt, Pt, Pt)> {
         let (from, to) = {
             let mut view = self.document.text().view();
             (
@@ -2312,7 +2344,7 @@ impl imba::ime::ImeClient for EditorImeClient<'_> {
         self.command = Some(EditorCommand::RevealAt { byte });
     }
 
-    fn char_index_at(&self, x: f32, y: f32) -> Option<u32> {
+    fn char_index_at(&self, x: Pt, y: Pt) -> Option<u32> {
         if self
             .clip
             .is_some_and(|clip| !clip.contains(gfx::Point::new(x, y)))
@@ -2322,10 +2354,10 @@ impl imba::ime::ImeClient for EditorImeClient<'_> {
 
         let (cx, cy) = (x + self.origin.x, y + self.origin.y);
 
-        if cx < 0.0 || cx > self.bounds.width {
+        if cx < Pt::ZERO || cx > self.bounds.width {
             return None;
         }
-        if cy < 0.0 || cy > self.bounds.height {
+        if cy < Pt::ZERO || cy > self.bounds.height {
             return None;
         }
 
@@ -2436,10 +2468,15 @@ where
         viewport: Rect,
     ) -> EventResult<Command> {
         match event {
-            Event::Paint { canvas, focused } => self.inner.handle_event(
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => self.inner.handle_event(
                 arena,
                 &Event::Paint {
                     canvas: *canvas,
+                    grid: *grid,
                     focused: *focused && self.focused,
                 },
                 viewport,

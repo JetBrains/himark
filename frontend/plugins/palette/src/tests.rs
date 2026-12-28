@@ -124,16 +124,16 @@ fn dump_palette_screenshot() {
         std::sync::Arc::new(TogglePalette),
     )]);
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(workbench_shell::test_driver::type_text(
         &mut app,
         "the document feed is an ordered lane — the servers hear edits in mirror order"
     ));
     assert!(app.perform_registered(app.sole_window(), "palette.toggle"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(workbench_shell::test_driver::type_text(&mut app, "sel"));
     for tick in 0..30 {
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         let busy = workbench_shell::test_driver::animate(
             &mut app,
             imba::anim::AnimationClock::from_millis(tick as f64 * 32.0),

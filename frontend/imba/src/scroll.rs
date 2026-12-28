@@ -4,7 +4,7 @@
 use crate::ui::UiCtx;
 use std::marker::PhantomData;
 
-use gfx::{Canvas, Color, Paint, Rect, Size};
+use gfx::{Canvas, Color, Paint, Pt, Rect, Size};
 
 use crate::{
     arena::Arena,
@@ -17,22 +17,22 @@ use crate::{
 #[derive(Clone, Copy, Default)]
 pub struct ScrollbarStyle {
     pub color: Color,
-    pub width: f32,
+    pub width: Pt,
 
-    pub margin: f32,
-    pub radius: f32,
-    pub min_knob: f32,
+    pub margin: Pt,
+    pub radius: Pt,
+    pub min_knob: Pt,
 
-    pub track_inset: f32,
+    pub track_inset: Pt,
 }
 
 #[derive(Clone)]
 pub struct ScrollView<Content> {
     content: Content,
-    scroll_y: f32,
+    scroll_y: Pt,
 
     /// The horizontal offset. It stays zero unless `pans` is set.
-    scroll_x: f32,
+    scroll_x: Pt,
 
     /// The scroll pans: it puts no limit on the width of the content,
     /// and a horizontal scroll moves the content sideways.
@@ -42,7 +42,7 @@ pub struct ScrollView<Content> {
 
     /// A live knob drag: the pointer's offset within the knob at the
     /// grab. While set, drags steer the scroll instead of the content.
-    drag: Option<f32>,
+    drag: Option<Pt>,
 
     surface: crate::event::ScrollSurfaceId,
 }
@@ -51,28 +51,28 @@ pub struct ScrollView<Content> {
 #[derive(Clone, Copy)]
 #[doc(hidden)]
 pub struct Glide {
-    target: f32,
+    target: Pt,
     last: Option<crate::anim::AnimationClock>,
 }
 
 #[derive(Clone)]
 pub enum ScrollCommand<ContentCommand> {
     Content(ContentCommand),
-    SetScrollY(f32),
+    SetScrollY(Pt),
 
-    SetScrollX(f32),
+    SetScrollX(Pt),
 
-    GlideTo(f32),
+    GlideTo(Pt),
 
-    JumpTo(f32),
+    JumpTo(Pt),
 
-    GlideStep(f32, crate::anim::AnimationClock),
+    GlideStep(Pt, crate::anim::AnimationClock),
 
     /// A press on the knob (or the track: the knob jumps under the
     /// pointer first) arms dragging with the given grab offset.
     BeginKnobDrag {
-        scroll_y: f32,
-        grab: f32,
+        scroll_y: Pt,
+        grab: Pt,
     },
     EndKnobDrag,
 }
@@ -95,14 +95,14 @@ impl<C: std::fmt::Display> std::fmt::Display for ScrollCommand<C> {
 pub(crate) struct ScrollWidget<ContentThunk, ContentCommand> {
     content: ContentThunk,
     viewport: Size,
-    scroll_y: f32,
-    scroll_x: f32,
+    scroll_y: Pt,
+    scroll_x: Pt,
 
     /// The extent of the horizontal axis. Zero when the scroll does
     /// not pan.
-    max_pan: f32,
+    max_pan: Pt,
     glide: Option<Glide>,
-    drag: Option<f32>,
+    drag: Option<Pt>,
     scrollbar: ScrollbarStyle,
     surface: crate::event::ScrollSurfaceId,
     _command: PhantomData<fn() -> ContentCommand>,
@@ -159,14 +159,14 @@ where
 pub(crate) struct RealizedScroll<'a, ContentCommand> {
     content: crate::WidgetBox<'a, ContentCommand>,
     viewport: Size,
-    scroll_y: f32,
-    scroll_x: f32,
+    scroll_y: Pt,
+    scroll_x: Pt,
 
     /// The extent of the horizontal axis. Zero when the scroll does
     /// not pan.
-    max_pan: f32,
+    max_pan: Pt,
     glide: Option<Glide>,
-    drag: Option<f32>,
+    drag: Option<Pt>,
     scrollbar: ScrollbarStyle,
     surface: crate::event::ScrollSurfaceId,
 }
@@ -174,38 +174,38 @@ pub(crate) struct RealizedScroll<'a, ContentCommand> {
 /// The knob's geometry this frame — present only when there is
 /// something to scroll.
 struct KnobBand {
-    top: f32,
-    height: f32,
-    knob_height: f32,
-    knob_y: f32,
-    max_scroll: f32,
+    top: Pt,
+    height: Pt,
+    knob_height: Pt,
+    knob_y: Pt,
+    max_scroll: Pt,
 }
 
 impl KnobBand {
     /// The scroll position that puts the knob's top at `knob_y`.
-    fn scroll_at(&self, knob_y: f32) -> f32 {
+    fn scroll_at(&self, knob_y: Pt) -> Pt {
         let travel = self.height - self.knob_height;
-        if travel <= 0.0 {
-            return 0.0;
+        if travel <= Pt(0.0) {
+            return Pt(0.0);
         }
-        ((knob_y - self.top) / travel * self.max_scroll).clamp(0.0, self.max_scroll)
+        ((knob_y - self.top) / travel * self.max_scroll).clamp(Pt(0.0), self.max_scroll)
     }
 }
 
 /// Extra reach LEFT of the knob so the 4px lane is grabbable; the
 /// stripe lane sits well further in (its own inset), untouched.
-const KNOB_GRAB_SLOP: f32 = 4.0;
+const KNOB_GRAB_SLOP: Pt = Pt(2.0);
 
 const GLIDE_TAU_MS: f32 = 25.0;
 
-const GLIDE_EPSILON: f32 = 0.5;
+const GLIDE_EPSILON: Pt = Pt(0.25);
 
 impl<Content> ScrollView<Content> {
     pub fn new(content: Content) -> Self {
         Self {
             content,
-            scroll_y: 0.0,
-            scroll_x: 0.0,
+            scroll_y: Pt(0.0),
+            scroll_x: Pt(0.0),
             pans: false,
             glide: None,
             drag: None,
@@ -222,7 +222,7 @@ impl<Content> ScrollView<Content> {
         }
     }
 
-    pub fn scroll_x(&self) -> f32 {
+    pub fn scroll_x(&self) -> Pt {
         self.scroll_x
     }
 
@@ -234,7 +234,7 @@ impl<Content> ScrollView<Content> {
         &mut self.content
     }
 
-    pub fn scroll_y(&self) -> f32 {
+    pub fn scroll_y(&self) -> Pt {
         self.scroll_y
     }
 
@@ -242,8 +242,8 @@ impl<Content> ScrollView<Content> {
     /// navigation). Content that anchors its viewport re-observes
     /// the top on its next traversal — Paint, or the settle pulse a
     /// mutating command raises (docs/editor/viewport-preservation.md §3.1).
-    pub fn set_scroll_y(&mut self, scroll_y: f32) {
-        self.scroll_y = scroll_y.max(0.0);
+    pub fn set_scroll_y(&mut self, scroll_y: Pt) {
+        self.scroll_y = scroll_y.max(Pt(0.0));
         self.glide = None;
     }
 }
@@ -271,7 +271,7 @@ where
                 self.content.perform(store, ui, command, fx)
             }),
             ScrollCommand::SetScrollY(scroll_y) => {
-                self.scroll_y = scroll_y.max(0.0);
+                self.scroll_y = scroll_y.max(Pt(0.0));
                 // The content is not told: it RE-OBSERVES on the
                 // settle pulse this raise triggers — the pulse runs
                 // before any later batch, so a door never anchors on
@@ -282,13 +282,13 @@ where
             }
             // The display clamps the offset to the extent of the frame.
             ScrollCommand::SetScrollX(scroll_x) => {
-                self.scroll_x = scroll_x.max(0.0);
+                self.scroll_x = scroll_x.max(Pt(0.0));
             }
             ScrollCommand::JumpTo(target) => {
                 if std::env::var_os("IMBA_TRACE_ROUTE").is_some() {
                     eprintln!("[scrolled] JumpTo({target}) PERFORMED");
                 }
-                self.scroll_y = target.max(0.0);
+                self.scroll_y = target.max(Pt(0.0));
                 fx.settle();
 
                 self.glide = None;
@@ -296,23 +296,23 @@ where
             ScrollCommand::GlideTo(target) => {
                 let last = self.glide.and_then(|glide| glide.last);
                 self.glide = Some(Glide {
-                    target: target.max(0.0),
+                    target: target.max(Pt(0.0)),
                     last,
                 });
             }
             ScrollCommand::GlideStep(next, now) => {
-                self.scroll_y = next.max(0.0);
+                self.scroll_y = next.max(Pt(0.0));
                 fx.settle();
                 if let Some(glide) = &mut self.glide {
                     glide.last = Some(now);
                     if (glide.target - self.scroll_y).abs() <= GLIDE_EPSILON {
-                        self.scroll_y = glide.target.max(0.0);
+                        self.scroll_y = glide.target.max(Pt(0.0));
                         self.glide = None;
                     }
                 }
             }
             ScrollCommand::BeginKnobDrag { scroll_y, grab } => {
-                self.scroll_y = scroll_y.max(0.0);
+                self.scroll_y = scroll_y.max(Pt(0.0));
                 fx.settle();
                 self.drag = Some(grab);
                 self.glide = None;
@@ -358,10 +358,10 @@ where
 struct ScrollLayout<ContentLayout> {
     content: ContentLayout,
     pans: bool,
-    scroll_y: f32,
-    scroll_x: f32,
+    scroll_y: Pt,
+    scroll_x: Pt,
     glide: Option<Glide>,
-    drag: Option<f32>,
+    drag: Option<Pt>,
     scrollbar: ScrollbarStyle,
     surface: crate::event::ScrollSurfaceId,
 }
@@ -386,18 +386,18 @@ where
             match self.pans {
                 true => Constraints {
                     min: Size::new(viewport.width, viewport.height),
-                    max: Size::new(f32::MAX, f32::MAX),
+                    max: Size::new(Pt::MAX, Pt::MAX),
                 },
                 false => Constraints {
-                    min: Size::new(0.0, viewport.height),
-                    max: Size::new(viewport.width, f32::MAX),
+                    min: Size::new(Pt(0.0), viewport.height),
+                    max: Size::new(viewport.width, Pt::MAX),
                 },
             },
         );
-        let max_scroll = (content.size().height - viewport.height).max(0.0);
+        let max_scroll = (content.size().height - viewport.height).max(Pt(0.0));
         let max_pan = match self.pans {
-            true => (content.size().width - viewport.width).max(0.0),
-            false => 0.0,
+            true => (content.size().width - viewport.width).max(Pt(0.0)),
+            false => Pt(0.0),
         };
 
         crate::ThunkBox::new(
@@ -405,11 +405,11 @@ where
             ScrollWidget {
                 content,
                 viewport,
-                scroll_y: self.scroll_y.clamp(0.0, max_scroll),
-                scroll_x: self.scroll_x.clamp(0.0, max_pan),
+                scroll_y: self.scroll_y.clamp(Pt(0.0), max_scroll),
+                scroll_x: self.scroll_x.clamp(Pt(0.0), max_pan),
                 max_pan,
                 glide: self.glide.map(|glide| Glide {
-                    target: glide.target.clamp(0.0, max_scroll),
+                    target: glide.target.clamp(Pt(0.0), max_scroll),
                     last: glide.last,
                 }),
                 drag: self.drag,
@@ -525,34 +525,34 @@ impl<'a, ContentCommand: 'a> Widget<'a, ScrollCommand<ContentCommand>>
                 if gesture.owned_by_other(self.surface) {
                     return EventResult::Ignored;
                 }
-                let max_scroll = (self.content.size().height - self.viewport.height).max(0.0);
+                let max_scroll = (self.content.size().height - self.viewport.height).max(Pt(0.0));
                 // One event moves one axis. A scroll that pans takes
                 // the event with the larger horizontal delta for its
                 // horizontal axis. Thus a vertical scroll never drifts
                 // sideways.
                 let across = delta_x.abs() > delta_y.abs();
-                let sideways = across && self.max_pan > 0.0;
+                let sideways = across && self.max_pan > Pt(0.0);
                 let extent = match sideways {
                     true => self.max_pan,
                     false => max_scroll,
                 };
                 if !gesture.owned_by(self.surface) {
-                    if extent <= 0.0 || (across && !sideways) {
+                    if extent <= Pt(0.0) || (across && !sideways) {
                         return EventResult::Ignored;
                     }
                     let _ = gesture.claims(self.surface);
                 }
-                let (from, command): (f32, fn(f32) -> ScrollCommand<ContentCommand>) =
-                    match sideways {
-                        true => (self.scroll_x, ScrollCommand::SetScrollX),
-                        false => (self.scroll_y, ScrollCommand::SetScrollY),
-                    };
+                let (from, command): (Pt, fn(Pt) -> ScrollCommand<ContentCommand>) = match sideways
+                {
+                    true => (self.scroll_x, ScrollCommand::SetScrollX),
+                    false => (self.scroll_y, ScrollCommand::SetScrollY),
+                };
                 let delta = match sideways {
                     true => *delta_x,
                     false => *delta_y,
                 };
-                let next = (from + delta).clamp(0.0, extent);
-                match (next - from).abs() > 0.1 {
+                let next = (from + delta).clamp(Pt(0.0), extent);
+                match (next - from).abs() > Pt(0.05) {
                     true => EventResult::command(command(next)),
 
                     false => EventResult::handled(),
@@ -610,21 +610,36 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
         arena: &Arena,
         event: &Event<'_>,
     ) -> EventResult<ScrollCommand<ContentCommand>> {
-        let canvas = match event {
-            Event::Paint { canvas, .. } => *canvas,
+        let (canvas, grid, focused) = match event {
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => (*canvas, *grid, *focused),
             _ => unreachable!(),
         };
 
+        // The offset may stand between two pixels; the content's
+        // grid carries it exactly and the canvas moves by whole ones.
+        let content_grid = grid.translated(-self.scroll_x, -self.scroll_y);
         canvas.save();
-        canvas.clip_rect(Rect::from_size(self.viewport), true);
-        canvas.translate(-self.scroll_x, -self.scroll_y);
+        canvas.clip_rect(grid.rect(Rect::from_size(self.viewport)), true);
+        canvas.translate(grid.x(-self.scroll_x), grid.y(-self.scroll_y));
         let result = self
             .content
-            .handle_event(arena, event, self.content_viewport())
+            .handle_event(
+                arena,
+                &Event::Paint {
+                    canvas,
+                    grid: content_grid,
+                    focused,
+                },
+                self.content_viewport(),
+            )
             .map(ScrollCommand::Content);
         canvas.restore();
 
-        self.paint_scrollbar(canvas);
+        self.paint_scrollbar(canvas, grid);
 
         match result {
             EventResult::Ignored => EventResult::handled(),
@@ -654,13 +669,13 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
 
     fn knob(&self) -> Option<KnobBand> {
         let content_height = self.content.size().height;
-        let max_scroll = (content_height - self.viewport.height).max(0.0);
-        if max_scroll <= 0.0 {
+        let max_scroll = (content_height - self.viewport.height).max(Pt(0.0));
+        if max_scroll <= Pt(0.0) {
             return None;
         }
         let style = self.scrollbar;
         let top = style.track_inset;
-        let height = (self.viewport.height - top * 2.0).max(1.0);
+        let height = (self.viewport.height - top * 2.0).max(Pt(0.5));
         let knob_height = (self.viewport.height / content_height * height)
             .clamp(style.min_knob.min(height), height);
         let knob_y = top + self.scroll_y / max_scroll * (height - knob_height);
@@ -693,13 +708,13 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
 
     /// The knob of the horizontal axis: a bar at the bottom edge. It
     /// shows the position. It takes no press.
-    fn paint_pan_knob(&self, canvas: &Canvas<'_>) {
+    fn paint_pan_knob(&self, canvas: &Canvas<'_>, grid: gfx::Grid) {
         let content_width = self.content.size().width;
         let max_pan = self.max_pan;
-        if max_pan > 0.0 {
+        if max_pan > Pt(0.0) {
             let style = self.scrollbar;
             let left = style.track_inset;
-            let width = (self.viewport.width - left * 2.0).max(1.0);
+            let width = (self.viewport.width - left * 2.0).max(Pt(0.5));
             let knob_width = (self.viewport.width / content_width * width)
                 .clamp(style.min_knob.min(width), width);
             let knob_x = left + self.scroll_x / max_pan * (width - knob_width);
@@ -707,21 +722,21 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
             paint.set_anti_alias(true);
             paint.set_color(style.color);
             canvas.draw_round_rect(
-                Rect::from_xywh(
+                grid.rect(Rect::from_xywh(
                     knob_x,
                     self.viewport.height - style.margin,
                     knob_width,
                     style.width,
-                ),
-                style.radius,
-                style.radius,
+                )),
+                grid.length(style.radius),
+                grid.length(style.radius),
                 &paint,
             );
         }
     }
 
-    fn paint_scrollbar(&self, canvas: &Canvas<'_>) {
-        self.paint_pan_knob(canvas);
+    fn paint_scrollbar(&self, canvas: &Canvas<'_>, grid: gfx::Grid) {
+        self.paint_pan_knob(canvas, grid);
         let Some(band) = self.knob() else {
             return;
         };
@@ -730,14 +745,14 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
         paint.set_anti_alias(true);
         paint.set_color(style.color);
         canvas.draw_round_rect(
-            Rect::from_xywh(
+            grid.rect(Rect::from_xywh(
                 self.viewport.width - style.margin,
                 band.knob_y,
                 style.width,
                 band.knob_height,
-            ),
-            style.radius,
-            style.radius,
+            )),
+            grid.length(style.radius),
+            grid.length(style.radius),
             &paint,
         );
     }
@@ -760,7 +775,7 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
                 false => EventResult::commands(carried).merge(outcome),
             };
         let rect = reveal.rect;
-        let max_scroll = (self.content.size().height - self.viewport.height).max(0.0);
+        let max_scroll = (self.content.size().height - self.viewport.height).max(Pt(0.0));
 
         let effective = self
             .glide
@@ -773,10 +788,10 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
                 rect.top,
                 rect.bottom,
             )
-            .clamp(0.0, max_scroll),
+            .clamp(Pt(0.0), max_scroll),
 
             // The rect's origin becomes the viewport's corner, exactly.
-            crate::event::Placement::TopLeftAt => rect.top.clamp(0.0, max_scroll),
+            crate::event::Placement::TopLeftAt => rect.top.clamp(Pt(0.0), max_scroll),
         };
         let distance = target - effective;
         if distance.abs() > GLIDE_EPSILON {
@@ -799,10 +814,10 @@ impl<'a, ContentCommand: 'a> RealizedScroll<'a, ContentCommand> {
         }
 
         let lifted = Rect::from_ltrb(
-            rect.left.clamp(0.0, self.viewport.width),
-            (rect.top - target).clamp(0.0, self.viewport.height),
-            rect.right.clamp(0.0, self.viewport.width),
-            (rect.bottom - target).clamp(0.0, self.viewport.height),
+            rect.left.clamp(Pt(0.0), self.viewport.width),
+            (rect.top - target).clamp(Pt(0.0), self.viewport.height),
+            rect.right.clamp(Pt(0.0), self.viewport.width),
+            (rect.bottom - target).clamp(Pt(0.0), self.viewport.height),
         );
         carry(EventResult::reveal(crate::event::Reveal {
             rect: lifted,

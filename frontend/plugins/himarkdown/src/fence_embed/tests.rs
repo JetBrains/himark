@@ -145,7 +145,7 @@ fn embedded(entry: &Markup, len: u32) -> Option<documents::DocumentId> {
         .find_map(|interval| {
             let view = interval.inlay.view_as::<EmbedView>()?;
             assert!(
-                view.height() > 10.0,
+                view.height() > gfx::Pt(5.0),
                 "the embed measures a real height store-lessly: {}",
                 view.height()
             );
@@ -259,14 +259,14 @@ fn the_prepared_layout_attaches_equal_to_a_fresh_build() {
         documents::OpenDocuments::document_ref(&store, documents, whole.document())
             .expect("target")
             .clone(),
-        720.0,
+        gfx::Pt(360.0),
         &store,
         ui,
         &theme(),
     )
     .content_height();
     assert!(
-        (whole.height() - reference).abs() < 0.5,
+        (whole.height() - reference).abs() < gfx::Pt(0.25),
         "the prepared layout converges with a fresh build: prepared={} fresh={reference}",
         whole.height()
     );
@@ -433,12 +433,12 @@ fn a_line_fragment_windows_the_embed() {
 
     let whole = editor::editor_view::EditorView::complete(
         crate::document_from_markdown("x", &store, ui, &theme()),
-        720.0,
+        gfx::Pt(360.0),
         &store,
         ui,
         &theme(),
     );
-    let one_line = whole.content_height().max(1.0);
+    let one_line = whole.content_height().max(gfx::Pt(0.5));
     assert!(
         embed.height() < one_line * 4.0,
         "two lines of window, not six of file: height={} one_line≈{}",

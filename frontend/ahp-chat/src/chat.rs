@@ -26,7 +26,7 @@ use ahp_wire::effects::{
     CancelTurnEffect, DispatchChatActionEffect, FetchTurnsEffect, PollChatActionsEffect,
 };
 use editor::env;
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -416,9 +416,9 @@ const EAGER_TAIL: usize = 12;
 /// A sleeping row's reserved band — a line-count estimate off the
 /// SPECS. Wrong is fine: the wake's correction lands above the
 /// anchor and rides the settle pulse.
-fn sleeping_height(turn: &model::Turn, chrome: &::hikit::chrome::ChatChrome) -> f32 {
+fn sleeping_height(turn: &model::Turn, chrome: &::hikit::chrome::ChatChrome) -> Pt {
     let line = chrome.title_size * 1.5;
-    let body: f32 = crate::turn::dress(turn)
+    let body: Pt = crate::turn::dress(turn)
         .iter()
         .map(|(_, cell)| match cell {
             CellSpec::Text(_, text) => {
@@ -703,7 +703,7 @@ impl ChatPanel {
             .is_some_and(|view| view.band.composer.blurred())
     }
 
-    pub(crate) fn footer_height(&self, store: &Store, nominal_height: f32) -> f32 {
+    pub(crate) fn footer_height(&self, store: &Store, nominal_height: Pt) -> Pt {
         let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
         let band = self
             .first_view()
@@ -712,7 +712,7 @@ impl ChatPanel {
                     .composer
                     .band_height(store, &chrome, nominal_height)
             })
-            .unwrap_or(0.0);
+            .unwrap_or(Pt(0.0));
         band + self.stack.height(store, &chrome)
             + crate::composer::ComposerBand::options_height(&chrome)
     }
@@ -1540,7 +1540,7 @@ impl ChatPanel {
     /// The transcript scroll positions across mounted views — the
     /// scroll tests' oracle.
     #[doc(hidden)]
-    pub fn rows_scroll_probe(&self) -> Vec<f32> {
+    pub fn rows_scroll_probe(&self) -> Vec<Pt> {
         self.views
             .iter()
             .map(|(_, view)| view.rows.scroll_y())
@@ -1933,11 +1933,13 @@ impl ChatPanel {
                 .display(arena, store, ui)
                 .map_layout(|command| ChatPanelCommand::Rows(ScrollCommand::Content(command)))
                 .record_constraints(move |constraints: Constraints| {
-                    view.panel_width
-                        .store(constraints.max.width.max(1.0).to_bits(), Ordering::Relaxed);
+                    view.panel_width.store(
+                        constraints.max.width.max(Pt(0.5)).0.to_bits(),
+                        Ordering::Relaxed,
+                    );
                     if constraints.max.height.is_finite() {
                         view.rows_height
-                            .store(constraints.max.height.to_bits(), Ordering::Relaxed);
+                            .store(constraints.max.height.0.to_bits(), Ordering::Relaxed);
                     }
                 })
         })
@@ -1974,7 +1976,7 @@ impl ChatPanel {
                 link_ready: matches!(self.state, Link::Ready),
                 focused: view.focus == ChatArea::Composer,
                 stack: &self.stack,
-                nominal_height: 800.0,
+                nominal_height: Pt(400.0),
             },
         );
         use imba::layout::LayoutExt as _;
@@ -2029,16 +2031,20 @@ impl<'a> ChatViewLayout<'a> {
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
 
         let (band_h, stack_h, toolbar_h) = view.band.heights(store, &this.stack, size.height);
-        let rows_height = (size.height - band_h - stack_h - toolbar_h).max(1.0);
+        let rows_height = (size.height - band_h - stack_h - toolbar_h).max(Pt(0.5));
 
         let mut panel = container(arena, size);
 
         // The transcript stands ON the composer (docs/Design.md:
         // the list is bottom-anchored): a short conversation
         // sits down by the input, not up under the header.
-        let laid_height = view.rows.content().total_height().clamp(1.0, rows_height);
+        let laid_height = view
+            .rows
+            .content()
+            .total_height()
+            .clamp(Pt(0.5), rows_height);
         panel.place(
-            0.0,
+            Pt(0.0),
             rows_height - laid_height,
             imba::layout::Layout::layout(
                 view.rows.display(arena, store, ui),
@@ -2061,7 +2067,7 @@ impl<'a> ChatViewLayout<'a> {
             nominal_height: size.height,
         };
         panel.place(
-            0.0,
+            Pt(0.0),
             rows_height,
             imba::layout::Layout::layout(
                 view.band.display(arena, store, ui, band_props),
@@ -2095,9 +2101,9 @@ impl<'a> ChatViewLayout<'a> {
         // the panel is placed, not each time it is measured.
         imba::thunk_ext::recording(laid, move || {
             view.panel_width
-                .store(size.width.max(1.0).to_bits(), Ordering::Relaxed);
+                .store(size.width.max(Pt(0.5)).0.to_bits(), Ordering::Relaxed);
             view.rows_height
-                .store(rows_height.to_bits(), Ordering::Relaxed);
+                .store(rows_height.0.to_bits(), Ordering::Relaxed);
         })
     }
 }
@@ -2122,13 +2128,13 @@ impl ChatView {
             picked: rpds::VectorSync::new_sync(),
             focus: ChatArea::Composer,
             has_loader: false,
-            panel_width: AtomicU32::new(800.0_f32.to_bits()),
-            rows_height: AtomicU32::new(600.0_f32.to_bits()),
+            panel_width: AtomicU32::new(Pt(400.0).0.to_bits()),
+            rows_height: AtomicU32::new(Pt(300.0).0.to_bits()),
         }
     }
 
-    fn panel_width(&self) -> f32 {
-        f32::from_bits(self.panel_width.load(Ordering::Relaxed))
+    fn panel_width(&self) -> Pt {
+        Pt(f32::from_bits(self.panel_width.load(Ordering::Relaxed)))
     }
 
     /// AT the tail, by the LIST's own observation — the viewport
@@ -2141,11 +2147,11 @@ impl ChatView {
     /// painted follows: it opens at the tail.
     fn near_tail(&self) -> bool {
         let viewport = self.rows.content().probe_viewport_height();
-        if viewport <= 0.0 {
+        if viewport <= Pt(0.0) {
             return true;
         }
         let top = self.rows.content().probe_viewport_top();
-        top + viewport >= self.rows.content().total_height() - 12.0
+        top + viewport >= self.rows.content().total_height() - Pt(6.0)
     }
 
     /// Arm the transcript's TAIL ask — the reveal road, consumed by
@@ -2163,9 +2169,9 @@ impl ChatView {
         turn: &ahp_wire::client::TurnId,
         key: &crate::turn::CellKey,
         spec: CellSpec,
-        content_width: f32,
+        content_width: Pt,
         fx: &mut Effects<'_, ChatPanelCommand>,
-    ) -> (Cell, f32) {
+    ) -> (Cell, Pt) {
         let turn_key = turn.clone();
         let cell_key = key.clone();
         match spec {
@@ -2224,10 +2230,10 @@ impl ChatView {
         client: &Option<ahp_wire::client::Client>,
         turn: &model::Turn,
         fx: &mut Effects<'_, ChatPanelCommand>,
-    ) -> (TurnView, f32) {
+    ) -> (TurnView, Pt) {
         let content_width = TurnView::content_width(self.panel_width());
         let mut cells = ListSlice::new();
-        let mut total = 0.0;
+        let mut total = Pt::ZERO;
         for (key, spec) in crate::turn::dress(turn).iter().cloned() {
             let (cell, height) =
                 self.build_cell(store, ui, client, &turn.id, &key, spec, content_width, fx);
@@ -2440,7 +2446,7 @@ impl ChatView {
             return;
         };
         let measured = cell.measured_height(store);
-        if (measured - stored).abs() > 0.5 {
+        if (measured - stored).abs() > Pt(0.25) {
             fx.scope(ChatPanelCommand::Rows, |fx| {
                 self.rows.perform(
                     store,
@@ -2464,7 +2470,7 @@ impl ChatView {
         };
         let total = row.cells_height();
         let stored_row = self.rows.content().height_at(index).unwrap_or(total);
-        if (total - stored_row).abs() > 0.5 {
+        if (total - stored_row).abs() > Pt(0.25) {
             fx.scope(ChatPanelCommand::Rows, |fx| {
                 self.rows.perform(
                     store,
@@ -2751,14 +2757,14 @@ fn peeled_activation(command: &RowsCommand) -> bool {
 
 pub(crate) struct ChatWidget<Inner> {
     pub(crate) panel: Inner,
-    pub(crate) rows_height: f32,
+    pub(crate) rows_height: Pt,
     pub(crate) focus: ChatArea,
     pub(crate) boot: bool,
 
     pub(crate) toolbar_stale: bool,
 
     pub(crate) strip_origin: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    pub(crate) strip_top: f32,
+    pub(crate) strip_top: Pt,
 }
 
 const ROWS_CHILD: usize = 0;
@@ -2784,8 +2790,8 @@ impl<'a> Widget<'a, ChatPanelCommand>
         match event {
             Event::Paint { .. } => {
                 self.strip_origin.store(
-                    ((viewport.left.to_bits() as u64) << 32)
-                        | (viewport.top + self.strip_top).to_bits() as u64,
+                    ((viewport.left.0.to_bits() as u64) << 32)
+                        | (viewport.top + self.strip_top).0.to_bits() as u64,
                     Ordering::Relaxed,
                 );
                 let mut result = self.panel.handle_event(arena, event, viewport);

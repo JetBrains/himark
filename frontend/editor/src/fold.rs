@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
 use imba::anim::{Animation, AnimationClock, Easing, Motion};
 
 use crate::document::Document;
@@ -50,7 +51,7 @@ impl Document {
             .editors
             .get(&editor)
             .map(|state| folded_extent(&state.layout, &range))
-            .unwrap_or(0.0);
+            .unwrap_or(Pt::ZERO);
         let Some(id) = self.fold_markup_of(editor) else {
             return;
         };
@@ -125,25 +126,25 @@ impl Document {
     }
 }
 
-fn folded_extent(layout: &crate::document_layout::DocumentLayout, range: &Range<u32>) -> f32 {
+fn folded_extent(layout: &crate::document_layout::DocumentLayout, range: &Range<u32>) -> Pt {
     let top = layout.height_before(range.start);
     let Some((cursor, bottom, _)) = layout.cursor_at_byte(range.end) else {
-        return 0.0;
+        return Pt::ZERO;
     };
-    (bottom + cursor.element().height - top).max(0.0)
+    (bottom + cursor.element().height - top).max(Pt::ZERO)
 }
 
 #[derive(Clone)]
 pub struct FoldChip {
-    height: Animation<f32>,
+    height: Animation<Pt>,
 
-    born: f32,
+    born: Pt,
 
     departing: bool,
 }
 
 impl FoldChip {
-    fn appearing(born: f32, chrome_height: f32) -> Self {
+    fn appearing(born: Pt, chrome_height: Pt) -> Self {
         let motion = Motion::Ease {
             duration_ms: 160.0,
             easing: Easing::EaseOut,
@@ -164,7 +165,7 @@ impl FoldChip {
         self.height.set(self.born);
     }
 
-    fn revive(&mut self, chrome_height: f32) {
+    fn revive(&mut self, chrome_height: Pt) {
         self.departing = false;
         self.height.set(chrome_height);
     }
@@ -177,9 +178,9 @@ impl FoldChip {
         self.departing && !self.height.running()
     }
 
-    pub(crate) fn spin(&self, chrome_height: f32) -> f32 {
+    pub(crate) fn spin(&self, chrome_height: Pt) -> f32 {
         let span = self.born - chrome_height;
-        if span <= f32::EPSILON {
+        if span <= Pt(f32::EPSILON) {
             return match self.departing {
                 true => 0.0,
                 false => 1.0,
@@ -223,7 +224,7 @@ impl imba::View for FoldChip {
             };
             let empty = animating || self.departing;
             let chip = imba::leaf::leaf(chrome.width, height)
-                .paint_instead(move |_arena, canvas, rect| {
+                .paint_instead(move |_arena, canvas, grid, rect| {
                     if empty {
                         return;
                     }
@@ -232,18 +233,27 @@ impl imba::View for FoldChip {
                     paint.set_anti_alias(true);
                     paint.set_color(chrome.fill.0);
                     canvas.draw_round_rect(
-                        Rect::from_xywh(rect.left, rect.top, rect.width(), rect.height()),
-                        chrome.radius,
-                        chrome.radius,
+                        grid.rect(Rect::from_xywh(
+                            rect.left,
+                            rect.top,
+                            rect.width(),
+                            rect.height(),
+                        )),
+                        grid.length(chrome.radius),
+                        grid.length(chrome.radius),
                         &paint,
                     );
                     paint.set_color(chrome.dots.0);
-                    let radius = (chrome.height * 0.08).max(1.0);
+                    let radius = (chrome.height * 0.08).max(Pt(0.5));
                     let cy = rect.top + rect.height() * 0.62;
                     let cx = rect.left + rect.width() * 0.5;
                     let step = radius * 4.0;
                     for dot in [-1.0f32, 0.0, 1.0] {
-                        canvas.draw_circle((cx + dot * step, cy).into(), radius, &paint);
+                        canvas.draw_circle(
+                            grid.point((cx + dot * step, cy).into()),
+                            grid.length(radius),
+                            &paint,
+                        );
                     }
                 })
                 .event(move |_arena, event, _size| match event {

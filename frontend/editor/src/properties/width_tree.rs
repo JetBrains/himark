@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Generative properties over the width tree. The oracle is a
-//! `Vec<f32>` with one width per BYTE: every edit the tree takes is
+//! `Vec<Pt>` with one width per BYTE: every edit the tree takes is
 //! mirrored as a splice, every query recomputed as a fold over the
 //! slice. Spans are generated non-empty — a zero-byte span has no
 //! byte to carry its width in the model.
 
+use gfx::Pt;
 use operation::{op::Op, operation::Operation};
 use proptest::prelude::*;
 
@@ -55,15 +56,15 @@ fn edit() -> impl Strategy<Value = Edit> {
     ]
 }
 
-fn spans_of(spans: &[(u32, u32)]) -> (Vec<WidthSpan>, Vec<f32>) {
+fn spans_of(spans: &[(u32, u32)]) -> (Vec<WidthSpan>, Vec<Pt>) {
     let mut out = Vec::with_capacity(spans.len());
     let mut bytes = Vec::new();
     for (len, width) in spans {
         out.push(WidthSpan {
             bytes: *len,
-            width: *width as f32,
+            width: Pt(*width as f32),
         });
-        bytes.extend(std::iter::repeat(*width as f32).take(*len as usize));
+        bytes.extend(std::iter::repeat(Pt(*width as f32)).take(*len as usize));
     }
     (out, bytes)
 }
@@ -72,7 +73,7 @@ fn spans_of(spans: &[(u32, u32)]) -> (Vec<WidthSpan>, Vec<f32>) {
 /// bytes, clamping each hunk to what remains, and applies it to the
 /// model exactly as the tree walks it: offsets advance over retains
 /// and inserts, deletes hold.
-fn resolve_operation(model: &mut Vec<f32>, hunks: &[Hunk]) -> Option<Operation> {
+fn resolve_operation(model: &mut Vec<Pt>, hunks: &[Hunk]) -> Option<Operation> {
     let len = model.len() as u32;
     let mut ops = Vec::new();
     let mut consumed = 0u32;
@@ -90,7 +91,7 @@ fn resolve_operation(model: &mut Vec<f32>, hunks: &[Hunk]) -> Option<Operation> 
             Hunk::Insert(n) => {
                 ops.push(Op::Insert("x".repeat(*n as usize)));
                 let width = match offset {
-                    0 => model.first().copied().unwrap_or(0.0),
+                    0 => model.first().copied().unwrap_or(Pt::ZERO),
                     _ => model[offset - 1],
                 };
                 model.splice(offset..offset, std::iter::repeat(width).take(*n as usize));
@@ -112,7 +113,7 @@ fn resolve_operation(model: &mut Vec<f32>, hunks: &[Hunk]) -> Option<Operation> 
     (!ops.is_empty()).then(|| Operation::from_ops(ops))
 }
 
-fn apply(tree: &mut WidthTree, model: &mut Vec<f32>, edit: &Edit) {
+fn apply(tree: &mut WidthTree, model: &mut Vec<Pt>, edit: &Edit) {
     let len = model.len();
     match edit {
         Edit::Replace(a, b, spans) => {
@@ -135,10 +136,10 @@ fn apply(tree: &mut WidthTree, model: &mut Vec<f32>, edit: &Edit) {
     }
 }
 
-fn model_max_in(model: &[f32], range: std::ops::Range<usize>) -> f32 {
+fn model_max_in(model: &[Pt], range: std::ops::Range<usize>) -> Pt {
     model[range.start.min(model.len())..range.end.min(model.len())]
         .iter()
-        .fold(0.0f32, |max, width| max.max(*width))
+        .fold(Pt::ZERO, |max, width| max.max(*width))
 }
 
 proptest! {
@@ -149,7 +150,7 @@ proptest! {
     })]
 
     /// Random replacements, multi-hunk operations and clears,
-    /// mirrored byte for byte into a `Vec<f32>`: after every edit the
+    /// mirrored byte for byte into a `Vec<Pt>`: after every edit the
     /// tree covers the model's byte count, its widest width is the
     /// model's, and the widest width over any byte range is the
     /// fold over that slice.

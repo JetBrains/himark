@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -220,10 +220,10 @@ impl View for TreeLabel {
                     crate::ui::space::XS,
                 ))
                 .pad_insets(imba::layout::Insets {
-                    left: 0.0,
-                    top: 0.0,
+                    left: Pt(0.0),
+                    top: Pt(0.0),
                     right: crate::ui::space::M,
-                    bottom: 0.0,
+                    bottom: Pt(0.0),
                 }),
             ),
         )
@@ -271,7 +271,7 @@ impl<'a> imba::layout::Layout<'a, TreeLabelCommand> for PathParts<'a> {
                         .pad_insets(imba::layout::Insets {
                             left: match index {
                                 0 => self.style.inset,
-                                _ => 0.0,
+                                _ => Pt::ZERO,
                             },
                             ..Default::default()
                         }),
@@ -280,7 +280,7 @@ impl<'a> imba::layout::Layout<'a, TreeLabelCommand> for PathParts<'a> {
                     imba::layout::Insets {
                         right: match index == last {
                             true => self.style.trail_inset,
-                            false => 0.0,
+                            false => Pt::ZERO,
                         },
                         ..Default::default()
                     },
@@ -291,7 +291,7 @@ impl<'a> imba::layout::Layout<'a, TreeLabelCommand> for PathParts<'a> {
         // plus the air of the style on both sides.
         let metrics = self.style.label.font.metrics().1;
         let height = (-metrics.ascent + metrics.descent).ceil() + 2.0 * self.style.air;
-        row.weighted(1.0, imba::layout::Fill::new().height(0.0))
+        row.weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .align(imba::layout::Alignment::CenterStart)
             .height(height)
             .on_event(
@@ -457,7 +457,7 @@ where
             Constraints {
                 min: Size::default(),
                 max: Size::new(
-                    (constraints.max.width - offset).max(1.0),
+                    (constraints.max.width - offset).max(Pt(0.5)),
                     constraints.max.height,
                 ),
             },
@@ -466,7 +466,7 @@ where
         // the intrinsic width that a panning list measures.
         let width = match constraints.open_width() {
             true => (offset + inner.size().width).max(constraints.min.width),
-            false => constraints.max.width.max(1.0),
+            false => constraints.max.width.max(Pt(0.5)),
         };
         let height = inner.size().height;
         imba::ThunkBox::new(
@@ -475,13 +475,13 @@ where
                 inner,
                 offset,
                 triangle_x: inset + tree.text_x * 0.28,
-                triangle_half: (tree.font_size * 0.28).max(4.0),
+                triangle_half: (tree.font_size * 0.28).max(Pt(2.0)),
                 expanded: view.expanded,
 
                 zone: match (view.expanded.is_some(), view.toggle_on_body) {
                     (true, true) => width,
                     (true, false) => offset,
-                    (false, _) => 0.0,
+                    (false, _) => Pt::ZERO,
                 },
                 action_first: view.action_first,
                 color: colors.dim_text.0,
@@ -494,11 +494,11 @@ where
 
 struct TreeItemWidget<Inner, C> {
     inner: Inner,
-    offset: f32,
-    triangle_x: f32,
-    triangle_half: f32,
+    offset: Pt,
+    triangle_x: Pt,
+    triangle_half: Pt,
     expanded: Option<bool>,
-    zone: f32,
+    zone: Pt,
     action_first: bool,
     color: gfx::Color,
     size: Size,
@@ -568,8 +568,8 @@ where
     ) -> EventResult<TreeItemCommand<C>> {
         let rect = gfx::Rect::from_xywh(
             self.offset,
-            0.0,
-            (self.size.width - self.offset).max(0.0),
+            Pt(0.0),
+            (self.size.width - self.offset).max(Pt(0.0)),
             self.size.height,
         );
         let child_viewport =
@@ -578,12 +578,24 @@ where
             // No disclosure glyph: expansion reads from the rows that
             // hang under a name (docs/Design.md, "state is
             // typographic"); the toggle zone stays where it was.
-            Event::Paint { canvas, .. } => {
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => {
                 canvas.save();
-                canvas.translate(self.offset, 0.0);
+                canvas.translate(grid.x(self.offset), grid.y(Pt::ZERO));
                 let result = self
                     .inner
-                    .handle_event(arena, event, child_viewport)
+                    .handle_event(
+                        arena,
+                        &Event::Paint {
+                            canvas: *canvas,
+                            grid: grid.translated(self.offset, Pt::ZERO),
+                            focused: *focused,
+                        },
+                        child_viewport,
+                    )
                     .map(TreeItemCommand::Inner);
                 canvas.restore();
                 result
@@ -599,12 +611,12 @@ where
                 point,
                 ..
             } if secondary_press(*button, mods) => {
-                let local = event.translated(-self.offset.min(point.x), 0.0);
+                let local = event.translated(-self.offset.min(point.x), Pt(0.0));
                 match self.inner.handle_event(arena, &local, child_viewport) {
                     EventResult::Ignored => EventResult::handled(),
                     taken => taken
                         .map(TreeItemCommand::Inner)
-                        .reveal_translated(self.offset, 0.0),
+                        .reveal_translated(self.offset, Pt(0.0)),
                 }
             }
             Event::MouseDown { point, .. } if self.expanded.is_some() && point.x < self.zone => {
@@ -613,7 +625,7 @@ where
                 // answers with a COMMAND wins over the body toggle —
                 // a `Handled` body press still toggles.
                 if self.action_first {
-                    let local = event.translated(-self.offset, 0.0);
+                    let local = event.translated(-self.offset, Pt(0.0));
                     if let imba::event::EventResult::Handled(mut handled) =
                         self.inner.handle_event(arena, &local, child_viewport)
                     {
@@ -621,7 +633,7 @@ where
                             return EventResult::command(TreeItemCommand::Inner(
                                 handled.commands.remove(0),
                             ))
-                            .reveal_translated(self.offset, 0.0);
+                            .reveal_translated(self.offset, Pt(0.0));
                         }
                     }
                 }
@@ -631,17 +643,17 @@ where
             | Event::MouseDrag { .. }
             | Event::MouseUp { .. }
             | Event::Scroll { .. } => {
-                let local = event.translated(-self.offset, 0.0);
+                let local = event.translated(-self.offset, Pt(0.0));
                 self.inner
                     .handle_event(arena, &local, child_viewport)
                     .map(TreeItemCommand::Inner)
-                    .reveal_translated(self.offset, 0.0)
+                    .reveal_translated(self.offset, Pt(0.0))
             }
             _ => self
                 .inner
                 .handle_event(arena, event, child_viewport)
                 .map(TreeItemCommand::Inner)
-                .reveal_translated(self.offset, 0.0),
+                .reveal_translated(self.offset, Pt(0.0)),
         }
     }
 
@@ -655,7 +667,7 @@ where
         let offset = self.offset;
         self.inner
             .layout_data(target)
-            .translated(offset, 0.0)
+            .translated(offset, Pt(0.0))
             .map(TreeItemCommand::Inner)
     }
 }

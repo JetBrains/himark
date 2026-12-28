@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::effect::{Effect, EffectHandler};
 
 use crate::{
@@ -15,7 +16,7 @@ pub struct RepairedLayout {
     pub(crate) editor: EditorId,
     pub(crate) revision: u64,
     pub(crate) markup_generation: u64,
-    pub(crate) width: f32,
+    pub(crate) width: Pt,
     pub(crate) layout: DocumentLayout,
 }
 
@@ -27,7 +28,7 @@ impl RepairedLayout {
 
 struct PendingEditor {
     editor: EditorId,
-    width: f32,
+    width: Pt,
 
     anchor: u32,
     layout: DocumentLayout,
@@ -77,7 +78,7 @@ impl RepairEffect {
     }
 }
 
-const WORKER_REPAIR_BUDGET: f32 = 60_000.0;
+const WORKER_REPAIR_BUDGET: Pt = Pt(30_000.0);
 
 pub struct RepairHandler(pub std::sync::Arc<crate::env::BackgroundLayout>);
 

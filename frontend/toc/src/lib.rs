@@ -15,7 +15,7 @@ mod entry;
 
 pub use entry::{ContentsEntry, ContentsRow, Place};
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     event::{Event, EventResult, Key as InputKey},
@@ -716,7 +716,7 @@ impl OutlineView {
         self.request = Some((self.jump)(EditorPlace {
             location: self.location.clone(),
             caret: range.start,
-            scroll_y: 0.0,
+            scroll_y: Pt(0.0),
         }));
     }
 

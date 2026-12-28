@@ -7,6 +7,7 @@
 //! section, a `mod`) heads its members as a caps GROUP label instead.
 //! The entry the caret is in is CURRENT: a size up, in the live ink.
 
+use gfx::Pt;
 use imba::{
     arena::Arena,
     effect::Effects,
@@ -200,7 +201,7 @@ impl View for ContentsRow {
                         imba::layout::Insets {
                             left: chrome.text_edge + chrome.kind_column,
                             top: match first {
-                                true => 0.0,
+                                true => Pt(0.0),
                                 false => chrome.group_gap,
                             },
                             right: chrome.text_edge,
@@ -226,7 +227,7 @@ impl View for ContentsRow {
                     false => entry.kind.clone().unwrap_or_default(),
                 };
                 let kind = imba::layout::Row::new(arena)
-                    .weighted(1.0, imba::layout::Fill::new().height(0.0))
+                    .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
                     .child_by_baseline(Oblique {
                         inner: hikit::ui::text(&kind_style, kind_word),
                         slant: chrome.kind_slant,

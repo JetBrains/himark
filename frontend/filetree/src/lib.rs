@@ -14,7 +14,7 @@ pub mod chrome;
 use std::sync::Arc;
 
 use editor::location::ResourceLocation;
-use gfx::Size;
+use gfx::{Pt, Size};
 use hikit::menu::MenuView;
 use hikit::tree_item::{TreeItemView, TreeLabel, TreeLabelCommand, TreeTint};
 use hikit::{
@@ -94,13 +94,13 @@ impl View for EdgeLabel {
 }
 
 /// What the column's text edge stands past the tree frame's inset.
-fn edge_lead(store: &Store) -> f32 {
+fn edge_lead(store: &Store) -> Pt {
     let theme = editor::env::Themes::of(store);
     (theme
         .part(::editor::theme::WindowChrome::KEY)
         .side_text_edge
         - theme.part(::hikit::chrome::TreeChrome::KEY).text_x)
-        .max(0.0)
+        .max(Pt::ZERO)
 }
 
 type TreeRow = TreeItemView<EdgeLabel>;
@@ -586,7 +586,7 @@ impl LocationTree {
                 self.list
                     .inner()
                     .laid_size_at(index)
-                    .unwrap_or(Size::new(0.0, 1.0))
+                    .unwrap_or(Size::new(Pt(0.0), Pt(0.5)))
             })
             .collect();
         let old_keys: Vec<Option<ResourceLocation>> = range
@@ -918,13 +918,13 @@ impl SessionTreeView {
     /// how tall it is — the tree's top gap, then the rows above it as
     /// the list measured them. Mirrors `display`.
     #[doc(hidden)]
-    pub fn row_span(&self, store: &Store, _ui: &UiCtx, _width: f32, index: usize) -> (f32, f32) {
+    pub fn row_span(&self, store: &Store, _ui: &UiCtx, _width: Pt, index: usize) -> (Pt, Pt) {
         let rows_top = editor::env::Themes::of(store)
             .part(crate::chrome::FilesChrome::KEY)
             .tree_top;
         let list = self.tree.list.inner();
-        let above: f32 = (0..index).filter_map(|at| list.height_at(at)).sum();
-        (rows_top + above, list.height_at(index).unwrap_or(0.0))
+        let above: Pt = (0..index).filter_map(|at| list.height_at(at)).sum();
+        (rows_top + above, list.height_at(index).unwrap_or(Pt::ZERO))
     }
 
     /// TEST SUPPORT: no production caller outside this crate.
@@ -1178,7 +1178,7 @@ impl SessionTreeView {
         let at = range.start + 1;
         self.tree.list.inner_mut().splice_slice(at..at, slice);
         let mut input = ::editor::editor_view::EditorView::input_styled(
-            600.0,
+            Pt(300.0),
             store,
             ui,
             ::editor::theme::StyleId::Field,
@@ -1394,7 +1394,7 @@ fn seeded_input(store: &Store, ui: &UiCtx, text: &str) -> ::editor::editor_view:
         editor::document::Document::new(text::text::Text::from_string_exact(text), markup);
     let mut input = ::editor::editor_view::EditorView::of_document(
         document,
-        600.0,
+        Pt(300.0),
         store,
         ui,
         &editor::theme::embedded(),
@@ -1802,12 +1802,12 @@ impl<'a> SessionTreeViewLayout<'a> {
             arena,
             match constraints.open_width() {
                 true => Constraints {
-                    min: Size::new(constraints.min.width.max(1.0), 0.0),
-                    max: Size::new(constraints.max.width, f32::INFINITY),
+                    min: Size::new(constraints.min.width.max(Pt(0.5)), Pt(0.0)),
+                    max: Size::new(constraints.max.width, Pt::INFINITY),
                 },
                 false => Constraints {
-                    min: Size::new(constraints.max.width.max(1.0), 0.0),
-                    max: Size::new(constraints.max.width.max(1.0), f32::INFINITY),
+                    min: Size::new(constraints.max.width.max(Pt(0.5)), Pt(0.0)),
+                    max: Size::new(constraints.max.width.max(Pt(0.5)), Pt::INFINITY),
                 },
             },
         )
@@ -1815,7 +1815,7 @@ impl<'a> SessionTreeViewLayout<'a> {
         let width = imba::Thunk::size(&rows).width;
         let size = Size::new(width, imba::Thunk::size(&rows).height + rows_top);
         let mut overlay = container(arena, size);
-        overlay.place(0.0, rows_top, rows);
+        overlay.place(Pt(0.0), rows_top, rows);
 
         // The key table lives in the controller's own overlay;
         // the surface keeps only its dismissal and retheme.
@@ -1847,7 +1847,7 @@ impl<'a> SessionTreeViewLayout<'a> {
                     _ => EventResult::Ignored,
                 }
             });
-        overlay.place(0.0, 0.0, keymap);
+        overlay.place(Pt(0.0), Pt(0.0), keymap);
 
         // The CURRENT row stands in its own words over the wash:
         // the name in the title weight, the LIVE dot hanging left
@@ -1868,7 +1868,7 @@ impl<'a> SessionTreeViewLayout<'a> {
                 if let Some((top, height)) = this.tree.list.inner().row_span(index) {
                     let depth = this.tree.list.inner().depth_at(index) as f32;
                     overlay.place(
-                        0.0,
+                        Pt(0.0),
                         rows_top + top,
                         CurrentRow::new(arena, store, ui, &this.tree.members(&location), depth)
                             .layout(arena, Constraints::tight(Size::new(width, height))),
@@ -1901,15 +1901,15 @@ impl<'a> SessionTreeViewLayout<'a> {
                 CurrentRow::<TreeCommand>::new(arena, store, ui, lead, depth).names_width(arena);
             if matches!(edit.target, EditTarget::Rename(_)) {
                 overlay.place(
-                    0.0,
+                    Pt(0.0),
                     rows_top + top,
                     CurrentRow::new(arena, store, ui, lead, depth)
                         .layout(arena, Constraints::tight(Size::new(width, height))),
                 );
             }
             let x = text_x(store, depth) + lead_width;
-            let field_width = (size.width - x - window.side_trailing).max(1.0);
-            let field_height = edit.input.content_height().clamp(1.0, height);
+            let field_width = (size.width - x - window.side_trailing).max(Pt(0.5));
+            let field_height = edit.input.content_height().clamp(Pt(0.5), height);
             let input = edit
                 .input
                 .display(arena, store, ui)
@@ -2012,7 +2012,7 @@ fn role_style(
 
 /// Where a row's label stands at `depth`: the column's text edge
 /// (never short of the tree frame's own inset), one indent per level.
-fn text_x(store: &Store, depth: f32) -> f32 {
+fn text_x(store: &Store, depth: f32) -> Pt {
     let theme = editor::env::Themes::of(store);
     let tree = &theme.part(::hikit::chrome::TreeChrome::KEY);
     theme
@@ -2029,7 +2029,7 @@ struct CurrentRow<'a, Command> {
     /// A name and the dim "/" after it, for each directory of the
     /// row, in one row. A file is one name with no "/".
     names: imba::layout::LayoutBox<'a, Command>,
-    lead: f32,
+    lead: Pt,
     wash: gfx::Color,
 }
 
@@ -2067,12 +2067,12 @@ impl<'a, Command: 'a> CurrentRow<'a, Command> {
     }
 
     /// The width of the names and their "/", without the lead.
-    fn names_width(&self, arena: &'a Arena) -> f32 {
+    fn names_width(&self, arena: &'a Arena) -> Pt {
         let names = self.names.measure(
             arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(f32::INFINITY, f32::INFINITY),
+                max: Size::new(Pt::INFINITY, Pt::INFINITY),
             },
         );
         names.size().width
@@ -2091,7 +2091,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for CurrentRow<'a, Comma
     ) -> imba::ThunkBox<'a, Command> {
         imba::layout::Row::new(arena)
             .child_by_baseline(self.names)
-            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .pad_insets(imba::layout::Insets {
                 left: self.lead,
                 ..Default::default()

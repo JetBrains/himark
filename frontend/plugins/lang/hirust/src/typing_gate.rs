@@ -41,7 +41,7 @@ fn typing_mid_file_in_a_big_rust_document_stays_bounded() {
     let background_layout = editor::test_document::test_workshop(theme.clone());
     let mut batch = imba::effect::Batch::new();
     let editor = document.add_editor(
-        900.0,
+        gfx::Pt(900.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -55,7 +55,7 @@ fn typing_mid_file_in_a_big_rust_document_stays_bounded() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: gfx::Pt::ZERO,
         base: None,
     };
     let mut store = imba::store::Store::new();

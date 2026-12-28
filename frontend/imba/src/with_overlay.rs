@@ -8,7 +8,7 @@
 //! geometry of its own: every container on the way translates the
 //! anchor, the list included.
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 
 use crate::{
     arena::Arena,
@@ -23,7 +23,7 @@ use crate::{
     ThunkBox, View,
 };
 
-const GAP: f32 = 8.0;
+const GAP: Pt = Pt(4.0);
 
 /// Where the overlay lands against the host's box, in host
 /// coordinates.
@@ -46,33 +46,33 @@ impl Placement {
     pub fn origin(self, host: Size, anchor: Rect, size: Size) -> Point {
         match self {
             Placement::Below => {
-                let x = anchor.left.min(host.width - size.width).max(0.0);
+                let x = anchor.left.min(host.width - size.width).max(Pt(0.0));
                 let y = if anchor.bottom + size.height <= host.height {
                     anchor.bottom
-                } else if anchor.top - size.height >= 0.0 {
+                } else if anchor.top - size.height >= Pt(0.0) {
                     anchor.top - size.height
                 } else {
-                    (host.height - size.height).max(0.0)
+                    (host.height - size.height).max(Pt(0.0))
                 };
                 Point::new(x, y)
             }
             Placement::Above => {
-                let x = anchor.left.min(host.width - size.width).max(0.0);
-                let y = if anchor.top - size.height >= 0.0 {
+                let x = anchor.left.min(host.width - size.width).max(Pt(0.0));
+                let y = if anchor.top - size.height >= Pt(0.0) {
                     anchor.top - size.height
                 } else if anchor.bottom + size.height <= host.height {
                     anchor.bottom
                 } else {
-                    0.0
+                    Pt(0.0)
                 };
                 Point::new(x, y)
             }
             Placement::Beside => {
                 let mut x = anchor.right + GAP;
                 if x + size.width > host.width {
-                    x = (anchor.left - GAP - size.width).max(0.0);
+                    x = (anchor.left - GAP - size.width).max(Pt(0.0));
                 }
-                let y = anchor.top.min(host.height - size.height).max(0.0);
+                let y = anchor.top.min(host.height - size.height).max(Pt(0.0));
                 Point::new(x, y)
             }
         }
@@ -228,7 +228,7 @@ where
                             _ => EventResult::Ignored,
                         },
                     );
-                    placed.push((Point::new(0.0, 0.0), ThunkBox::new(arena, veil)));
+                    placed.push((Point::new(Pt(0.0), Pt(0.0)), ThunkBox::new(arena, veil)));
                 }
                 placed.push((origin, content));
                 placed
@@ -245,31 +245,48 @@ mod tests {
 
     #[test]
     fn below_drops_under_the_anchor_and_flips_above_at_the_edge() {
-        let host = Size::new(800.0, 600.0);
-        let size = Size::new(100.0, 50.0);
-        let under = Placement::Below.origin(host, Rect::from_xywh(100.0, 100.0, 40.0, 20.0), size);
-        assert_eq!(under, Point::new(100.0, 120.0));
-        let flipped =
-            Placement::Below.origin(host, Rect::from_xywh(100.0, 580.0, 40.0, 20.0), size);
-        assert_eq!(flipped, Point::new(100.0, 530.0));
-        let clamped =
-            Placement::Below.origin(host, Rect::from_xywh(780.0, 100.0, 40.0, 20.0), size);
-        assert_eq!(clamped.x, 700.0, "never past the host's right edge");
+        let host = Size::new(Pt(800.0), Pt(600.0));
+        let size = Size::new(Pt(100.0), Pt(50.0));
+        let under = Placement::Below.origin(
+            host,
+            Rect::from_xywh(Pt(100.0), Pt(100.0), Pt(40.0), Pt(20.0)),
+            size,
+        );
+        assert_eq!(under, Point::new(Pt(100.0), Pt(120.0)));
+        let flipped = Placement::Below.origin(
+            host,
+            Rect::from_xywh(Pt(100.0), Pt(580.0), Pt(40.0), Pt(20.0)),
+            size,
+        );
+        assert_eq!(flipped, Point::new(Pt(100.0), Pt(530.0)));
+        let clamped = Placement::Below.origin(
+            host,
+            Rect::from_xywh(Pt(780.0), Pt(100.0), Pt(40.0), Pt(20.0)),
+            size,
+        );
+        assert_eq!(clamped.x, Pt(700.0), "never past the host's right edge");
     }
 
     #[test]
     fn beside_sits_right_of_the_anchor_and_flips_left_at_the_edge() {
-        let host = Size::new(800.0, 600.0);
-        let size = Size::new(100.0, 50.0);
-        let right = Placement::Beside.origin(host, Rect::from_xywh(100.0, 100.0, 40.0, 20.0), size);
-        assert_eq!(right, Point::new(148.0, 100.0));
-        let flipped =
-            Placement::Beside.origin(host, Rect::from_xywh(700.0, 100.0, 40.0, 20.0), size);
-        assert_eq!(flipped, Point::new(592.0, 100.0));
+        let host = Size::new(Pt(800.0), Pt(600.0));
+        let size = Size::new(Pt(100.0), Pt(50.0));
+        let right = Placement::Beside.origin(
+            host,
+            Rect::from_xywh(Pt(100.0), Pt(100.0), Pt(40.0), Pt(20.0)),
+            size,
+        );
+        assert_eq!(right, Point::new(Pt(144.0), Pt(100.0)));
+        let flipped = Placement::Beside.origin(
+            host,
+            Rect::from_xywh(Pt(700.0), Pt(100.0), Pt(40.0), Pt(20.0)),
+            size,
+        );
+        assert_eq!(flipped, Point::new(Pt(596.0), Pt(100.0)));
     }
 
     #[derive(Clone)]
-    struct Box_(f32, f32);
+    struct Box_(Pt, Pt);
     impl View for Box_ {
         type Command = u32;
         fn perform(
@@ -298,9 +315,9 @@ mod tests {
         let mut widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 40.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(40.0))),
         )
-        .realize(&arena, Rect::from_wh(200.0, 40.0));
+        .realize(&arena, Rect::from_wh(Pt(200.0), Pt(40.0)));
         let count = widget.overlays().len();
         drop(widget);
         count
@@ -308,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_shown_overlay_rides_the_host_and_dismisses() {
-        let mut view = WithOverlay::new(Box_(200.0, 40.0), Placement::Below);
+        let mut view = WithOverlay::new(Box_(Pt(200.0), Pt(40.0)), Placement::Below);
         assert_eq!(overlays(&view), 0);
         let mut store = Store::new();
         let ui = UiCtx::dont_use_too_slow();
@@ -316,7 +333,7 @@ mod tests {
         view.perform(
             &mut store,
             &ui,
-            WithOverlayCommand::Show(Box_(60.0, 24.0)),
+            WithOverlayCommand::Show(Box_(Pt(60.0), Pt(24.0))),
             &mut batch.effects(),
         );
         assert_eq!(overlays(&view), 1, "the overlay is one request on the host");

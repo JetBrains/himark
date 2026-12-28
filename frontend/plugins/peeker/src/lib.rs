@@ -15,7 +15,7 @@ use documents::BuildDocumentEffect;
 use documents::FetchDocumentEffect;
 use editor::document::Document;
 use editor::location::ResourceLocation;
-use gfx::Size;
+use gfx::{Pt, Size};
 use hikit::modal::ModalRequest;
 use hikit::modal::ModalView;
 use hikit::panel::WidgetOrigin;
@@ -91,7 +91,7 @@ pub struct Peeker {
 
     preview: Option<PreviewSlot>,
 
-    preview_width: f32,
+    preview_width: Pt,
 
     /// The selected hit's wash on the previewed document — removed
     /// when the aim moves on.
@@ -256,7 +256,7 @@ impl std::fmt::Display for PeekerCommand {
 #[derive(Clone)]
 struct Preview {
     document: documents::DocumentId,
-    width: f32,
+    width: Pt,
     pane: EditorPane,
 }
 
@@ -290,7 +290,7 @@ struct Aim {
 }
 
 /// How far from the preview's top the aimed hit rests.
-const AIM_HEADROOM: f32 = 160.0;
+const AIM_HEADROOM: Pt = Pt(80.0);
 
 /// The query with its sigil stripped: `#name` → symbols, `%words` →
 /// text, anything else → the file lane.
@@ -393,7 +393,7 @@ impl View for FileRow {
                     },
                 ),
             )
-            .weighted(1.0, imba::layout::Fill::new().height(0.0));
+            .weighted(1.0, imba::layout::Fill::new().height(Pt::ZERO));
         if !self.dir.is_empty() {
             // Measured after the name, against what it leaves: a
             // long directory ellipsizes, the name never does.
@@ -846,7 +846,7 @@ impl Peeker {
         LocationLists::adopt_folders(store, lists, &workspace);
         let chrome = ::editor::env::Themes::of(store).part(::hikit::chrome::PeekerChrome::KEY);
         let mut input = editor::editor_view::EditorView::input_styled(
-            600.0,
+            Pt(300.0),
             store,
             ui,
             editor::theme::StyleId::Query,
@@ -1080,7 +1080,7 @@ impl Peeker {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    pub fn preview_height(&self, store: &Store) -> Option<f32> {
+    pub fn preview_height(&self, store: &Store) -> Option<Pt> {
         match self.preview.as_ref()? {
             PreviewSlot::Editor(preview) => {
                 Some(preview.pane.content().gathered(store)?.content_height())
@@ -1225,7 +1225,7 @@ impl Peeker {
         });
         let reveal = document
             .caret_content_rect(entity.editor(), hit, store, ui, &theme)
-            .map(|(_, y, _, _)| (y - AIM_HEADROOM).max(0.0));
+            .map(|(_, y, _, _)| (y - AIM_HEADROOM).max(Pt::ZERO));
         documents::OpenDocuments::put_document(store, documents, entity.document(), document);
         self.aimed = Some(Aim {
             document: entity.document(),
@@ -1761,17 +1761,20 @@ impl<'a> PeekerLayout<'a> {
         // Live, not the open-time snapshot: the mounted host
         // resizes with its window and the preview fills to it.
         let preview_w = preview_width(dialog.width(), chrome);
-        let loose = |width: f32| Constraints {
+        let loose = |width: Pt| Constraints {
             min: Size::default(),
             max: Size::new(width, dialog.height()),
         };
 
         // The matches column.
-        let input_width = (list_w - 2.0 * chrome.pad_x).max(1.0);
+        let input_width = (list_w - 2.0 * chrome.pad_x).max(Pt(0.5));
         let input = imba::layout::Layout::layout(
             this.input.display(arena, store, ui),
             arena,
-            Constraints::tight(Size::new(input_width, this.input.content_height().max(1.0))),
+            Constraints::tight(Size::new(
+                input_width,
+                this.input.content_height().max(Pt(0.5)),
+            )),
         )
         .map(PeekerCommand::Input);
         let count = match &this.master {
@@ -1832,7 +1835,7 @@ impl<'a> PeekerLayout<'a> {
         let rows_h = (dialog.height()
             - head.size().height
             - foot.size().height
-            - 2.0
+            - Pt(1.0)
             - 2.0 * chrome.list_pad_y)
             .max(chrome.row_height);
         // The master band: the flat rows (files, symbols), or the
@@ -1880,7 +1883,7 @@ impl<'a> PeekerLayout<'a> {
         // The preview: its header, then the file itself.
         let preview_head = this.preview_header(arena, store, ui, preview_w);
         let body_top = preview_head.size().height + chrome.preview_top_gap;
-        let body_h = (dialog.height() - body_top).max(1.0);
+        let body_h = (dialog.height() - body_top).max(Pt(0.5));
         let body: imba::ThunkBox<'a, PeekerCommand> = match &this.preview {
             Some(PreviewSlot::Editor(preview)) => imba::ThunkBox::new(
                 arena,
@@ -1917,11 +1920,11 @@ impl<'a> PeekerLayout<'a> {
 
         let mut sheet_box = imba::container::container(arena, dialog.size());
         sheet_box.place(
-            0.0,
-            0.0,
+            Pt::ZERO,
+            Pt::ZERO,
             hikit::ui::Hairline::new(ink.rule.0).right().wrap(matches),
         );
-        sheet_box.place_boxed(list_w, 0.0, preview_head);
+        sheet_box.place_boxed(list_w, Pt::ZERO, preview_head);
         sheet_box.place_boxed(list_w, body_top, body);
         // A press on the sheet's own ground stays on the sheet.
         let sheet_box = sheet_box.event(|_arena, event, _size| match event {
@@ -1940,11 +1943,15 @@ impl<'a> PeekerLayout<'a> {
         );
         match this.floored {
             true => {
-                container.place(0.0, 0.0, catcher.paint_below(sheet.shadow_painter(dialog)));
+                container.place(
+                    Pt::ZERO,
+                    Pt::ZERO,
+                    catcher.paint_below(sheet.shadow_painter(dialog)),
+                );
                 container.place(dialog.left, dialog.top, sheet.wrap(sheet_box));
             }
             false => {
-                container.place(0.0, 0.0, catcher);
+                container.place(Pt::ZERO, Pt::ZERO, catcher);
                 container.place(dialog.left, dialog.top, sheet_box);
             }
         }
@@ -1963,9 +1970,9 @@ impl<'a> PeekerLayout<'a> {
                     _ => EventResult::Ignored,
                 }
             });
-        container.place(0.0, 0.0, keymap);
+        container.place(Pt::ZERO, Pt::ZERO, keymap);
 
-        // The refresh probe: a 1px leaf whose own paint files
+        // The refresh probe: a half-point leaf whose own paint files
         // RefreshResults when the hits feed moved — the Search
         // dock's recipe; the overlay keeps painting.
         let stale = match &this.master {
@@ -1975,11 +1982,13 @@ impl<'a> PeekerLayout<'a> {
         };
         if stale {
             container.place(
-                0.0,
-                0.0,
-                leaf::<PeekerCommand>(1.0, 1.0).event(move |_arena, event, _size| match event {
-                    Event::Paint { .. } => EventResult::command(PeekerCommand::RefreshResults),
-                    _ => EventResult::Ignored,
+                Pt::ZERO,
+                Pt::ZERO,
+                leaf::<PeekerCommand>(Pt(0.5), Pt(0.5)).event(move |_arena, event, _size| {
+                    match event {
+                        Event::Paint { .. } => EventResult::command(PeekerCommand::RefreshResults),
+                        _ => EventResult::Ignored,
+                    }
                 }),
             );
         }
@@ -2009,7 +2018,7 @@ impl Peeker {
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        width: f32,
+        width: Pt,
     ) -> imba::ThunkBox<'a, PeekerCommand> {
         let themes = ::editor::env::Themes::of(store);
         let peeker = themes.part(::hikit::chrome::PeekerChrome::KEY);
@@ -2047,7 +2056,7 @@ impl Peeker {
                 row = row.child_by_baseline(hikit::ui::text(&title, name));
             }
         }
-        row = row.weighted(1.0, imba::layout::Fill::new().height(0.0));
+        row = row.weighted(1.0, imba::layout::Fill::new().height(Pt::ZERO));
         let lines = match &self.preview {
             Some(PreviewSlot::Editor(preview)) => {
                 documents::OpenDocuments::document(store, self.documents, preview.document)
@@ -2083,7 +2092,7 @@ impl Peeker {
                 arena,
                 Constraints {
                     min: Size::default(),
-                    max: Size::new(width, f32::MAX),
+                    max: Size::new(width, Pt::MAX),
                 },
             );
         imba::ThunkBox::new(
@@ -2125,14 +2134,14 @@ fn shown_path(segments: &[String]) -> String {
 
 /// The matches column's width in a dialog `width` wide — the
 /// chrome's, short of crowding the preview out.
-fn list_width(width: f32, chrome: &::hikit::chrome::JumpSheetChrome) -> f32 {
-    chrome.list_width.min(width * 0.5).max(1.0)
+fn list_width(width: Pt, chrome: &::hikit::chrome::JumpSheetChrome) -> Pt {
+    chrome.list_width.min(width * 0.5).max(Pt(0.5))
 }
 
 /// The preview's width in a dialog `width` wide: what the matches
 /// column and its hairline leave.
-fn preview_width(width: f32, chrome: &::hikit::chrome::JumpSheetChrome) -> f32 {
-    (width - list_width(width, chrome) - 1.0).max(160.0)
+fn preview_width(width: Pt, chrome: &::hikit::chrome::JumpSheetChrome) -> Pt {
+    (width - list_width(width, chrome) - Pt(0.5)).max(Pt(80.0))
 }
 
 impl ModalView for Peeker {
@@ -2240,11 +2249,11 @@ impl himark::plugin::Plugin for PeekerPlugin {
                             ui,
                             documents,
                             lists,
-                            // The desktop go-to sheet's viewport (engine
-                            // pixels) — near-full-window glass; display
+                            // The desktop go-to sheet's viewport (in
+                            // points) — near-full-window glass; display
                             // relays out live, this seeds the preview's
                             // wrap width.
-                            gfx::Size::new(3_100.0, 1_850.0),
+                            gfx::Size::new(Pt(1_550.0), Pt(925.0)),
                             recents,
                             Vec::new(),
                             folders,
@@ -2313,7 +2322,7 @@ pub fn labels(app: &Himark) -> Option<Vec<String>> {
 /// TEST SUPPORT: no production caller outside this crate.
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-support"))]
-pub fn preview_height(app: &Himark, store: &Store) -> Option<f32> {
+pub fn preview_height(app: &Himark, store: &Store) -> Option<Pt> {
     peeker_of(app)?.preview_height(store)
 }
 

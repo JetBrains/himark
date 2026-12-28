@@ -14,6 +14,7 @@ use std::{
 };
 
 use editor::markup::InlayMode;
+use gfx::Pt;
 use workbench_shell::app_ext::AppExt;
 
 use himark::app::AppCommand;
@@ -176,7 +177,7 @@ fn markdown_demo_inlays_do_not_replace_headers() {
 fn typing_markdown_into_the_startup_scratch_styles_it() {
     let (mut app, arriving) = attach_bare_host();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(
         app.with_ime_client(app.sole_origin(), |_| ()).is_some(),
         "the startup scratch has focus"
@@ -242,14 +243,14 @@ fn dump_rust_split_screenshot() {
     );
     app.add_document(app.sole_window(), document, "build.rs".to_owned(), true);
     let mut surface = gfx_raster::raster_tuple((1920, 1080)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     app.perform_registered(app.sole_window(), "workbench.split-pane");
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(100));
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
     let image = surface.snapshot();
     let data = image.encode_png().expect("png encode");
@@ -266,27 +267,27 @@ fn dump_workbench_screenshots() {
     std::fs::create_dir_all(&dir).expect("shot dir");
     let (mut app, arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1920, 1080)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     drain_until_quiet(&mut app, &arriving);
 
     let mut shoot = |app: &mut Himark, name: &str| {
-        app.draw_window(app.sole_window(), &surface.canvas());
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         let image = surface.snapshot();
         let data = image.encode_png().expect("png encode");
         std::fs::write(dir.join(name), &data[..]).expect("write screenshot");
     };
 
     shoot(&mut app, "top.png");
-    workbench_shell::test_driver::scroll(&mut app, 1100.0);
+    workbench_shell::test_driver::scroll(&mut app, Pt(550.0));
     shoot(&mut app, "mid.png");
-    workbench_shell::test_driver::scroll(&mut app, 1300.0);
+    workbench_shell::test_driver::scroll(&mut app, Pt(650.0));
     shoot(&mut app, "deep.png");
 
     let mut probe = gfx_raster::raster_tuple((1920, 1080)).expect("probe surface");
     let mut settle = move |app: &mut Himark, arriving: &std::sync::mpsc::Receiver<AppCommand>| {
         loop {
-            app.draw_window(app.sole_window(), &probe.canvas());
+            app.draw_window(app.sole_window(), &probe.canvas(), gfx::Density(2.0));
             match arriving.recv_timeout(Duration::from_millis(1200)) {
                 Ok(command) => {
                     app.perform_batch(vec![command]);
@@ -295,7 +296,7 @@ fn dump_workbench_screenshots() {
             }
         }
         for tick in 0..40 {
-            app.draw_window(app.sole_window(), &probe.canvas());
+            app.draw_window(app.sole_window(), &probe.canvas(), gfx::Density(2.0));
             if !workbench_shell::test_driver::animate(
                 app,
                 imba::anim::AnimationClock::from_millis(tick as f64 * 32.0),
@@ -329,10 +330,10 @@ fn dump_peeker_screenshot() {
     }
     let (mut app, _arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1920, 1080)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     app.perform_registered(app.sole_window(), "peeker.toggle");
     workbench_shell::test_driver::type_text(&mut app, "s");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let image = surface.snapshot();
     let data = image.encode_png().expect("png encode");
     std::fs::write(path, &data[..]).expect("write screenshot");
@@ -342,7 +343,7 @@ fn dump_peeker_screenshot() {
 fn background_repair_finishes_the_whole_document_after_a_resize() {
     let (mut app, arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let drain = |app: &mut Himark| drain_until_quiet(app, &arriving);
     drain(&mut app);
@@ -353,7 +354,7 @@ fn background_repair_finishes_the_whole_document_after_a_resize() {
     );
 
     let mut small = gfx_raster::raster_tuple((900, 700)).expect("raster surface");
-    app.draw_window(app.sole_window(), &small.canvas());
+    app.draw_window(app.sole_window(), &small.canvas(), gfx::Density(2.0));
     assert!(
         !app.unconverged_panes().is_empty(),
         "right after the resize the tails are still pending"
@@ -394,17 +395,17 @@ fn the_preview_is_a_real_editor_whose_tail_repairs_in_background() {
     let _serialized = heavy();
     let (mut app, arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     assert!(app.perform_registered(app.sole_window(), "peeker.toggle"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let bounded = peeker::preview_height(&app, app.store()).expect("the torture sample previews");
-    assert!(bounded > 0.0);
+    assert!(bounded > Pt::ZERO);
 
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let height = peeker::preview_height(&app, app.store()).expect("preview stays");
-        if height > 1_000_000.0 {
+        if height > Pt(500_000.0) {
             break;
         }
         assert!(Instant::now() < deadline, "preview tail must arrive");
@@ -419,12 +420,12 @@ fn the_preview_is_a_real_editor_whose_tail_repairs_in_background() {
 fn window_resize_reflows_panes_around_their_viewports() {
     let (mut app, _arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let widths_before = app.pane_widths();
 
-    workbench_shell::test_driver::scroll_at(&mut app, 300.0, 400.0, 20_000.0);
+    workbench_shell::test_driver::scroll_at(&mut app, Pt(150.0), Pt(200.0), Pt(10_000.0));
     let mut small = gfx_raster::raster_tuple((900, 700)).expect("raster surface");
-    app.draw_window(app.sole_window(), &small.canvas());
+    app.draw_window(app.sole_window(), &small.canvas(), gfx::Density(2.0));
 
     let widths_after = app.pane_widths();
     assert_ne!(widths_before, widths_after, "pane widths follow the window");
@@ -432,11 +433,11 @@ fn window_resize_reflows_panes_around_their_viewports() {
         assert!(after < before, "narrower window, narrower editors");
     }
 
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let widths_back = app.pane_widths();
     for (original, back) in widths_before.iter().zip(&widths_back) {
         assert!(
-            (original - back).abs() < 1.5,
+            (*original - *back).abs() < Pt(0.75),
             "widths re-derive from geometry"
         );
     }
@@ -446,16 +447,16 @@ fn window_resize_reflows_panes_around_their_viewports() {
 fn split_then_peek_a_file_into_the_focused_pane() {
     let (mut app, _arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert_eq!(app.pane_count(), 1, "startup is a single pane");
 
     assert!(app.perform_registered(app.sole_window(), "workbench.split-pane"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert_eq!(app.pane_count(), 2);
 
     let before = app.focused_editor_id();
     assert!(app.perform_registered(app.sole_window(), "peeker.toggle"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let labels = peeker::labels(&app).expect("peeker is open");
     assert!(
         labels.iter().any(|label| label == "torture sample"),
@@ -474,7 +475,7 @@ fn split_then_peek_a_file_into_the_focused_pane() {
         imba::event::Key::Enter,
         Default::default()
     ));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     assert!(peeker::labels(&app).is_none(), "picking closes the peeker");
     assert_eq!(app.pane_count(), 2, "picking replaces, never adds a pane");
@@ -498,10 +499,10 @@ fn typing_and_scrolling_survive_the_reparse_pipeline() {
     let _serialized = heavy();
     let (mut app, arriving) = boot();
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
-    workbench_shell::test_driver::click(&mut app, 200.0, 200.0, 1280.0, 900.0);
-    app.draw_window(app.sole_window(), &surface.canvas());
+    workbench_shell::test_driver::click(&mut app, Pt(100.0), Pt(100.0), Pt(640.0), Pt(450.0));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let mut seed = 0x9e3779b97f4a7c15u64;
     let mut rand = move || {
@@ -513,9 +514,9 @@ fn typing_and_scrolling_survive_the_reparse_pipeline() {
     for _ in 0..600 {
         match rand() % 10 {
             0 | 1 => {
-                let x = (rand() % 1200) as f32 + 40.0;
-                let y = (rand() % 800) as f32 + 60.0;
-                workbench_shell::test_driver::click(&mut app, x, y, 1280.0, 900.0);
+                let x = Pt((rand() % 1200) as f32 * 0.5 + 20.0);
+                let y = Pt((rand() % 800) as f32 * 0.5 + 30.0);
+                workbench_shell::test_driver::click(&mut app, x, y, Pt(640.0), Pt(450.0));
             }
             2 | 3 | 4 => {
                 let texts = ["# é😀", "x", "\n\n", "*emé*", "🚀", "```\n"];
@@ -525,11 +526,15 @@ fn typing_and_scrolling_survive_the_reparse_pipeline() {
                 workbench_shell::test_driver::backspace(&mut app);
             }
             6 | 7 | 8 => {
-                let delta = if rand() % 3 == 0 { -1500.0 } else { 2500.0 };
+                let delta = if rand() % 3 == 0 {
+                    Pt(-750.0)
+                } else {
+                    Pt(1250.0)
+                };
                 workbench_shell::test_driver::scroll_at(
                     &mut app,
-                    (rand() % 1200) as f32 + 40.0,
-                    (rand() % 800) as f32 + 60.0,
+                    Pt((rand() % 1200) as f32 * 0.5 + 20.0),
+                    Pt((rand() % 800) as f32 * 0.5 + 30.0),
                     delta,
                 );
             }
@@ -540,13 +545,13 @@ fn typing_and_scrolling_survive_the_reparse_pipeline() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
     std::thread::sleep(std::time::Duration::from_secs(1));
     while let Ok(command) = arriving.try_recv() {
         app.perform_batch(vec![command]);
     }
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 }
 
 #[test]
@@ -608,7 +613,7 @@ fn clicking_an_inlay_animates_its_size_through_the_clock() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     while app.styled_pane_count() == 0 {
         let command = arriving
@@ -617,14 +622,14 @@ fn clicking_an_inlay_animates_its_size_through_the_clock() {
         app.perform_batch(vec![command]);
     }
     drain_until_quiet(&mut app, &arriving);
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let (x, y) = app
         .first_inlay_probe_point()
         .expect("the showcase has inlays");
     let height_before = app.focused_pane_content_height();
     assert!(
-        workbench_shell::test_driver::click(&mut app, x, y, 1280.0, 900.0),
+        workbench_shell::test_driver::click(&mut app, x, y, Pt(640.0), Pt(450.0)),
         "the click must land"
     );
 
@@ -671,7 +676,7 @@ fn an_idle_app_answers_the_animation_clock_with_silence() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     for ms in [0.0, 16.7, 33.4, 50.1] {
         assert!(
@@ -691,11 +696,11 @@ fn types_into_the_editor_and_reports_latency() {
     drain_until_quiet(&mut app, &arriving);
     let surface_size = profile_surface_size();
     let mut surface = gfx_raster::raster_tuple(surface_size).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     for _ in 0..20 {
         workbench_shell::test_driver::type_text(&mut app, "x");
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
@@ -705,7 +710,7 @@ fn types_into_the_editor_and_reports_latency() {
     for step in 0..300 {
         let started = Instant::now();
         workbench_shell::test_driver::type_text(&mut app, if step % 7 == 0 { " " } else { "y" });
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
@@ -733,7 +738,7 @@ fn reparse_landings_during_typing_report_latency() {
     drain_until_quiet(&mut app, &arriving);
     let surface_size = profile_surface_size();
     let mut surface = gfx_raster::raster_tuple(surface_size).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(500));
@@ -747,11 +752,11 @@ fn reparse_landings_during_typing_report_latency() {
         std::thread::sleep(Duration::from_millis(20));
         let started = Instant::now();
         workbench_shell::test_driver::type_text(&mut app, "y");
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         samples.push(started.elapsed());
     }
     samples.sort();
@@ -770,16 +775,16 @@ fn opening_at_window_size_converges_and_styles() {
     let (mut app, arriving) = boot();
 
     let mut surface = gfx_raster::raster_tuple((2560, 1440)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let mut surface = gfx_raster::raster_tuple((2880, 1620)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         match arriving.recv_timeout(Duration::from_secs(10)) {
             Ok(command) => {
                 app.perform_batch(vec![command]);
-                app.draw_window(app.sole_window(), &surface.canvas());
+                app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
             }
             Err(_) => {
                 eprintln!("[probe] no background results for 10s");
@@ -803,7 +808,7 @@ fn opening_at_window_size_converges_and_styles() {
 
 const MAX_SCROLL_STEPS: usize = 10_000;
 
-fn scroll_steps(app: &himark::app::Himark, step: f32) -> usize {
+fn scroll_steps(app: &himark::app::Himark, step: Pt) -> usize {
     let extent = documents::OpenDocuments::list(app.store(), app.sole_documents())
         .into_iter()
         .filter_map(|(_, entity)| {
@@ -811,27 +816,27 @@ fn scroll_steps(app: &himark::app::Himark, step: f32) -> usize {
             let editor = document.editor_ids().next()?;
             Some(document.content_height(editor))
         })
-        .fold(0.0, f32::max);
+        .fold(Pt::ZERO, Pt::max);
     (((extent / step).ceil() as usize).saturating_add(2)).min(MAX_SCROLL_STEPS - 1)
 }
 
 fn scroll_pass(app: &mut Himark, surface: &mut gfx_raster::Surface) -> Vec<Duration> {
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let mut samples = Vec::new();
-    for _ in 0..scroll_steps(app, 4096.0) {
-        let _ = workbench_shell::test_driver::scroll(app, 4096.0);
+    for _ in 0..scroll_steps(app, Pt(2048.0)) {
+        let _ = workbench_shell::test_driver::scroll(app, Pt(2048.0));
 
         let started = Instant::now();
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         samples.push(started.elapsed());
     }
     samples
 }
 
 fn scroll_to_top(app: &mut Himark, surface: &mut gfx_raster::Surface) {
-    workbench_shell::test_driver::scroll(app, f32::MIN);
-    app.draw_window(app.sole_window(), &surface.canvas());
+    workbench_shell::test_driver::scroll(app, -Pt::MAX);
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 }
 
 fn profile_passes() -> usize {
@@ -890,7 +895,7 @@ fn typing_in_the_monster_document_stays_frame_budgeted() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     for _ in 0..6 {
         std::thread::sleep(Duration::from_millis(250));
@@ -905,11 +910,11 @@ fn typing_in_the_monster_document_stays_frame_budgeted() {
             std::thread::sleep(Duration::from_millis(10));
             let started = Instant::now();
             workbench_shell::test_driver::type_text(app, "y");
-            app.draw_window(app.sole_window(), &surface.canvas());
+            app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            app.draw_window(app.sole_window(), &surface.canvas());
+            app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
             samples.push(started.elapsed());
         }
         samples.sort();
@@ -919,7 +924,7 @@ fn typing_in_the_monster_document_stays_frame_budgeted() {
     let monster = measure(&mut app, &mut surface);
 
     assert!(app.new_scratch(app.sole_window()));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let scratch = measure(&mut app, &mut surface);
 
     let monster_ms = monster.as_secs_f64() * 1000.0;
@@ -942,17 +947,22 @@ fn scroll_frame_breakdown() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let (width, height) = profile_surface_size();
-    let size = gfx::Size::new(width as f32, height as f32);
+    let size = gfx::Size::new(Pt(width as f32 * 0.5), Pt(height as f32 * 0.5));
     let mut surface = gfx_raster::raster_tuple((width, height)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let mut scrolls = Vec::new();
     let mut paints = Vec::new();
-    for _ in 0..scroll_steps(&app, 4096.0) {
+    for _ in 0..scroll_steps(&app, Pt(2048.0)) {
         let started = Instant::now();
-        let _ = workbench_shell::test_driver::scroll(&mut app, 4096.0);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(2048.0));
         scrolls.push(started.elapsed());
-        paints.push(app.draw_window_profiled(app.sole_window(), &surface.canvas(), size));
+        paints.push(app.draw_window_profiled(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        ));
     }
     let p = |mut samples: Vec<Duration>| {
         samples.sort();
@@ -980,7 +990,7 @@ fn typing_everywhere_in_the_monster_survives_reparse() {
     let ui = ::editor::test_document::test_ui();
     let mut document = crate::monster_document(store, ui, &test_theme());
     let _editor = document.add_editor(
-        700.0,
+        Pt(350.0),
         None,
         ::editor::document::EditorBuild::Bounded,
         &[],
@@ -1078,14 +1088,14 @@ fn the_wall_of_text_opens_and_types() {
     imba::perf::record("wall", "open_ms", opened.elapsed().as_secs_f64() * 1000.0);
 
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
-    workbench_shell::test_driver::click(&mut app, 400.0, 300.0, 1280.0, 900.0);
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    workbench_shell::test_driver::click(&mut app, Pt(200.0), Pt(150.0), Pt(640.0), Pt(450.0));
 
     let mut samples = Vec::new();
     for _ in 0..24 {
         let started = Instant::now();
         workbench_shell::test_driver::type_text(&mut app, "x");
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         samples.push(started.elapsed());
     }
     samples.sort();
@@ -1107,7 +1117,7 @@ fn resize_repair_matches_fresh_layout() {
         himarkdown::markdown_document(&crate::SAMPLE.repeat(2), store, ui, &theme);
     crate::inlay::add_badges(&mut document, &blocks, store, ui, &theme);
     let editor = document.add_editor(
-        900.0,
+        Pt(450.0),
         None,
         ::editor::document::EditorBuild::Bounded,
         &[],
@@ -1117,7 +1127,15 @@ fn resize_repair_matches_fresh_layout() {
         &mut imba::effect::Batch::new().effects(),
     );
     let mut batch = imba::effect::Batch::new();
-    document.resize(editor, 1128.0, 0, store, ui, &theme, &mut batch.effects());
+    document.resize(
+        editor,
+        Pt(564.0),
+        0,
+        store,
+        ui,
+        &theme,
+        &mut batch.effects(),
+    );
     let background_layout = workbench_shell::test_support::test_workshop(theme.clone());
     for effect in workbench_shell::test_support::surviving_launches(batch) {
         if let editor::editor_view::EditorCommand::ApplyRepair(items) =
@@ -1131,7 +1149,7 @@ fn resize_repair_matches_fresh_layout() {
 
     let live = document.element_heights(editor);
     let fresh =
-        editor::editor_view::EditorView::complete(document.clone(), 1128.0, store, ui, &theme)
+        editor::editor_view::EditorView::complete(document.clone(), Pt(564.0), store, ui, &theme)
             .element_heights();
     for (index, (a, b)) in live.iter().zip(fresh.iter()).enumerate() {
         assert_eq!(a, b, "element {index} diverged (live vs fresh)");
@@ -1145,10 +1163,10 @@ fn where_do_heights_diverge() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     drain_until_quiet(&mut app, &arriving);
     let (live, fresh, text) = app.first_pane_heights_vs_fresh();
-    let zero_sized = |elements: &[(u32, f32)]| -> Vec<(u32, f32)> {
+    let zero_sized = |elements: &[(u32, Pt)]| -> Vec<(u32, Pt)> {
         elements
             .windows(2)
             .filter(|pair| pair[0].0 == pair[1].0)
@@ -1170,7 +1188,7 @@ fn where_do_heights_diverge() {
     }
     let mut divergences = 0;
     for (index, (a, b)) in live.iter().zip(fresh.iter()).enumerate() {
-        if (a.0 != b.0) || (a.1 - b.1).abs() > 0.5 {
+        if (a.0 != b.0) || (a.1 - b.1).abs() > Pt(0.25) {
             let at = a.0 as usize;
             eprintln!(
                 "[diverge] element {index}: live ({}, {}) fresh ({}, {}) text {:?}",
@@ -1202,13 +1220,13 @@ fn tree_demo_panel_toggles_through_clicks() {
     )]);
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     assert!(workbench_shell::app_ext::AppExt::perform_registered(
         &mut app,
         window,
         "demo.tree"
     ));
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     let row_count = |app: &himark::app::Himark| -> usize {
         let mut count = None;
@@ -1226,9 +1244,9 @@ fn tree_demo_panel_toggles_through_clicks() {
 
     let theme = editor::theme::embedded();
     let toolbar = theme.part(::hikit::chrome::ToolbarChrome::KEY);
-    let content_height = 600.0 - toolbar.height;
+    let content_height = Pt(300.0) - toolbar.height;
     let top = toolbar.height;
-    let first_row = gfx::Point::new(30.0, top + 13.0);
+    let first_row = gfx::Point::new(Pt(15.0), top + Pt(6.5));
 
     let started = std::time::Instant::now();
     app.dispatch(
@@ -1239,13 +1257,13 @@ fn tree_demo_panel_toggles_through_clicks() {
             button: imba::event::MouseButton::Left,
             count: 1,
         },
-        gfx::Size::new(800.0, 600.0),
+        gfx::Size::new(Pt(400.0), Pt(300.0)),
     );
     let toggle_ms = started.elapsed().as_secs_f64() * 1000.0;
     assert_eq!(row_count(&app), 100_010, "the first root expanded");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
-    let content_height = |app: &himark::app::Himark| -> f32 {
+    let content_height = |app: &himark::app::Himark| -> Pt {
         let mut height = None;
         app.for_each_plugin_panel(&mut |panel| {
             if let Some(tree) = panel
@@ -1264,22 +1282,22 @@ fn tree_demo_panel_toggles_through_clicks() {
             imba::event::Event::AnimationClock {
                 now: imba::anim::AnimationClock::from_millis(at_ms),
             },
-            gfx::Size::new(800.0, 600.0),
+            gfx::Size::new(Pt(400.0), Pt(300.0)),
         );
-        app.draw_window(window, &surface.canvas());
+        app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
         extents.push(content_height(&app));
     }
-    let settled = 100_010.0 * 26.0;
+    let settled = Pt(100_010.0 * 13.0);
     assert!(
-        (extents[0] - (100_000.0 * 26.0)).abs() < 40.0,
+        (extents[0] - Pt(100_000.0 * 13.0)).abs() < Pt(20.0),
         "the block enters at the collapsed extent: {extents:?}"
     );
     assert!(
-        extents[1] > extents[0] + 20.0 && extents[1] < settled - 20.0,
+        extents[1] > extents[0] + Pt(10.0) && extents[1] < settled - Pt(10.0),
         "mid-flight the block is growing: {extents:?}"
     );
     assert!(
-        (extents[4] - settled).abs() < 1.0,
+        (extents[4] - settled).abs() < Pt(0.5),
         "the animation settles at the expanded extent: {extents:?}"
     );
 
@@ -1291,7 +1309,7 @@ fn tree_demo_panel_toggles_through_clicks() {
             button: imba::event::MouseButton::Left,
             count: 1,
         },
-        gfx::Size::new(800.0, 600.0),
+        gfx::Size::new(Pt(400.0), Pt(300.0)),
     );
     assert_eq!(row_count(&app), 100_000, "the root collapsed");
     eprintln!("[probe] tree demo toggle over 100k rows: {toggle_ms:.2}ms");
@@ -1322,7 +1340,7 @@ fn rust_document_settles_and_stops_reconciling() {
     app.add_document(app.sole_window(), document, "document.rs".to_owned(), true);
 
     for (w, h) in [(1920.0f32, 1080.0f32), (1100.0, 763.0)] {
-        let size = gfx::Size::new(w, h);
+        let size = gfx::Size::new(Pt(w * 0.5), Pt(h * 0.5));
         let mut surface = gfx_raster::raster_tuple((w as i32, h as i32)).expect("surface");
         let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, tag: &str| {
             let mut settled_streak = 0;
@@ -1332,7 +1350,12 @@ fn rust_document_settles_and_stops_reconciling() {
                     landed = true;
                     app.perform_batch(vec![command]);
                 }
-                let reconciling = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+                let reconciling = app.draw_window_sized(
+                    app.sole_window(),
+                    &surface.canvas(),
+                    size,
+                    gfx::Density(2.0),
+                );
                 if reconciling || landed {
                     settled_streak = 0;
                 } else {
@@ -1353,15 +1376,20 @@ fn rust_document_settles_and_stops_reconciling() {
             app.dispatch(
                 app.sole_window(),
                 imba::event::Event::Scroll {
-                    delta_x: 0.0,
-                    point: gfx::Point::new(w * 0.5, h * 0.5),
-                    delta_y: -3000.0,
+                    delta_x: Pt::ZERO,
+                    point: gfx::Point::new(size.width * 0.5, size.height * 0.5),
+                    delta_y: Pt(-1500.0),
                     gesture: &gesture,
                 },
                 size,
             );
             let _ = hop;
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
         settle(&mut app, &mut surface, "scrolled");
 
@@ -1403,7 +1431,12 @@ fn rust_document_settles_and_stops_reconciling() {
                 },
                 size,
             );
-            let reconciling = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let reconciling = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             if reconciling || landed || animating {
                 quiet_streak = 0;
             } else {
@@ -1429,7 +1462,7 @@ fn typing_after_deleting_everything_costs_what_a_scratch_costs() {
     let (mut app, arriving) = boot();
     drain_until_quiet(&mut app, &arriving);
     let mut surface = gfx_raster::raster_tuple((1280, 900)).expect("raster surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     for _ in 0..6 {
         std::thread::sleep(Duration::from_millis(250));
         while let Ok(command) = arriving.try_recv() {
@@ -1443,11 +1476,11 @@ fn typing_after_deleting_everything_costs_what_a_scratch_costs() {
             std::thread::sleep(Duration::from_millis(10));
             let started = Instant::now();
             workbench_shell::test_driver::type_text(app, "y");
-            app.draw_window(app.sole_window(), &surface.canvas());
+            app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            app.draw_window(app.sole_window(), &surface.canvas());
+            app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
             samples.push(started.elapsed());
         }
         samples.sort();
@@ -1463,7 +1496,7 @@ fn typing_after_deleting_everything_costs_what_a_scratch_costs() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
     {
         let (document_id, _) = app.focused_editor_id();
@@ -1484,7 +1517,7 @@ fn typing_after_deleting_everything_costs_what_a_scratch_costs() {
     let emptied = measure(&mut app, &mut surface);
 
     assert!(app.new_scratch(app.sole_window()));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let scratch = measure(&mut app, &mut surface);
 
     let monster_ms = monster.as_secs_f64() * 1000.0;

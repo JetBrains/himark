@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use hikit::list_keyboard::ListKeyCommand;
 use hikit::list_keyboard::ListKeyboardController;
 use hikit::modal::ModalRequest;
@@ -102,7 +103,7 @@ impl View for CommandRow {
             )
             // Main-axis only: a bare `Fill` would stretch to the
             // row's height and drag the baseline group to its top.
-            .weighted(1.0, imba::layout::Fill::new().height(0.0));
+            .weighted(1.0, imba::layout::Fill::new().height(Pt::ZERO));
         if let Some(keys) = &self.shortcut {
             row = row.child_by_baseline(hikit::ui::text(&shortcut, keys.clone()).pad_insets(
                 Insets {
@@ -180,7 +181,7 @@ impl PaletteView {
             })
             .collect();
         let mut input = editor::editor_view::EditorView::input_styled(
-            600.0,
+            Pt(300.0),
             store,
             ui,
             editor::theme::StyleId::Query,
@@ -383,7 +384,7 @@ impl View for PaletteView {
             .input
             .display(arena, store, ui)
             .map_layout(PaletteCommand::Input)
-            .height(self.input.content_height().max(1.0))
+            .height(self.input.content_height().max(Pt(0.5)))
             .fill_width();
 
         let count = format!("{} of {} commands", self.matches.len(), self.entries.len());
@@ -452,7 +453,7 @@ impl View for PaletteView {
         };
         let rule = || {
             imba::layout::Fill::<PaletteCommand>::new()
-                .height(1.0)
+                .height(Pt(0.5))
                 .backdrop(hikit::ui::ground(chrome.rule.0))
         };
         let column = Column::new(arena)

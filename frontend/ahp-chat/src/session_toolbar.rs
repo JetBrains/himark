@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     constraints::Constraints, container::Container, store::Store, thunk_ext::ThunkExt, ui::UiCtx,
     View,
@@ -346,11 +346,11 @@ impl SessionToolbar {
         root: &mut Container<'a, super::chat::ChatPanelCommand>,
         store: &'a Store,
         ui: &'a UiCtx,
-        left: f32,
-        y: f32,
-        height: f32,
-        budget: f32,
-    ) -> f32 {
+        left: Pt,
+        y: Pt,
+        height: Pt,
+        budget: Pt,
+    ) -> Pt {
         use imba::layout::{Layout as _, LayoutExt as _};
         let themes = editor::env::Themes::of(store);
         let chrome = themes.part(::hikit::chrome::ComboChrome::KEY);
@@ -359,7 +359,7 @@ impl SessionToolbar {
             .sized(chrome.value_size)
             .colored(themes.part(editor::theme::InkChrome::KEY).ink_4.0);
         let dot_ascent = -dot.font.metrics().1.ascent;
-        let dot_top = (height * 0.5 + chrome.value_size * 0.35 - dot_ascent).max(0.0);
+        let dot_top = (height * 0.5 + chrome.value_size * 0.35 - dot_ascent).max(Pt(0.0));
         let dot_w = imba::layout::text_advance(ui, &dot.font, "\u{00B7}");
         // The combo cell keeps a trailing gap (and a chevron slot the
         // theme zeroes) after its word; the dot measures from the word.
@@ -372,10 +372,10 @@ impl SessionToolbar {
             // LAST on purpose: the probe's cell indices predate it.
             (&self.dir, ToolbarCommand::Dir),
         ];
-        let span = |index: usize, x: f32, width: f32| {
+        let span = |index: usize, x: Pt, width: Pt| {
             if let Some(span) = self.cell_spans.get(index) {
                 span.store(
-                    ((x.to_bits() as u64) << 32) | width.to_bits() as u64,
+                    ((x.0.to_bits() as u64) << 32) | width.0.to_bits() as u64,
                     std::sync::atomic::Ordering::Relaxed,
                 );
             }
@@ -385,17 +385,17 @@ impl SessionToolbar {
         let mut right = left;
         for (index, (combo, wrap)) in combos.into_iter().enumerate() {
             if combo.is_empty() {
-                span(index, x, 0.0);
+                span(index, x, Pt(0.0));
                 continue;
             }
             let width = combo.cell_width(ui, &chrome);
             let lead = match first {
-                true => 0.0,
+                true => Pt::ZERO,
                 false => gap + dot_w + gap,
             };
             if dropped || x + lead + width - tail > budget {
                 dropped = true;
-                span(index, x, 0.0);
+                span(index, x, Pt(0.0));
                 continue;
             }
             if !first {
@@ -423,7 +423,7 @@ impl SessionToolbar {
             x = right;
             first = false;
         }
-        span(4, x, 0.0);
+        span(4, x, Pt(0.0));
         right
     }
 }
@@ -435,9 +435,9 @@ pub struct ToolbarProbe {
     pub edits: hikit::combo::ComboProbe,
     pub dir: hikit::combo::ComboProbe,
 
-    pub cells: Vec<(f32, f32)>,
+    pub cells: Vec<(Pt, Pt)>,
 
-    pub origin: (f32, f32),
+    pub origin: (Pt, Pt),
 }
 
 impl SessionToolbar {
@@ -458,8 +458,8 @@ impl SessionToolbar {
             edits: combo(&self.edits),
             dir: combo(&self.dir),
             origin: (
-                f32::from_bits((origin >> 32) as u32),
-                f32::from_bits(origin as u32),
+                Pt(f32::from_bits((origin >> 32) as u32)),
+                Pt(f32::from_bits(origin as u32)),
             ),
             cells: self
                 .cell_spans
@@ -467,8 +467,8 @@ impl SessionToolbar {
                 .map(|span| {
                     let bits = span.load(std::sync::atomic::Ordering::Relaxed);
                     (
-                        f32::from_bits((bits >> 32) as u32),
-                        f32::from_bits(bits as u32),
+                        Pt(f32::from_bits((bits >> 32) as u32)),
+                        Pt(f32::from_bits(bits as u32)),
                     )
                 })
                 .collect(),

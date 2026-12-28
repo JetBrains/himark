@@ -9,16 +9,16 @@
 //! geometry. Fill rules, conics, booleans, measure — skia keeps
 //! those, behind its own painter.
 
-use crate::Point;
+use crate::{Point, Px};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Verb {
-    Move(Point),
-    Line(Point),
+    Move(Point<Px>),
+    Line(Point<Px>),
     /// Control, then end.
-    Quad(Point, Point),
+    Quad(Point<Px>, Point<Px>),
     /// Two controls, then end.
-    Cubic(Point, Point, Point),
+    Cubic(Point<Px>, Point<Px>, Point<Px>),
     Close,
 }
 
@@ -47,26 +47,30 @@ impl PathBuilder {
         Self::default()
     }
 
-    pub fn move_to(&mut self, to: impl Into<Point>) -> &mut Self {
+    pub fn move_to(&mut self, to: impl Into<Point<Px>>) -> &mut Self {
         self.verbs.push(Verb::Move(to.into()));
         self
     }
 
-    pub fn line_to(&mut self, to: impl Into<Point>) -> &mut Self {
+    pub fn line_to(&mut self, to: impl Into<Point<Px>>) -> &mut Self {
         self.verbs.push(Verb::Line(to.into()));
         self
     }
 
-    pub fn quad_to(&mut self, control: impl Into<Point>, to: impl Into<Point>) -> &mut Self {
+    pub fn quad_to(
+        &mut self,
+        control: impl Into<Point<Px>>,
+        to: impl Into<Point<Px>>,
+    ) -> &mut Self {
         self.verbs.push(Verb::Quad(control.into(), to.into()));
         self
     }
 
     pub fn cubic_to(
         &mut self,
-        first: impl Into<Point>,
-        second: impl Into<Point>,
-        to: impl Into<Point>,
+        first: impl Into<Point<Px>>,
+        second: impl Into<Point<Px>>,
+        to: impl Into<Point<Px>>,
     ) -> &mut Self {
         self.verbs
             .push(Verb::Cubic(first.into(), second.into(), to.into()));

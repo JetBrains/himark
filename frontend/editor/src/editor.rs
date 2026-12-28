@@ -9,6 +9,7 @@ use std::{
     },
 };
 
+use gfx::Pt;
 use imba::effect::Effects;
 
 use crate::{
@@ -39,7 +40,7 @@ impl EditorId {
 pub(crate) struct EditorPlaceholder {
     pub(crate) text: Arc<str>,
 
-    pub(crate) height: f32,
+    pub(crate) height: Pt,
 }
 
 #[derive(Clone)]
@@ -73,11 +74,11 @@ pub struct Editor {
 
     pub(crate) softwrap: bool,
 
-    pub(crate) scroll_x: f32,
+    pub(crate) scroll_x: Pt,
 
-    pub(crate) target_width: f32,
+    pub(crate) target_width: Pt,
 
-    pub(crate) viewport: Option<Range<f32>>,
+    pub(crate) viewport: Option<Range<Pt>>,
 
     pub(crate) marked: Option<Range<u32>>,
 
@@ -106,7 +107,7 @@ pub struct Editor {
     /// the mutation doors from the RETAINED `viewport` report, read
     /// by the settle pulse, cleared when the next Viewport report
     /// lands. Absolute, so repeated pulses converge.
-    pub(crate) settle_to: Option<f32>,
+    pub(crate) settle_to: Option<Pt>,
 
     /// The editor's own assists: the completion popup, the hover
     /// card, the find bar — view state like the carets, so a clone
@@ -126,10 +127,10 @@ impl Editor {
         self.owned_markups[0]
     }
 
-    pub(crate) fn sync_budget(&self) -> f32 {
+    pub(crate) fn sync_budget(&self) -> Pt {
         self.viewport
             .as_ref()
-            .map(|viewport| ((viewport.end - viewport.start) * 1.5).max(500.0))
+            .map(|viewport| ((viewport.end - viewport.start) * 1.5).max(Pt(250.0)))
             .unwrap_or(crate::document_layout::SYNC_LAYOUT_HEIGHT)
     }
 
@@ -137,7 +138,7 @@ impl Editor {
         content: &Document,
         markups: Vec<MarkupId>,
         owned_markups: Vec<MarkupId>,
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -200,7 +201,7 @@ impl Editor {
             focus: EditorFocus::Text,
             seat: imba::focus::SeatKey::mint(),
             softwrap: true,
-            scroll_x: 0.0,
+            scroll_x: Pt::ZERO,
             target_width: width,
             viewport: None,
             marked: None,

@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -9,7 +9,6 @@ use imba::{
     layout::LayoutExt as _,
     list::{ListCommand, ListSlice, ListView},
     store::Store,
-    thunk_ext::ThunkExt,
     ui::UiCtx,
     Thunk, View,
 };
@@ -158,7 +157,7 @@ pub(crate) struct ToolGroup {
 
     touched: bool,
     rows: ListView<TreeItemView<ToolRowView>, ToolRowKey>,
-    width: f32,
+    width: Pt,
 }
 
 impl ToolGroup {
@@ -166,8 +165,8 @@ impl ToolGroup {
         store: &Store,
         ui: &UiCtx,
         specs: Vec<ToolCallSpec>,
-        width: f32,
-    ) -> (Self, f32) {
+        width: Pt,
+    ) -> (Self, Pt) {
         let calls: rpds::VectorSync<CallEntry> = specs
             .into_iter()
             .map(|spec| CallEntry {
@@ -192,7 +191,7 @@ impl ToolGroup {
 
     /// The rows' standing height — the cell's height accounting reads
     /// it after any command that may have grown or folded a row.
-    pub(crate) fn rows_height(&self) -> f32 {
+    pub(crate) fn rows_height(&self) -> Pt {
         self.rows.total_height()
     }
 
@@ -616,7 +615,7 @@ impl ToolGroup {
         ui: &UiCtx,
         id: &str,
         fx: &mut Effects<'_, CellCommand>,
-    ) -> (TreeItemView<ToolRowView>, f32) {
+    ) -> (TreeItemView<ToolRowView>, Pt) {
         let call = self.call(id);
         let markdown = call
             .map(|call| call.face.markdown.clone())
@@ -666,19 +665,19 @@ impl ToolGroup {
         );
     }
 
-    fn body_width(&self, store: &Store) -> f32 {
+    fn body_width(&self, store: &Store) -> Pt {
         let tree = env::Themes::of(store).part(::hikit::chrome::TreeChrome::KEY);
         let offset = f32::from(self.depth() + 1) * tree.indent + tree.text_x;
-        (self.width - offset).max(120.0)
+        (self.width - offset).max(Pt(60.0))
     }
 
-    fn measure(&self, store: &Store, ui: &UiCtx, view: &TreeItemView<ToolRowView>) -> f32 {
+    fn measure(&self, store: &Store, ui: &UiCtx, view: &TreeItemView<ToolRowView>) -> Pt {
         imba::layout::Layout::layout(
             view.display(&Arena::default(), store, ui),
             &Arena::default(),
             Constraints {
                 min: Size::default(),
-                max: Size::new(self.width.max(1.0), f32::MAX),
+                max: Size::new(self.width.max(Pt(0.5)), Pt::MAX),
             },
         )
         .size()
@@ -719,7 +718,7 @@ fn face_row<'a>(
     let style = |font: gfx::Font, color: gfx::Color| hikit::ui::TextStyle {
         font,
         color,
-        tracking: 0.0,
+        tracking: Pt(0.0),
         shaper: shaper.clone(),
     };
     let (name_ink, word_ink, detail_ink) = match (face.failed, face.live) {
@@ -778,7 +777,7 @@ fn face_row<'a>(
         );
         column = column.child(
             imba::layout::ZBox::new(arena)
-                .child(imba::layout::spacer(0.0, chat.tool_error_line))
+                .child(imba::layout::spacer(Pt(0.0), chat.tool_error_line))
                 .child_aligned(
                     imba::layout::Alignment::CenterStart,
                     hikit::ui::text(&error_style, error.clone()),
@@ -786,8 +785,8 @@ fn face_row<'a>(
                 .pad_insets(imba::layout::Insets {
                     left: chat.chevron_hang,
                     top: chat.tool_error_gap,
-                    right: 0.0,
-                    bottom: 0.0,
+                    right: Pt(0.0),
+                    bottom: Pt(0.0),
                 }),
         );
     }
@@ -800,8 +799,8 @@ fn face_row<'a>(
 pub(crate) struct Disclosure {
     pub open: bool,
     pub color: gfx::Color,
-    pub size: f32,
-    pub stroke: f32,
+    pub size: Pt,
+    pub stroke: Pt,
 }
 
 impl Disclosure {
@@ -809,19 +808,24 @@ impl Disclosure {
     /// chevron's hang into the gutter.
     pub(crate) fn layout<'a, Command: 'a>(
         self,
-        width: f32,
-        height: f32,
+        width: Pt,
+        height: Pt,
     ) -> impl imba::layout::Layout<'a, Command> + imba::layout::LayoutValue + 'a {
         imba::layout::Fill::<Command>::new()
             .sized(width, height)
             .backdrop(
-                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, rect: gfx::Rect| {
+                move |_arena: &Arena,
+                      canvas: &gfx::Canvas<'_>,
+                      grid: gfx::Grid,
+                      rect: gfx::Rect| {
                     // The mock's 16-unit glyph: M6 3 l5 5 -5 5 closed,
                     // M3 6 l5 5 5 -5 open.
                     let unit = self.size / 16.0;
                     let left = rect.left;
                     let top = rect.top + (rect.height() - self.size) * 0.5;
-                    let at = |x: f32, y: f32| (left + x * unit, top + y * unit);
+                    let at = |x: f32, y: f32| {
+                        grid.point(gfx::Point::new(left + x * unit, top + y * unit))
+                    };
                     let mut path = gfx::PathBuilder::new();
                     match self.open {
                         false => {
@@ -838,7 +842,7 @@ impl Disclosure {
                     let mut paint = gfx::Paint::default();
                     paint.set_anti_alias(true);
                     paint.set_stroke(true);
-                    paint.set_stroke_width(self.stroke);
+                    paint.set_stroke_width(grid.length(self.stroke));
                     paint.set_stroke_cap(gfx::PaintCap::Round);
                     paint.set_stroke_join(gfx::PaintJoin::Round);
                     paint.set_color(self.color);

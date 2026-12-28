@@ -10,7 +10,7 @@
 use crate::theme::ThemeStyles as _;
 use std::{ops::Range, sync::Arc};
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use imba::arena::Arena;
 use imba::event::{Event, EventResult};
 use intervals::Order;
@@ -31,9 +31,9 @@ const GRID: u32 = 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripeSegment {
-    /// Layout px at derivation; the paint pass maps through
+    /// Layout points at derivation; the paint pass maps through
     /// `content_height` onto the track.
-    pub y: Range<f32>,
+    pub y: Range<Pt>,
     /// Resolved to a color AT PAINT, against the live theme.
     pub style: StyleId,
     /// The run's first byte — the click target.
@@ -47,7 +47,7 @@ pub struct ScrollStripes {
     /// The layout height the segment ys address — the paint pass's
     /// denominator. Live height may have drifted (repairs landed);
     /// the next landing heals it, invisibly at track scale meanwhile.
-    pub content_height: f32,
+    pub content_height: Pt,
 }
 
 /// THE per-editor lane: the landed value, the in-flight token, the
@@ -82,7 +82,7 @@ pub(crate) struct StripeStamp {
 /// the grid. O(elements + hits · log hits), never on the UI thread.
 pub(crate) fn derive(markups: &[Markup], layout: &DocumentLayout, theme: &Theme) -> ScrollStripes {
     let content_height = layout.height();
-    if content_height <= 0.0 {
+    if content_height <= Pt::ZERO {
         return ScrollStripes::default();
     }
     let mut hits: Vec<(Range<u32>, StyleId)> = Vec::new();
@@ -133,23 +133,21 @@ pub(crate) fn derive(markups: &[Markup], layout: &DocumentLayout, theme: &Theme)
     let mut tops = vec![content_height; hits.len()];
     let mut bottoms = vec![content_height; hits.len()];
     let mut next = 0usize;
-    let mut y: u64 = 0;
+    let mut y = Pt::ZERO;
     for (start, element) in layout.spans_from(0) {
-        let extent = (element.height + element.spacer_above)
-            .ceil()
-            .min(u32::MAX as f32) as u32;
+        let extent = crate::document_layout::occupied_height(element.height + element.spacer_above);
         let end = start.saturating_add(element.byte_size);
         while next < events.len() && events[next].byte < end {
             let event = events[next];
             if event.byte >= start {
                 match event.end {
-                    false => tops[event.hit] = y as f32,
-                    true => bottoms[event.hit] = (y + extent as u64) as f32,
+                    false => tops[event.hit] = y,
+                    true => bottoms[event.hit] = y + extent,
                 }
             }
             next += 1;
         }
-        y += extent as u64;
+        y += extent;
         if next >= events.len() {
             break;
         }
@@ -181,7 +179,7 @@ pub(crate) fn derive(markups: &[Markup], layout: &DocumentLayout, theme: &Theme)
             }),
         }
     }
-    segments.sort_by(|a, b| a.y.start.total_cmp(&b.y.start));
+    segments.sort_by(|a, b| a.y.start.0.total_cmp(&b.y.start.0));
     ScrollStripes {
         segments,
         content_height,
@@ -272,7 +270,7 @@ pub(crate) fn scroll_stripe_overlays<'a>(
     arena: &'a Arena,
     viewport: Rect,
 ) -> Vec<imba::overlay::Overlay<'a, EditorCommand>> {
-    if viewport.height() <= 0.0 {
+    if viewport.height() <= Pt::ZERO {
         return Vec::new();
     }
     let Some(stripes) = document
@@ -282,25 +280,25 @@ pub(crate) fn scroll_stripe_overlays<'a>(
     else {
         return Vec::new();
     };
-    if stripes.segments.is_empty() || stripes.content_height <= 0.0 {
+    if stripes.segments.is_empty() || stripes.content_height <= Pt::ZERO {
         return Vec::new();
     }
     let theme = theme.clone();
     vec![imba::overlay::Overlay {
         host: HOST,
         attachment: imba::overlay::Attachment::Cover,
-        anchor: Rect::from_xywh(0.0, viewport.top, 1.0, viewport.height()),
+        anchor: Rect::from_xywh(Pt::ZERO, viewport.top, Pt(0.5), viewport.height()),
         content: Box::new(move |host_size: Size, _anchor: Rect| {
             let chrome = &theme.part(crate::theme::ScrollStripeChrome::KEY);
             let bar = &theme.part(crate::theme::ScrollbarChrome::KEY);
-            let x = (host_size.width - bar.margin - chrome.inset - chrome.width).max(0.0);
+            let x = (host_size.width - bar.margin - chrome.inset - chrome.width).max(Pt::ZERO);
             let widget = StripeWidget {
                 stripes,
                 theme: theme.clone(),
                 size: Size::new(chrome.width, host_size.height),
             };
             vec![(
-                Point::new(x, 0.0),
+                Point::new(x, Pt::ZERO),
                 imba::ThunkBox::new(arena, imba::eager(widget)),
             )]
         }),
@@ -316,16 +314,16 @@ struct StripeWidget {
 impl StripeWidget {
     /// Document y ↔ track y: the whole content maps onto the knob's
     /// track band (the scrollbar's own insets).
-    fn track(&self) -> (f32, f32) {
+    fn track(&self) -> (Pt, f32) {
         let inset = self
             .theme
             .part(crate::theme::ScrollbarChrome::KEY)
             .track_inset;
-        let height = (self.size.height - inset * 2.0).max(1.0);
-        (inset, height / self.stripes.content_height.max(1.0))
+        let height = (self.size.height - inset * 2.0).max(Pt(0.5));
+        (inset, height / self.stripes.content_height.max(Pt(0.5)))
     }
 
-    fn mark(&self, segment: &StripeSegment, top: f32, scale: f32) -> Rect {
+    fn mark(&self, segment: &StripeSegment, top: Pt, scale: f32) -> Rect {
         let min_height = self
             .theme
             .part(crate::theme::ScrollStripeChrome::KEY)
@@ -337,7 +335,7 @@ impl StripeWidget {
         let y0 = (y1 - min_height)
             .min(top + segment.y.start * scale)
             .max(top);
-        Rect::from_ltrb(0.0, y0, self.size.width, y1)
+        Rect::from_ltrb(Pt::ZERO, y0, self.size.width, y1)
     }
 }
 
@@ -353,7 +351,7 @@ impl<'a> imba::Widget<'a, EditorCommand> for StripeWidget {
         _viewport: Rect,
     ) -> EventResult<EditorCommand> {
         match event {
-            Event::Paint { canvas, .. } => {
+            Event::Paint { canvas, grid, .. } => {
                 let (top, scale) = self.track();
                 let mut paint = gfx::Paint::default();
                 paint.set_anti_alias(false);
@@ -362,7 +360,7 @@ impl<'a> imba::Widget<'a, EditorCommand> for StripeWidget {
                         continue;
                     };
                     paint.set_color(color);
-                    canvas.draw_rect(self.mark(segment, top, scale), &paint);
+                    canvas.draw_rect(grid.rect(self.mark(segment, top, scale)), &paint);
                 }
                 EventResult::handled()
             }
@@ -379,13 +377,13 @@ impl<'a> imba::Widget<'a, EditorCommand> for StripeWidget {
                     .part(crate::theme::ScrollStripeChrome::KEY)
                     .min_height
                     * 2.0;
-                let mut nearest: Option<(f32, u32)> = None;
+                let mut nearest: Option<(Pt, u32)> = None;
                 for segment in &self.stripes.segments {
                     let mark = self.mark(segment, top, scale);
                     let distance = match point.y {
                         y if y < mark.top => mark.top - y,
                         y if y > mark.bottom => y - mark.bottom,
-                        _ => 0.0,
+                        _ => Pt::ZERO,
                     };
                     if nearest.is_none_or(|(best, _)| distance < best) {
                         nearest = Some((distance, segment.byte));

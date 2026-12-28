@@ -9,6 +9,7 @@
 //! previews and opens on the pick), so the component answers
 //! OUTCOMES and the face decides.
 
+use gfx::Pt;
 use imba::{arena::Arena, store::Store, ui::UiCtx, View as _};
 
 use crate::views::{locations_forest, result_row, ResultRow};
@@ -198,7 +199,7 @@ impl ResultsView {
     pub fn reset(&mut self, store: &Store, ui: &UiCtx, feed: Option<FeedId>) {
         self.tree_mut().inner_mut().list_mut().clear_selection();
         self.tree_mut().inner_mut().list_mut().reset_viewport();
-        self.scroll.set_scroll_y(0.0);
+        self.scroll.set_scroll_y(Pt(0.0));
         self.rebuild(store, ui, feed);
     }
 
@@ -277,16 +278,16 @@ impl ResultsView {
     }
 
     /// The tree band's own scroll offset.
-    pub fn scroll_y(&self) -> f32 {
+    pub fn scroll_y(&self) -> Pt {
         self.scroll.scroll_y()
     }
 
     /// The tree's own extent, for faces probed unbounded.
-    pub fn laid_width(&self) -> f32 {
+    pub fn laid_width(&self) -> Pt {
         self.tree().inner().list().laid_width()
     }
 
-    pub fn total_height(&self) -> f32 {
+    pub fn total_height(&self) -> Pt {
         self.tree().inner().list().total_height()
     }
 }

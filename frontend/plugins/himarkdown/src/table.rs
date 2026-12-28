@@ -8,7 +8,7 @@ use editor::document::Document;
 use editor::editor_view::EditorCommand;
 use editor::editor_view::EditorView;
 use editor::markup::Markup;
-use gfx::{Canvas, Paint, Rect, Size};
+use gfx::{Canvas, Paint, Pt, Rect, Size};
 use imba::{
     arena::Arena, constraints::Constraints, store::Store, thunk_ext::ThunkExt, ui::UiCtx, View,
     Widget,
@@ -216,49 +216,49 @@ fn source_offset(source: &str, content_offset: u32) -> u32 {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ColumnIntrinsics {
-    pub min: f32,
+    pub min: Pt,
 
-    pub max: f32,
+    pub max: Pt,
 }
 
 pub(crate) fn column_widths(
     columns: &[ColumnIntrinsics],
-    available: f32,
+    available: Pt,
     chrome: &TableChrome,
-) -> Vec<f32> {
+) -> Vec<Pt> {
     let cap = (available * chrome.column_cap).max(chrome.column_floor);
-    let clamp = |width: f32| width.clamp(chrome.column_floor, cap);
-    let mins: Vec<f32> = columns.iter().map(|c| clamp(c.min)).collect();
-    let maxes: Vec<f32> = columns
+    let clamp = |width: Pt| width.clamp(chrome.column_floor, cap);
+    let mins: Vec<Pt> = columns.iter().map(|c| clamp(c.min)).collect();
+    let maxes: Vec<Pt> = columns
         .iter()
         .zip(&mins)
         .map(|(c, min)| clamp(c.max).max(*min))
         .collect();
 
-    let total_min: f32 = mins.iter().sum();
-    let total_max: f32 = maxes.iter().sum();
+    let total_min: Pt = mins.iter().copied().sum();
+    let total_max: Pt = maxes.iter().copied().sum();
 
     if total_max <= available {
         let slack = available - total_max;
         return maxes
             .iter()
-            .map(|max| max + slack * max / total_max.max(1.0))
+            .map(|&max| max + slack * (max / total_max.max(Pt(0.5))))
             .collect();
     }
 
-    let widths: Vec<f32> = if total_min >= available {
+    let widths: Vec<Pt> = if total_min >= available {
         mins
     } else {
         let squeeze = available - total_min;
-        let compressibility: f32 = maxes
+        let compressibility: Pt = maxes
             .iter()
             .zip(&mins)
-            .map(|(max, min)| max - min)
-            .sum::<f32>()
-            .max(1.0);
+            .map(|(&max, &min)| max - min)
+            .sum::<Pt>()
+            .max(Pt(0.5));
         mins.iter()
             .zip(&maxes)
-            .map(|(min, max)| min + squeeze * (max - min) / compressibility)
+            .map(|(&min, &max)| min + squeeze * ((max - min) / compressibility))
             .collect()
     };
 
@@ -270,7 +270,7 @@ pub(crate) fn column_widths(
 
 fn cell_view(
     text: &str,
-    width: f32,
+    width: Pt,
     store: &imba::store::Store,
     ui: &imba::ui::UiCtx,
     theme: &editor::theme::Theme,
@@ -287,14 +287,17 @@ fn cell_view(
         }
     }
     let document = Document::new(text::text::Text::from_string_exact(text), markup.finish());
-    let mut view = EditorView::of_document(document, width.max(1.0), store, ui, theme);
+    let mut view = EditorView::of_document(document, width.max(Pt(0.5)), store, ui, theme);
     view.blur();
     view
 }
 
 fn cell_intrinsics(text: &str, ui: &UiCtx, theme: &editor::theme::Theme) -> ColumnIntrinsics {
     if text.is_empty() {
-        return ColumnIntrinsics { min: 0.0, max: 0.0 };
+        return ColumnIntrinsics {
+            min: Pt::ZERO,
+            max: Pt::ZERO,
+        };
     }
 
     let shaper = ::editor::parley_line::shaper(ui);
@@ -305,7 +308,7 @@ fn cell_intrinsics(text: &str, ui: &UiCtx, theme: &editor::theme::Theme) -> Colu
         .as_ref()
         .map(|families| families.iter().map(|family| family.as_str()).collect())
         .unwrap_or_default();
-    let size = base.font_size.unwrap_or(14.0);
+    let size = base.font_size.unwrap_or(Pt(7.0));
     let span = [imba::shape::SpanStyle::plain(gfx::Color::BLACK)];
     // Unwrapped advance = max intrinsic; wrapped at nothing = the
     // widest unbreakable word = min intrinsic.
@@ -314,7 +317,7 @@ fn cell_intrinsics(text: &str, ui: &UiCtx, theme: &editor::theme::Theme) -> Colu
     let max = shaper.shape_spec(&widest).width();
     let mut narrow = imba::shape::ShapeSpec::new(text, &families, size);
     narrow.spans = &span;
-    narrow.max_width = Some(1.0);
+    narrow.max_width = Some(Pt(0.5));
     let min = shaper.shape_spec(&narrow).width();
     ColumnIntrinsics {
         min: min.ceil(),
@@ -336,7 +339,7 @@ pub enum TableCommand {
     RemoveColumn(usize),
 
     Relayout {
-        width: f32,
+        width: Pt,
     },
 
     Relaid(Box<TableEditor>),
@@ -372,8 +375,8 @@ pub struct TableEditor {
 
     lines: Vec<TableLine>,
     alignments_source: Vec<CellAlign>,
-    widths: Vec<f32>,
-    row_heights: Vec<f32>,
+    widths: Vec<Pt>,
+    row_heights: Vec<Pt>,
 
     intrinsics: Vec<ColumnIntrinsics>,
 
@@ -391,7 +394,7 @@ pub struct TableEditor {
     version: u64,
 
     relayout_token: Option<imba::effect::CancellationToken>,
-    relayout_inflight: Option<f32>,
+    relayout_inflight: Option<Pt>,
     chrome: std::sync::Arc<TableChrome>,
 }
 
@@ -473,7 +476,7 @@ impl TableEditor {
             widths,
             row_heights,
             intrinsics,
-            available: AtomicU32::new(chrome.fallback_width.to_bits()),
+            available: AtomicU32::new(chrome.fallback_width.0.to_bits()),
             alignments: source.alignments,
             focused: None,
             range: 0..0,
@@ -493,7 +496,13 @@ impl TableEditor {
         theme: &editor::theme::Theme,
         chrome: &TableChrome,
     ) -> Vec<ColumnIntrinsics> {
-        let mut intrinsics = vec![ColumnIntrinsics { min: 0.0, max: 0.0 }; columns];
+        let mut intrinsics = vec![
+            ColumnIntrinsics {
+                min: Pt::ZERO,
+                max: Pt::ZERO,
+            };
+            columns
+        ];
         for row in rows {
             for (col, content) in row.enumerate().take(columns) {
                 let cell = cell_intrinsics(content, ui, theme);
@@ -508,28 +517,29 @@ impl TableEditor {
         intrinsics
     }
 
-    fn natural_widths(intrinsics: &[ColumnIntrinsics], chrome: &TableChrome) -> Vec<f32> {
+    fn natural_widths(intrinsics: &[ColumnIntrinsics], chrome: &TableChrome) -> Vec<Pt> {
         intrinsics
             .iter()
             .map(|c| c.max.max(chrome.column_floor))
             .collect()
     }
 
-    fn available(&self) -> f32 {
-        f32::from_bits(self.available.load(Ordering::Relaxed))
+    fn available(&self) -> Pt {
+        Pt(f32::from_bits(self.available.load(Ordering::Relaxed)))
     }
 
     fn relay_all(
         &mut self,
-        available: f32,
+        available: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &editor::theme::Theme,
     ) {
-        self.available.store(available.to_bits(), Ordering::Relaxed);
+        self.available
+            .store(available.0.to_bits(), Ordering::Relaxed);
         let lay = self.lay_widths(available);
         for col in 0..self.widths.len().min(lay.len()) {
-            if (lay[col] - self.widths[col]).abs() < 0.5 {
+            if (lay[col] - self.widths[col]).abs() < Pt(0.25) {
                 continue;
             }
             for (row_index, row) in self.rows.iter_mut().enumerate() {
@@ -540,7 +550,7 @@ impl TableEditor {
                 let focused = self.focused == Some((row_index, col));
                 cell.view = cell_view(
                     &cell.content,
-                    (lay[col] - self.chrome.cell_pad_x * 2.0).max(1.0),
+                    (lay[col] - self.chrome.cell_pad_x * 2.0).max(Pt(0.5)),
                     store,
                     ui,
                     theme,
@@ -555,7 +565,7 @@ impl TableEditor {
         self.row_heights = Self::heights_for(&self.rows, &self.chrome);
     }
 
-    fn lay_widths(&self, available: f32) -> Vec<f32> {
+    fn lay_widths(&self, available: Pt) -> Vec<Pt> {
         Self::widths_at(&self.intrinsics, available, &self.chrome)
             .into_iter()
             .zip(&self.intrinsics)
@@ -563,30 +573,26 @@ impl TableEditor {
             .collect()
     }
 
-    fn needs_relay(&self, available: f32) -> bool {
+    fn needs_relay(&self, available: Pt) -> bool {
         let lay = self.lay_widths(available);
         lay.len() != self.widths.len()
             || lay
                 .iter()
                 .zip(&self.widths)
-                .any(|(fresh, laid)| (fresh - laid).abs() >= 0.5)
+                .any(|(&fresh, &laid)| (fresh - laid).abs() >= Pt(0.25))
     }
 
-    fn widths_at(
-        intrinsics: &[ColumnIntrinsics],
-        available: f32,
-        chrome: &TableChrome,
-    ) -> Vec<f32> {
+    fn widths_at(intrinsics: &[ColumnIntrinsics], available: Pt, chrome: &TableChrome) -> Vec<Pt> {
         let rules = chrome.thickness * (intrinsics.len() as f32 + 1.0);
         column_widths(intrinsics, available - rules, chrome)
     }
 
-    fn heights_for(rows: &[Vec<Cell>], chrome: &TableChrome) -> Vec<f32> {
+    fn heights_for(rows: &[Vec<Cell>], chrome: &TableChrome) -> Vec<Pt> {
         rows.iter()
             .map(|row| {
                 (row.iter()
                     .map(|cell| cell.view.content_height())
-                    .fold(0.0f32, f32::max)
+                    .fold(Pt::ZERO, Pt::max)
                     + chrome.cell_pad_y * 2.0)
                     .max(chrome.row_floor)
             })
@@ -648,8 +654,8 @@ impl TableEditor {
     fn place_controls<'a>(
         &'a self,
         container: &mut imba::container::Container<'a, TableCommand>,
-        strip: f32,
-        widths: &[f32],
+        strip: Pt,
+        widths: &[Pt],
     ) {
         let size = self.chrome.control_size;
         let rule = self.chrome.thickness;
@@ -669,16 +675,16 @@ impl TableEditor {
         };
 
         let mut x = strip + rule;
-        for (index, width) in widths.iter().enumerate() {
+        for (index, &width) in widths.iter().enumerate() {
             container.place(
                 x - rule * 0.5 - size * 0.5,
-                0.0,
+                Pt::ZERO,
                 button(true, glyph, TableCommand::InsertColumn(index)),
             );
             if widths.len() > 1 {
                 container.place(
                     x + width * 0.5 - size * 0.5,
-                    0.0,
+                    Pt::ZERO,
                     button(false, remove, TableCommand::RemoveColumn(index)),
                 );
             }
@@ -686,21 +692,21 @@ impl TableEditor {
         }
         container.place(
             x - rule * 0.5 - size * 0.5,
-            0.0,
+            Pt::ZERO,
             button(true, glyph, TableCommand::InsertColumn(widths.len())),
         );
 
-        let mut y = strip + rule + self.row_heights.first().copied().unwrap_or(0.0) + rule;
+        let mut y = strip + rule + self.row_heights.first().copied().unwrap_or(Pt::ZERO) + rule;
         for row in 1..self.rows.len() {
             container.place(
-                0.0,
+                Pt::ZERO,
                 y - rule * 0.5 - size * 0.5,
                 button(true, glyph, TableCommand::InsertRow(row)),
             );
             let height = self.row_heights[row];
             if self.rows.len() > 2 {
                 container.place(
-                    0.0,
+                    Pt::ZERO,
                     y + height * 0.5 - size * 0.5,
                     button(false, remove, TableCommand::RemoveRow(row)),
                 );
@@ -708,7 +714,7 @@ impl TableEditor {
             y += height + rule;
         }
         container.place(
-            0.0,
+            Pt::ZERO,
             y - rule * 0.5 - size * 0.5,
             button(true, glyph, TableCommand::InsertRow(self.rows.len())),
         );
@@ -973,10 +979,10 @@ impl TableEditor {
         self.relay_all(self.available(), store, ui, theme);
     }
 
-    fn launch_relayout(&mut self, width: f32, fx: &mut imba::effect::Effects<'_, TableCommand>) {
+    fn launch_relayout(&mut self, width: Pt, fx: &mut imba::effect::Effects<'_, TableCommand>) {
         let already_inflight = self
             .relayout_inflight
-            .is_some_and(|inflight| (inflight - width).abs() < 0.5);
+            .is_some_and(|inflight| (inflight - width).abs() < Pt(0.25));
         if !already_inflight {
             self.relayout_inflight = Some(width);
             let effect = TableRelayoutEffect {
@@ -1084,47 +1090,63 @@ impl TableEditor {
         }
     }
 
-    fn table_size(&self, widths: &[f32]) -> Size {
+    fn table_size(&self, widths: &[Pt]) -> Size {
         let rule = self.chrome.thickness;
-        let width: f32 = widths.iter().sum::<f32>() + rule * (widths.len() as f32 + 1.0);
-        let height: f32 =
-            self.row_heights.iter().sum::<f32>() + rule * (self.row_heights.len() as f32 + 1.0);
+        let width: Pt = widths.iter().copied().sum::<Pt>() + rule * (widths.len() as f32 + 1.0);
+        let height: Pt = self.row_heights.iter().copied().sum::<Pt>()
+            + rule * (self.row_heights.len() as f32 + 1.0);
         Size::new(width, height)
     }
 
-    fn paint_grid(&self, canvas: &Canvas<'_>, rect: Rect, widths: &[f32]) {
+    fn paint_grid(&self, canvas: &Canvas<'_>, grid: gfx::Grid, rect: Rect, widths: &[Pt]) {
         let rule = self.chrome.thickness;
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
         paint.set_color(self.chrome.grid.0);
         canvas.draw_rect(
-            Rect::from_xywh(0.0, 0.0, rect.width(), self.row_heights[0] + rule * 2.0),
+            grid.rect(Rect::from_xywh(
+                Pt::ZERO,
+                Pt::ZERO,
+                rect.width(),
+                self.row_heights[0] + rule * 2.0,
+            )),
             &paint,
         );
 
         paint.set_color(self.chrome.grid_strong.0);
-        let mut y = 0.0;
-        for height in std::iter::once(&0.0).chain(&self.row_heights) {
+        let mut y = Pt::ZERO;
+        for &height in std::iter::once(&Pt::ZERO).chain(&self.row_heights) {
             y += height
-                + if y == 0.0 && *height == 0.0 {
-                    0.0
+                + if y == Pt::ZERO && height == Pt::ZERO {
+                    Pt::ZERO
                 } else {
                     rule
                 };
-            canvas.draw_rect(Rect::from_xywh(0.0, y - rule, rect.width(), rule), &paint);
+            canvas.draw_rect(
+                grid.rect(Rect::from_xywh(Pt::ZERO, y - rule, rect.width(), rule)),
+                &paint,
+            );
         }
-        let mut x = 0.0;
-        for width in std::iter::once(&0.0).chain(widths) {
-            x += width + if x == 0.0 && *width == 0.0 { 0.0 } else { rule };
-            canvas.draw_rect(Rect::from_xywh(x - rule, 0.0, rule, rect.height()), &paint);
+        let mut x = Pt::ZERO;
+        for &width in std::iter::once(&Pt::ZERO).chain(widths) {
+            x += width
+                + if x == Pt::ZERO && width == Pt::ZERO {
+                    Pt::ZERO
+                } else {
+                    rule
+                };
+            canvas.draw_rect(
+                grid.rect(Rect::from_xywh(x - rule, Pt::ZERO, rule, rect.height())),
+                &paint,
+            );
         }
     }
 }
 
 pub struct TableRelayoutEffect {
     table: TableEditor,
-    width: f32,
+    width: Pt,
 }
 
 impl std::fmt::Display for TableRelayoutEffect {
@@ -1308,11 +1330,11 @@ impl<'a> TableEditorLayout<'a> {
         constraints: imba::constraints::Constraints,
     ) -> impl imba::Thunk<'a, <TableEditor as imba::View>::Command> + 'a {
         let TableEditorLayout { this, store, ui } = *self;
-        let strip = this.chrome.control_size + 6.0;
+        let strip = this.chrome.control_size + Pt(3.0);
 
-        let trailing = this.chrome.control_size * 0.5 + 2.0;
+        let trailing = this.chrome.control_size * 0.5 + Pt(1.0);
 
-        let available = (constraints.max.width - strip - trailing).max(60.0);
+        let available = (constraints.max.width - strip - trailing).max(Pt(30.0));
         let widths = TableEditor::widths_at(&this.intrinsics, available, &this.chrome);
         let table = this.table_size(&widths);
         let size = Size::new(
@@ -1323,18 +1345,18 @@ impl<'a> TableEditorLayout<'a> {
         this.place_controls(&mut container, strip, &widths);
 
         let mut y = strip + this.chrome.thickness;
-        for (row_index, (row, height)) in this.rows.iter().zip(&this.row_heights).enumerate() {
+        for (row_index, (row, &height)) in this.rows.iter().zip(&this.row_heights).enumerate() {
             let mut x = strip + this.chrome.thickness;
-            for (col_index, (cell, width)) in row.iter().zip(&widths).enumerate() {
-                let cell_width = cell.view.layout_width().max(1.0);
-                let inner_width = (width - this.chrome.cell_pad_x * 2.0).max(1.0);
-                let inner_height = (height - this.chrome.cell_pad_y * 2.0).max(1.0);
+            for (col_index, (cell, &width)) in row.iter().zip(&widths).enumerate() {
+                let cell_width = cell.view.layout_width().max(Pt(0.5));
+                let inner_width = (width - this.chrome.cell_pad_x * 2.0).max(Pt(0.5));
+                let inner_height = (height - this.chrome.cell_pad_y * 2.0).max(Pt(0.5));
                 let widget = imba::layout::Layout::layout(
                     cell.view.display(arena, store, ui),
                     arena,
                     Constraints {
                         min: Size::new(inner_width.max(cell_width), inner_height),
-                        max: Size::new(cell_width, f32::MAX),
+                        max: Size::new(cell_width, Pt::MAX),
                     },
                 )
                 .map(move |command| TableCommand::Cell {
@@ -1355,10 +1377,15 @@ impl<'a> TableEditorLayout<'a> {
         let relayout = this.needs_relay(available).then_some(available);
         let painted = &this.painted_focused;
         let laid = container
-            .paint_below(move |_arena, canvas, _rect| {
+            .paint_below(move |_arena, canvas, grid, _rect| {
                 canvas.save();
-                canvas.translate(strip, strip);
-                this.paint_grid(canvas, Rect::from_size(table), &widths);
+                canvas.translate(grid.x(strip), grid.y(strip));
+                this.paint_grid(
+                    canvas,
+                    grid.translated(strip, strip),
+                    Rect::from_size(table),
+                    &widths,
+                );
                 canvas.restore();
             })
             .wrap(move |inner| PaintedFocus {
@@ -1369,7 +1396,8 @@ impl<'a> TableEditorLayout<'a> {
         // The width the table stands at is remembered when it is
         // placed, not each time it is measured.
         imba::thunk_ext::recording(laid, move || {
-            this.available.store(available.to_bits(), Ordering::Relaxed);
+            this.available
+                .store(available.0.to_bits(), Ordering::Relaxed);
         })
     }
 }
@@ -1467,7 +1495,7 @@ impl editor::dynamic::DynamicEditorCommand for InsertTable {
 
 struct PaintedFocus<'a, Inner> {
     painted: &'a AtomicBool,
-    relayout: Option<f32>,
+    relayout: Option<Pt>,
     inner: Inner,
 }
 
@@ -1516,7 +1544,7 @@ where
 }
 
 struct ControlButton<'a> {
-    size: f32,
+    size: Pt,
     plus: bool,
     color: gfx::Color,
     fill: gfx::Color,
@@ -1538,28 +1566,29 @@ impl<'a> Widget<'a, TableCommand> for ControlButton<'a> {
         match event {
             imba::event::Event::Paint {
                 canvas,
+                grid,
                 focused: true,
             } => {
                 let size = self.size;
                 let mut paint = gfx::Paint::default();
                 paint.set_anti_alias(true);
                 paint.set_color(self.fill);
-                let center = (size * 0.5, size * 0.5);
-                canvas.draw_circle(center.into(), size * 0.5, &paint);
+                let center = gfx::Point::new(size * 0.5, size * 0.5);
+                canvas.draw_circle(grid.point(center), grid.length(size * 0.5), &paint);
                 paint.set_color(self.color);
                 paint.set_style(gfx::PaintStyle::Stroke);
-                paint.set_stroke_width(2.0);
+                paint.set_stroke_width(grid.length(Pt(1.0)));
                 paint.set_stroke_cap(gfx::PaintCap::Round);
                 let arm = size * 0.22;
                 canvas.draw_line(
-                    (center.0 - arm, center.1).into(),
-                    (center.0 + arm, center.1).into(),
+                    grid.point(gfx::Point::new(center.x - arm, center.y)),
+                    grid.point(gfx::Point::new(center.x + arm, center.y)),
                     &paint,
                 );
                 if self.plus {
                     canvas.draw_line(
-                        (center.0, center.1 - arm).into(),
-                        (center.0, center.1 + arm).into(),
+                        grid.point(gfx::Point::new(center.x, center.y - arm)),
+                        grid.point(gfx::Point::new(center.x, center.y + arm)),
                         &paint,
                     );
                 }
@@ -1582,7 +1611,7 @@ impl TableEditor {
         &self.rows[row][col].content
     }
 
-    pub(crate) fn laid_widths(&self) -> &[f32] {
+    pub(crate) fn laid_widths(&self) -> &[Pt] {
         &self.widths
     }
 }
@@ -1604,7 +1633,7 @@ mod hitbox {
         let source = "| alpha | beta gamma |\n| --- | --- |\n| one | two |";
         let mut editor = TableEditor::new(parse_table(source).expect("a table"), store, ui, &theme);
         editor.set_range(0..source.len() as u32);
-        editor.relay_all(600.0, store, ui, &theme);
+        editor.relay_all(Pt(300.0), store, ui, &theme);
         editor.insert_row(2, store, ui, &theme);
 
         let arena = Arena::default();
@@ -1612,7 +1641,7 @@ mod hitbox {
         let ui = UiCtx::dont_use_too_slow();
         let constraints = Constraints {
             min: Size::default(),
-            max: Size::new(600.0, f32::MAX),
+            max: Size::new(Pt(300.0), Pt::MAX),
         };
 
         // The table remembers the width it stands at when it is
@@ -1626,15 +1655,15 @@ mod hitbox {
         let _ = imba::Thunk::realize(laid, &arena, viewport);
         let widths = solved_widths(&editor);
         let chrome = &editor.chrome;
-        let strip = chrome.control_size + 6.0;
+        let strip = chrome.control_size + Pt(3.0);
 
         let row_top =
             strip + chrome.thickness * 3.0 + editor.row_heights[0] + editor.row_heights[1];
         let y = row_top + editor.row_heights[2] * 0.5;
 
         let mut x_left = strip + chrome.thickness;
-        for (col, width) in widths.iter().enumerate() {
-            let point = gfx::Point::new(x_left + width - chrome.cell_pad_x - 2.0, y);
+        for (col, &width) in widths.iter().enumerate() {
+            let point = gfx::Point::new(x_left + width - chrome.cell_pad_x - Pt(1.0), y);
             let widget = imba::layout::Layout::layout(
                 imba::View::display(&editor, &arena, &store, &ui),
                 &arena,
@@ -1663,7 +1692,7 @@ mod hitbox {
         }
     }
 
-    fn solved_widths(editor: &TableEditor) -> Vec<f32> {
+    fn solved_widths(editor: &TableEditor) -> Vec<Pt> {
         TableEditor::widths_at(&editor.intrinsics, editor.available(), &editor.chrome)
     }
 
@@ -1677,14 +1706,14 @@ mod hitbox {
         let source = "| a | b |\n| --- | --- |\n| 1 | 2 |";
         let mut editor = TableEditor::new(parse_table(source).expect("a table"), store, ui, &theme);
         editor.set_range(0..source.len() as u32);
-        editor.relay_all(600.0, store, ui, &theme);
+        editor.relay_all(Pt(300.0), store, ui, &theme);
 
         let arena = Arena::default();
         let store = Store::new();
         let ui = UiCtx::dont_use_too_slow();
         let constraints = Constraints {
             min: Size::default(),
-            max: Size::new(600.0, f32::MAX),
+            max: Size::new(Pt(300.0), Pt::MAX),
         };
         let unfocused_size = imba::ThunkBox::size(&imba::layout::Layout::layout(
             imba::View::display(&editor, &arena, &store, &ui),
@@ -1692,7 +1721,7 @@ mod hitbox {
             constraints,
         ));
 
-        let strip = editor.chrome.control_size + 6.0;
+        let strip = editor.chrome.control_size + Pt(3.0);
         let click = Event::MouseDown {
             mods: Default::default(),
             point: gfx::Point::new(
@@ -1723,6 +1752,10 @@ mod hitbox {
             &editor,
             &Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: true,
             },
         );
@@ -1737,6 +1770,10 @@ mod hitbox {
             &editor,
             &Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: false,
             },
         );

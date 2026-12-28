@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::app::WorkbenchShell as _;
+use gfx::Pt;
 use imba::store::Store;
 
 use crate::app::Himark;
@@ -95,7 +96,7 @@ pub fn seed_session_folders(
 }
 
 #[allow(dead_code)]
-fn pane_height_content(store: &Store, view: EditorIdView) -> Option<f32> {
+fn pane_height_content(store: &Store, view: EditorIdView) -> Option<Pt> {
     Some(
         documents::OpenDocuments::document_ref(store, view.documents(), view.document())?
             .content_height(view.editor()),
@@ -117,17 +118,17 @@ pub trait TestSupport {
     fn viewport_size(&self) -> gfx::Size;
     fn plugin_modal(&self) -> Option<&dyn hikit::modal::ModalView>;
     fn focused_document_text(&self) -> Option<String>;
-    fn first_pane_heights_vs_fresh(&self) -> (Vec<(u32, f32)>, Vec<(u32, f32)>, String);
+    fn first_pane_heights_vs_fresh(&self) -> (Vec<(u32, Pt)>, Vec<(u32, Pt)>, String);
     fn focused_document_is_header_at(&self, byte: u32) -> bool;
-    fn unconverged_panes(&self) -> Vec<(usize, f32, f32)>;
-    fn first_inlay_probe_point(&self) -> Option<(f32, f32)>;
+    fn unconverged_panes(&self) -> Vec<(usize, Pt, Pt)>;
+    fn first_inlay_probe_point(&self) -> Option<(Pt, Pt)>;
     fn focused_caret_byte(&self) -> Option<u32>;
     fn focused_reveal_pending(&self) -> Option<bool>;
-    fn focused_pane_scroll_y(&self) -> f32;
+    fn focused_pane_scroll_y(&self) -> Pt;
     fn focused_top_visible_line(&self) -> Option<usize>;
-    fn focused_pane_content_height(&self) -> f32;
+    fn focused_pane_content_height(&self) -> Pt;
     fn styled_pane_count(&self) -> usize;
-    fn pane_widths(&self) -> Vec<f32>;
+    fn pane_widths(&self) -> Vec<Pt>;
     fn focused_document_header_at_start(&self) -> Option<Option<u8>>;
     fn document_count(&self) -> usize;
     fn pane_count(&self) -> usize;
@@ -200,7 +201,7 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn first_pane_heights_vs_fresh(&self) -> (Vec<(u32, f32)>, Vec<(u32, f32)>, String) {
+    fn first_pane_heights_vs_fresh(&self) -> (Vec<(u32, Pt)>, Vec<(u32, Pt)>, String) {
         let mut first = None;
         self.workbench().root.for_each_pane(&mut |panel| {
             if first.is_none() {
@@ -262,7 +263,7 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn unconverged_panes(&self) -> Vec<(usize, f32, f32)> {
+    fn unconverged_panes(&self) -> Vec<(usize, Pt, Pt)> {
         let ui = ::editor::test_document::test_ui();
         let mut offenders = Vec::new();
         let mut index = 0usize;
@@ -273,7 +274,7 @@ impl TestSupport for Himark {
             {
                 let (pending, ..) = document.probe_state(entity.editor());
                 if pending.is_some() {
-                    offenders.push((index, f32::NAN, f32::NAN));
+                    offenders.push((index, Pt::NAN, Pt::NAN));
                     return;
                 }
                 let width = document.layout_width(entity.editor());
@@ -289,7 +290,7 @@ impl TestSupport for Himark {
                 reference.reveal_caret(document.caret_byte(entity.editor()), store, ui, &theme);
                 let actual = document.content_height(entity.editor());
                 let expected = reference.content_height();
-                if (actual - expected).abs() > 0.5 {
+                if (actual - expected).abs() > Pt(0.25) {
                     offenders.push((index, actual, expected));
                 }
             }
@@ -307,7 +308,7 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn first_inlay_probe_point(&self) -> Option<(f32, f32)> {
+    fn first_inlay_probe_point(&self) -> Option<(Pt, Pt)> {
         let columns = self.workbench().columns(self.store(), self.viewport_size());
         let pane = self.workbench().root.focused_pane().editor()?;
         let entity = *pane.content();
@@ -335,8 +336,8 @@ impl TestSupport for Himark {
             columns.main.x
                 + ui.part(::editor::theme::WindowChrome::KEY).content_pad
                 + ui.part(::editor::theme::EditorGutterChrome::KEY).width
-                + 24.0,
-            columns.body_top() + y_in_document - pane.scroll_y() + 20.0,
+                + Pt(12.0),
+            columns.body_top() + y_in_document - pane.scroll_y() + Pt(10.0),
         ))
     }
 
@@ -368,12 +369,12 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn focused_pane_scroll_y(&self) -> f32 {
+    fn focused_pane_scroll_y(&self) -> Pt {
         self.workbench()
             .root
             .focused_pane()
             .editor()
-            .map_or(0.0, |pane| pane.scroll_y())
+            .map_or(Pt::ZERO, |pane| pane.scroll_y())
     }
 
     /// TEST SUPPORT: the LINE standing at the focused pane's top
@@ -396,11 +397,11 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn focused_pane_content_height(&self) -> f32 {
+    fn focused_pane_content_height(&self) -> Pt {
         let Some(pane) = self.workbench().root.focused_pane().editor() else {
-            return 0.0;
+            return Pt::ZERO;
         };
-        pane_height_content(self.store(), *pane.content()).unwrap_or(0.0)
+        pane_height_content(self.store(), *pane.content()).unwrap_or(Pt::ZERO)
     }
 
     /// TEST SUPPORT: no production caller outside this crate.
@@ -424,7 +425,7 @@ impl TestSupport for Himark {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    fn pane_widths(&self) -> Vec<f32> {
+    fn pane_widths(&self) -> Vec<Pt> {
         let mut widths = Vec::new();
         let store = self.store();
         self.workbench().root.for_each_pane(&mut |panel| {

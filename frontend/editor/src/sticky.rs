@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use imba::arena::Arena;
 use imba::event::{Event, EventResult};
 
@@ -26,14 +26,14 @@ struct StickyRow {
 
     number: u32,
 
-    height: f32,
+    height: Pt,
 
     shaped: Rc<ShapedLine>,
 }
 
 pub(crate) struct StickyViewport {
     rows: Vec<StickyRow>,
-    height: f32,
+    height: Pt,
 }
 
 #[derive(PartialEq, Eq)]
@@ -85,7 +85,7 @@ impl StickyViewport {
         document: &Document,
         editor: EditorId,
         viewport: Rect,
-        origin_x: f32,
+        origin_x: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -93,18 +93,18 @@ impl StickyViewport {
         let width_bits = document
             .editors
             .get(&editor)
-            .map(|state| state.layout.layout_width().to_bits())
+            .map(|state| state.layout.layout_width().0.to_bits())
             .unwrap_or(0);
         let stamp = Stamp {
             revision: document.revision(),
             markup_generation: document.markup_generation(),
             theme: theme.name_shared(),
             width_bits,
-            origin_bits: origin_x.to_bits(),
+            origin_bits: origin_x.0.to_bits(),
         };
         let band = Band {
-            top_bits: viewport.top.to_bits(),
-            bottom_bits: viewport.bottom.to_bits(),
+            top_bits: viewport.top.0.to_bits(),
+            bottom_bits: viewport.bottom.0.to_bits(),
         };
         let key = (document.token(), editor);
         CACHE.with(|cell| {
@@ -163,7 +163,7 @@ impl StickyViewport {
         document: &Document,
         editor: EditorId,
         viewport: Rect,
-        origin_x: f32,
+        origin_x: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -192,8 +192,8 @@ impl StickyViewport {
         Self { rows, height }
     }
 
-    fn row_at(&self, y: f32) -> Option<(&StickyRow, f32)> {
-        let mut top = 0.0;
+    fn row_at(&self, y: Pt) -> Option<(&StickyRow, Pt)> {
+        let mut top = Pt::ZERO;
         for row in &self.rows {
             if y < top + row.height {
                 return Some((row, top));
@@ -213,11 +213,11 @@ pub(crate) fn sticky_overlays<'a>(
     theme: &crate::theme::Theme,
     arena: &'a Arena,
     viewport: Rect,
-    origin_x: f32,
-    gutter_width: f32,
-    width: f32,
+    origin_x: Pt,
+    gutter_width: Pt,
+    width: Pt,
 ) -> Vec<imba::overlay::Overlay<'a, EditorCommand>> {
-    if viewport.top <= 0.0 || viewport.height() <= 0.0 {
+    if viewport.top <= Pt::ZERO || viewport.height() <= Pt::ZERO {
         return Vec::new();
     }
     let sticky = StickyViewport::shared(document, editor, viewport, origin_x, store, ui, theme);
@@ -235,7 +235,7 @@ pub(crate) fn sticky_overlays<'a>(
         host: HOST,
         attachment: imba::overlay::Attachment::Cover,
 
-        anchor: Rect::from_xywh(0.0, viewport.top, width.max(1.0), height),
+        anchor: Rect::from_xywh(Pt::ZERO, viewport.top, width.max(Pt(0.5)), height),
         content: Box::new(move |host_size: Size, anchor: Rect| seed.layout(host_size, anchor)),
     }]
 }
@@ -254,7 +254,7 @@ fn sticky_rows(
     let text_len = document.text().byte_count().min(u32::MAX as usize) as u32;
     let extras = document.extras_keyed(editor);
     let mut rows: Vec<StickyRow> = Vec::new();
-    let mut consumed = 0.0;
+    let mut consumed = Pt::ZERO;
     while rows.len() < MAX_ROWS {
         let probe_y = viewport.top + consumed;
         if probe_y >= viewport.bottom {
@@ -280,7 +280,7 @@ fn sticky_rows(
         };
         let item = cursor.element();
 
-        if item.height <= 0.0
+        if item.height <= Pt::ZERO
             || byte_start >= text_len
             || rows.last().is_some_and(|row| row.line_start == byte_start)
         {
@@ -304,7 +304,7 @@ fn sticky_rows(
             break;
         }
         let height = inlays.content_height_from_total(item.height);
-        if height <= 0.0 {
+        if height <= Pt::ZERO {
             break;
         }
         let (number, shaped) = row_for(byte_start, byte_start..byte_end);
@@ -323,7 +323,7 @@ fn sticky_rows(
 struct StickySeed<'a> {
     sticky: Rc<StickyViewport>,
     theme: crate::theme::Theme,
-    gutter_width: f32,
+    gutter_width: Pt,
     arena: &'a Arena,
 }
 
@@ -342,11 +342,11 @@ impl<'a> StickySeed<'a> {
             sticky: self.sticky,
             theme: self.theme,
             gutter_width: self.gutter_width,
-            content_left: anchor.left.max(0.0),
-            size: Size::new(host_size.width.max(1.0), height),
+            content_left: anchor.left.max(Pt::ZERO),
+            size: Size::new(host_size.width.max(Pt(0.5)), height),
         };
         vec![(
-            Point::new(0.0, anchor.top),
+            Point::new(Pt::ZERO, anchor.top),
             imba::ThunkBox::new(arena, imba::eager(widget)),
         )]
     }
@@ -356,10 +356,10 @@ struct StickyWidget {
     sticky: Rc<StickyViewport>,
     theme: crate::theme::Theme,
 
-    gutter_width: f32,
+    gutter_width: Pt,
 
     /// Where the editor's content starts inside the pane-wide band.
-    content_left: f32,
+    content_left: Pt,
     size: Size,
 }
 
@@ -375,7 +375,8 @@ impl<'a> imba::Widget<'a, EditorCommand> for StickyWidget {
         _viewport: Rect,
     ) -> EventResult<EditorCommand> {
         match event {
-            Event::Paint { canvas, .. } => {
+            Event::Paint { canvas, grid, .. } => {
+                let grid = *grid;
                 let window = &self.theme.part(crate::theme::WindowChrome::KEY);
                 let sticky_chrome = &self.theme.part(crate::theme::StickyChrome::KEY);
                 let bounds = Rect::from_size(self.size);
@@ -385,33 +386,45 @@ impl<'a> imba::Widget<'a, EditorCommand> for StickyWidget {
                 // The scope band stands on its own ground, a hairline
                 // under it (docs/Design.md, the sticky scope).
                 paint.set_color(sticky_chrome.background.0);
-                canvas.draw_rect(bounds, &paint);
+                canvas.draw_rect(grid.rect(bounds), &paint);
 
                 // Text and gutter numbers live in EDITOR coordinates;
                 // the band itself spans the whole pane.
                 canvas.save();
-                canvas.translate(self.content_left, 0.0);
+                canvas.translate(grid.x(self.content_left), grid.y(Pt::ZERO));
+                let band = grid;
+                let grid = band.translated(self.content_left, Pt::ZERO);
                 let text_right = bounds.right - self.content_left;
 
                 canvas.save();
                 canvas.clip_rect(
-                    Rect::from_ltrb(self.gutter_width, 0.0, text_right, bounds.bottom),
+                    grid.rect(Rect::from_ltrb(
+                        self.gutter_width,
+                        Pt::ZERO,
+                        text_right,
+                        bounds.bottom,
+                    )),
                     false,
                 );
-                let mut top = 0.0;
+                let mut top = Pt::ZERO;
                 for row in &self.sticky.rows {
                     canvas.save();
                     canvas.clip_rect(
-                        Rect::from_ltrb(self.gutter_width, top, text_right, top + row.height),
+                        grid.rect(Rect::from_ltrb(
+                            self.gutter_width,
+                            top,
+                            text_right,
+                            top + row.height,
+                        )),
                         false,
                     );
-                    row.shaped.paint(*canvas, top);
+                    row.shaped.paint(*canvas, grid, top);
                     canvas.restore();
                     top += row.height;
                 }
                 canvas.restore();
 
-                if self.gutter_width > 0.0 {
+                if self.gutter_width > Pt::ZERO {
                     let chrome = self
                         .theme
                         .part(crate::theme::EditorGutterChrome::KEY)
@@ -423,7 +436,7 @@ impl<'a> imba::Widget<'a, EditorCommand> for StickyWidget {
                     number_paint.set_anti_alias(true);
                     number_paint.set_color(chrome.number_color.0);
                     let right = self.gutter_width - chrome.pad - chrome.fold_size;
-                    let mut top = 0.0;
+                    let mut top = Pt::ZERO;
                     let mut digits = String::with_capacity(8);
                     for row in &self.sticky.rows {
                         let baseline = top
@@ -435,23 +448,24 @@ impl<'a> imba::Widget<'a, EditorCommand> for StickyWidget {
                         let width = font.measure_str(&digits);
                         canvas.draw_str(
                             &digits,
-                            (right - width, baseline).into(),
-                            &font,
+                            grid.point((right - width, baseline).into()),
+                            &font.px(grid.density),
                             &number_paint,
                         );
                         top += row.height;
                     }
                 }
                 canvas.restore();
+                let grid = band;
 
                 paint.set_color(sticky_chrome.rule.0);
                 canvas.draw_rect(
-                    Rect::from_xywh(
-                        0.0,
+                    grid.rect(Rect::from_xywh(
+                        Pt::ZERO,
                         bounds.bottom - window.divider_width,
                         bounds.width(),
                         window.divider_width,
-                    ),
+                    )),
                     &paint,
                 );
                 EventResult::handled()

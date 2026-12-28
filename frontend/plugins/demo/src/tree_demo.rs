@@ -9,7 +9,7 @@ use workbench_shell::app_ext::AppExt as _;
 #[allow(unused_imports)]
 use workbench_shell::test_support::TestSupport as _;
 
-use gfx::{Paint, PathBuilder, Rect, Size};
+use gfx::{Paint, PathBuilder, Pt, Rect, Size};
 use hikit::panel::PanelView;
 use imba::{
     arena::Arena,
@@ -21,8 +21,8 @@ use imba::{
     View, Widget,
 };
 
-const ROW_HEIGHT: f32 = 26.0;
-const INDENT: f32 = 18.0;
+const ROW_HEIGHT: Pt = Pt(13.0);
+const INDENT: Pt = Pt(9.0);
 const BRANCHING: u64 = 10;
 const MAX_DEPTH: u16 = 7;
 const ROOTS: u64 = 100_000;
@@ -85,7 +85,7 @@ impl TreeDemoRow {
         depth_of(self.id) < MAX_DEPTH
     }
 
-    fn inset(&self) -> f32 {
+    fn inset(&self) -> Pt {
         f32::from(depth_of(self.id)) * INDENT
     }
 
@@ -143,7 +143,7 @@ impl<'a> TreeDemoRowLayout<'a> {
                 .base()
                 .color
                 .unwrap_or(gfx::Color::from_argb(0xFF, 0x80, 0x80, 0x80)),
-            font: hikit::fonts::ui_text_font(ui, 13.0),
+            font: hikit::fonts::ui_text_font(ui, Pt(6.5)),
             size: Size::new(constraints.max.width, ROW_HEIGHT),
         })
     }
@@ -180,7 +180,8 @@ impl<'a> Widget<'a, RowCommand> for TreeDemoRowWidget<'a> {
         _viewport: Rect,
     ) -> EventResult<RowCommand> {
         match event {
-            Event::Paint { canvas, .. } => {
+            Event::Paint { canvas, grid, .. } => {
+                let at = |x: Pt, y: Pt| grid.point(gfx::Point::new(x, y));
                 let mut paint = Paint::default();
                 paint.set_anti_alias(true);
                 paint.set_color(self.color);
@@ -189,21 +190,21 @@ impl<'a> Widget<'a, RowCommand> for TreeDemoRowWidget<'a> {
                     let mut triangle = PathBuilder::new();
                     let center_y = ROW_HEIGHT * 0.5;
                     if self.row.expanded {
-                        triangle.move_to((inset + 4.0, center_y - 1.0));
-                        triangle.line_to((inset + 12.0, center_y - 1.0));
-                        triangle.line_to((inset + 8.0, center_y + 4.0));
+                        triangle.move_to(at(inset + Pt(2.0), center_y - Pt(0.5)));
+                        triangle.line_to(at(inset + Pt(6.0), center_y - Pt(0.5)));
+                        triangle.line_to(at(inset + Pt(4.0), center_y + Pt(2.0)));
                     } else {
-                        triangle.move_to((inset + 5.0, center_y - 4.5));
-                        triangle.line_to((inset + 11.0, center_y));
-                        triangle.line_to((inset + 5.0, center_y + 4.5));
+                        triangle.move_to(at(inset + Pt(2.5), center_y - Pt(2.25)));
+                        triangle.line_to(at(inset + Pt(5.5), center_y));
+                        triangle.line_to(at(inset + Pt(2.5), center_y + Pt(2.25)));
                     }
                     triangle.close();
                     canvas.draw_path(&triangle.detach(), &paint);
                 }
                 canvas.draw_str(
                     &label_of(self.row.id),
-                    (inset + 18.0, ROW_HEIGHT * 0.5 + 4.5).into(),
-                    &self.font,
+                    at(inset + Pt(9.0), ROW_HEIGHT * 0.5 + Pt(2.25)),
+                    &self.font.px(grid.density),
                     &paint,
                 );
                 EventResult::handled()
@@ -255,7 +256,7 @@ impl TreeDemoView {
     }
 
     #[cfg(test)]
-    pub fn content_height(&self) -> f32 {
+    pub fn content_height(&self) -> Pt {
         self.rows.content().total_height()
     }
 

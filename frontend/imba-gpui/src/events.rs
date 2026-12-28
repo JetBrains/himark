@@ -63,7 +63,11 @@ pub fn cursor_style_of(shape: PointerShape) -> gpui::CursorStyle {
     }
 }
 
-/// A gpui window point in imba's device pixels.
-pub fn device_point(position: gpui::Point<gpui::Pixels>, scale: f32) -> gfx::Point {
-    gfx::Point::new(f32::from(position.x) * scale, f32::from(position.y) * scale)
+/// A gpui window point in imba's points: gpui's logical pixels are
+/// points already.
+pub fn window_point(position: gpui::Point<gpui::Pixels>) -> gfx::Point {
+    gfx::Point::new(
+        gfx::Pt(f32::from(position.x)),
+        gfx::Pt(f32::from(position.y)),
+    )
 }

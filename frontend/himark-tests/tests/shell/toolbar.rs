@@ -1,3 +1,4 @@
+use gfx::Pt;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -52,14 +53,14 @@ fn button(
         label,
         order,
         side,
-        glyph: Arc::new(|_canvas, _rect, _color| {}),
+        glyph: Arc::new(|_canvas, _grid, _rect, _color| {}),
     }
 }
 
 /// A header WORD's advance in its rank — the test lays the trailing
 /// group the way `hikit::header::ColumnHeader` does: right to left
 /// from the trailing inset, each word its gap before it.
-fn word_width(app: &Himark, style: &hikit::ui::TextStyle, label: &str) -> f32 {
+fn word_width(app: &Himark, style: &hikit::ui::TextStyle, label: &str) -> Pt {
     let _ = app;
     style.shaper.advance(&style.font, label)
 }
@@ -105,9 +106,9 @@ fn a_right_button_press_dispatches_its_own_command() {
         10.0,
         ::workbench::toolbar::ToolbarSide::Right,
     ));
-    let (width, height) = (1400.0f32, 600.0f32);
-    let mut surface = gfx_raster::raster_tuple((width as i32, height as i32)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    let (width, height) = (Pt(700.0), Pt(300.0));
+    let mut surface = gfx_raster::raster_tuple((1400, 600)).expect("surface");
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let chrome = ::editor::env::Themes::of(app.store()).part(::hikit::chrome::ToolbarChrome::KEY);
     let styles = hikit::header::HeaderStyles::of(app.store(), &app.ui_ctx());
@@ -139,7 +140,7 @@ fn a_right_button_press_dispatches_its_own_command() {
             tab.command,
             left + word_width(&app, &styles.dim, tab.label) * 0.5,
         );
-        right_edge = left - if index > 0 { chrome.tab_gap } else { 0.0 };
+        right_edge = left - if index > 0 { chrome.tab_gap } else { Pt(0.0) };
     }
     let tab_x = centers["test.right-mark"];
     assert!(test_driver::click(&mut app, tab_x, y, width, height));

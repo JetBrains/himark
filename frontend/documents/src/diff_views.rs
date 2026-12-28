@@ -28,7 +28,7 @@ pub struct OpenDiffPairEffect {
     pub old: DiffSideInput,
     pub new: DiffSideInput,
     /// The half width to lay the editors at (the canvas's content width).
-    pub width: f32,
+    pub width: gfx::Pt,
 }
 
 impl std::fmt::Display for OpenDiffPairEffect {
@@ -71,7 +71,7 @@ impl DiffSideInput {
 pub struct OpenedDiffPair {
     pub old: DiffSide,
     pub new: DiffSide,
-    pub width: f32,
+    pub width: gfx::Pt,
     /// Both sides gone — the caller reports instead of mounting.
     pub failed: bool,
 }
@@ -103,7 +103,7 @@ pub fn gather_diff_view(
         editor: pair.left.editor(),
         reports_geometry: true,
         location: OpenDocuments::location(store, documents, pair.left.document()),
-        gutter_width: 0.0,
+        gutter_width: gfx::Pt::ZERO,
         base: None,
     };
     let right_view = editor::editor_view::EditorView {
@@ -111,7 +111,7 @@ pub fn gather_diff_view(
         editor: pair.right.editor(),
         reports_geometry: true,
         location: OpenDocuments::location(store, documents, pair.right.document()),
-        gutter_width: 0.0,
+        gutter_width: gfx::Pt::ZERO,
         base: None,
     };
     let state = match &pair.state {
@@ -347,7 +347,7 @@ pub fn sync_diff_dressing(
 }
 
 /// The standalone pane's half width — shared by every pair build.
-pub const OPEN_HALF_WIDTH: f32 = 420.0;
+pub const OPEN_HALF_WIDTH: gfx::Pt = gfx::Pt(210.0);
 
 /// Tear down a tracked pair: drop the store-held `DiffView`, remove
 /// the pair's editors from the (possibly shared) registered
@@ -395,7 +395,7 @@ pub fn rewrap_pair(
     documents: imba::store::Id<OpenDocuments>,
     ui: &imba::ui::UiCtx,
     id: DiffViewId,
-    width: f32,
+    width: gfx::Pt,
     fx: &mut Effects<'_, editor::unified_diff::UnifiedDiffCommand>,
 ) {
     let Some(mut pair) = OpenDocuments::take_diff_view(store, documents, id) else {
@@ -526,7 +526,7 @@ pub fn install_opened_pair(
             let gutter = editor::env::Themes::of(store)
                 .part(::editor::theme::EditorGutterChrome::KEY)
                 .width;
-            (pair.width - gutter).max(120.0)
+            (pair.width - gutter).max(gfx::Pt(60.0))
         }
         false => OPEN_HALF_WIDTH,
     };
@@ -546,7 +546,7 @@ pub fn build_diff_view(
     ui: &imba::ui::UiCtx,
     left: crate::DocumentId,
     right: crate::DocumentId,
-    half_width: f32,
+    half_width: gfx::Pt,
     embedded: bool,
 ) -> Option<DiffViewId> {
     let theme = editor::env::Themes::of(store);

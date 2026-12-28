@@ -268,11 +268,11 @@ pub(super) fn resolve(text: &Text, spec: &EditSpec) -> Option<Operation> {
     Some(Operation::from_ops(ops))
 }
 
-pub(super) fn wrap_width() -> impl Strategy<Value = f32> {
-    (120u32..=900).prop_map(|width| width as f32)
+pub(super) fn wrap_width() -> impl Strategy<Value = gfx::Pt> {
+    (120u32..=900).prop_map(|width| gfx::Pt(width as f32))
 }
 
-pub(super) fn width() -> impl Strategy<Value = f32> {
+pub(super) fn width() -> impl Strategy<Value = gfx::Pt> {
     prop_oneof![
         4 => wrap_width(),
         1 => Just(crate::document::NOWRAP_LAYOUT_WIDTH),

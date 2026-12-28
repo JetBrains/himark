@@ -27,7 +27,7 @@ fn boot() -> Himark {
 fn the_peeker_toggles_filters_and_picks_through_the_registry() {
     let mut app = boot();
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let located = |name: &str| {
         editor::location::ResourceLocation::new(
             editor::location::ResourceType::document(),
@@ -58,7 +58,7 @@ fn the_peeker_toggles_filters_and_picks_through_the_registry() {
         app.perform_registered(app.sole_window(), "peeker.toggle"),
         "the peeker opens"
     );
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let listed = labels(&app).expect("the peeker is the modal");
     assert!(
         listed.iter().any(|label| label == "alpha"),
@@ -78,7 +78,7 @@ fn the_peeker_toggles_filters_and_picks_through_the_registry() {
         imba::event::Key::Enter,
         Default::default()
     ));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(labels(&app).is_none(), "picking closes the peeker");
     assert_eq!(
         app.focused_document_text().as_deref(),
@@ -95,7 +95,7 @@ fn the_peeker_toggles_filters_and_picks_through_the_registry() {
     // sheet keeps drawing (the caption and counts read the feed).
     assert!(app.perform_registered(app.sole_window(), "peeker.toggle"));
     assert!(workbench_shell::test_driver::type_text(&mut app, "#lay"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(
         labels(&app).is_some(),
         "the peeker stands in the symbol lane"
@@ -121,7 +121,7 @@ fn a_query_keystroke_cancels_the_in_flight_find() {
         &ui,
         documents,
         lists,
-        Size::new(800.0, 600.0),
+        Size::new(gfx::Pt(400.0), gfx::Pt(300.0)),
         Vec::new(),
         Vec::new(),
         vec![ResourceLocation::new(
@@ -173,7 +173,7 @@ fn the_list_caps_at_two_hundred_rows_and_counts_the_rest() {
         &ui,
         documents,
         lists,
-        Size::new(800.0, 600.0),
+        Size::new(gfx::Pt(400.0), gfx::Pt(300.0)),
         Vec::new(),
         Vec::new(),
         vec![ResourceLocation::new(
@@ -226,7 +226,7 @@ fn dump_jump_screenshot() {
     };
     let mut app = boot();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let files: &[&[&str]] = &[
         &["backend", "agent-host", "src", "main.rs"],
         &["frontend", "ahp-chat", "src", "transcript.rs"],
@@ -262,10 +262,10 @@ fn dump_jump_screenshot() {
         )]));
     }
     assert!(app.perform_registered(app.sole_window(), "peeker.toggle"));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(workbench_shell::test_driver::type_text(&mut app, "ar"));
     for tick in 0..30 {
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         let busy = workbench_shell::test_driver::animate(
             &mut app,
             imba::anim::AnimationClock::from_millis(tick as f64 * 32.0),
@@ -301,7 +301,7 @@ fn the_hits_lanes_ride_a_peeker_owned_feed() {
         &ui,
         documents,
         lists,
-        Size::new(800.0, 600.0),
+        Size::new(gfx::Pt(400.0), gfx::Pt(300.0)),
         Vec::new(),
         Vec::new(),
         vec![ResourceLocation::new(

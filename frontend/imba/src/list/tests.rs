@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use gfx::Pt;
 
 #[derive(Clone)]
 struct Stub;
@@ -25,11 +26,14 @@ impl crate::View for Stub {
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
     {
-        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(10.0, 30.0))
+        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(
+            Pt(10.0),
+            Pt(30.0),
+        ))
     }
 }
 
-fn list(heights: &[f32]) -> ListView<Stub> {
+fn list(heights: &[Pt]) -> ListView<Stub> {
     ListView::from_rope(crate::list::measured(
         heights.iter().map(|height| (Stub, *height)),
     ))
@@ -37,24 +41,24 @@ fn list(heights: &[f32]) -> ListView<Stub> {
 
 #[test]
 fn extent_of_reads_metric_spans() {
-    let rows = list(&[20.0, 30.0, 10.0]);
-    assert_eq!(rows.extent_of(0..1), 20.0);
-    assert_eq!(rows.extent_of(1..3), 40.0);
-    assert_eq!(rows.extent_of(0..3), 60.0);
-    assert_eq!(rows.extent_of(2..3), 10.0);
-    assert_eq!(list(&[20.0]).extent_of(0..1), 20.0);
+    let rows = list(&[Pt(20.0), Pt(30.0), Pt(10.0)]);
+    assert_eq!(rows.extent_of(0..1), Pt(20.0));
+    assert_eq!(rows.extent_of(1..3), Pt(40.0));
+    assert_eq!(rows.extent_of(0..3), Pt(60.0));
+    assert_eq!(rows.extent_of(2..3), Pt(10.0));
+    assert_eq!(list(&[Pt(20.0)]).extent_of(0..1), Pt(20.0));
 }
 
 #[test]
 fn probe_unroll_is_monotone() {
     use crate::store::Store;
     use crate::ui::UiCtx;
-    let mut rows = list(&[30.0, 30.0, 30.0]);
+    let mut rows = list(&[Pt(30.0), Pt(30.0), Pt(30.0)]);
 
-    rows.splice_animated(1..2, (0..5).map(|_| (Stub, 30.0)));
+    rows.splice_animated(1..2, (0..5).map(|_| (Stub, Pt(30.0))));
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
-    let heights = |rows: &ListView<Stub>| -> Vec<f32> {
+    let heights = |rows: &ListView<Stub>| -> Vec<Pt> {
         rows.items.iter().map(|element| element.height).collect()
     };
     let mut previous = heights(&rows);
@@ -69,15 +73,15 @@ fn probe_unroll_is_monotone() {
         );
         let current = heights(&rows);
         eprintln!("[probe] t={ms} {current:?}");
-        assert_eq!(current[0], 30.0, "the row above never moves");
+        assert_eq!(current[0], Pt(30.0), "the row above never moves");
         assert_eq!(
             *current.last().expect("tail"),
-            30.0,
+            Pt(30.0),
             "the row below never moves"
         );
         for (index, (now, before)) in current.iter().zip(&previous).enumerate() {
             assert!(
-                now + 0.01 >= *before,
+                *now + Pt(0.01) >= *before,
                 "row {index} shrank mid-unroll: {before} -> {now}"
             );
         }
@@ -123,30 +127,30 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
             _ui: &'a UiCtx,
         ) -> impl crate::layout::Layout<'a, EchoedPoint> + crate::layout::LayoutValue + 'a {
             crate::layout::fixed({
-                crate::leaf::leaf::<EchoedPoint>(200.0, 30.0).event(|_arena, event, _size| {
-                    match event {
+                crate::leaf::leaf::<EchoedPoint>(Pt(200.0), Pt(30.0)).event(
+                    |_arena, event, _size| match event {
                         Event::MouseDrag { point, .. } => EventResult::command(EchoedPoint(*point)),
                         _ => EventResult::Ignored,
-                    }
-                })
+                    },
+                )
             })
         }
     }
 
     let mut rows: ListView<Echo> =
-        ListView::from_rope(crate::list::measured((0..3).map(|_| (Echo, 30.0))));
+        ListView::from_rope(crate::list::measured((0..3).map(|_| (Echo, Pt(30.0)))));
     // The press focused the THIRD row (rows at y 0..30, 30..60, 60..90).
     rows.focused = Some(2);
 
     let arena = crate::arena::Arena::default();
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
-    let viewport = Rect::from_wh(200.0, 90.0);
+    let viewport = Rect::from_wh(Pt(200.0), Pt(90.0));
     let widget = crate::Thunk::realize(
         crate::layout::Layout::layout(
             rows.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 90.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(90.0))),
         ),
         &arena,
         viewport,
@@ -159,7 +163,7 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
     let result = widget.handle_event(
         &arena,
         &Event::MouseDrag {
-            point: Point::new(5.0, 65.0),
+            point: Point::new(Pt(5.0), Pt(65.0)),
             mods: Default::default(),
         },
         viewport,
@@ -169,7 +173,7 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
             assert_eq!(index, 2, "the focused row answers");
             assert_eq!(
                 (point.0.x, point.0.y),
-                (5.0, 5.0),
+                (Pt(5.0), Pt(5.0)),
                 "the drag arrives in row coordinates"
             );
         }
@@ -183,9 +187,9 @@ fn drags_reach_the_focused_row_in_row_coordinates() {
 fn a_mid_list_keyed_insert_lands_and_shifts_keys() {
     let mut view: ListView<Stub, &'static str> = ListView::empty();
     let mut slice: ListSlice<Stub, &'static str> = ListSlice::new();
-    slice.push_keyed_sized("banner", Stub, 20.0);
-    slice.push_keyed_sized("b.header", Stub, 30.0);
-    slice.push_keyed_sized("b.diff", Stub, 100.0);
+    slice.push_keyed_sized("banner", Stub, Pt(20.0));
+    slice.push_keyed_sized("b.header", Stub, Pt(30.0));
+    slice.push_keyed_sized("b.diff", Stub, Pt(100.0));
     slice.cover("b", 1..3);
     view.splice_slice(0..0, slice);
     assert_eq!(view.len(), 3);
@@ -193,8 +197,8 @@ fn a_mid_list_keyed_insert_lands_and_shifts_keys() {
 
     // The pure insert at index 1 — between the banner and b's rows.
     let mut fresh: ListSlice<Stub, &'static str> = ListSlice::new();
-    fresh.push_keyed_sized("a.header", Stub, 30.0);
-    fresh.push_keyed_sized("a.diff", Stub, 100.0);
+    fresh.push_keyed_sized("a.header", Stub, Pt(30.0));
+    fresh.push_keyed_sized("a.diff", Stub, Pt(100.0));
     fresh.cover("a", 0..2);
     view.splice_slice(1..1, fresh);
 
@@ -219,7 +223,7 @@ struct EmitterWidget {
 
 impl<'a> crate::Widget<'a, std::convert::Infallible> for EmitterWidget {
     fn size(&self) -> gfx::Size {
-        gfx::Size::new(10.0, 30.0)
+        gfx::Size::new(Pt(10.0), Pt(30.0))
     }
 
     fn handle_event(
@@ -238,7 +242,7 @@ impl<'a> crate::Widget<'a, std::convert::Infallible> for EmitterWidget {
         vec![crate::overlay::Overlay {
             host: ROW_HOST,
             attachment: crate::overlay::Attachment::Flank,
-            anchor: gfx::Rect::from_xywh(2.0, 4.0, 6.0, 8.0),
+            anchor: gfx::Rect::from_xywh(Pt(2.0), Pt(4.0), Pt(6.0), Pt(8.0)),
             content: Box::new(|_host: gfx::Size, _anchor: gfx::Rect| Vec::new()),
         }]
     }
@@ -279,16 +283,16 @@ fn visible_rows_surface_their_overlays_through_the_list() {
     let rows: ListView<Emitter> = ListView::from_rope(crate::list::measured(
         [false, true, false, true]
             .into_iter()
-            .map(|emits| (Emitter { emits }, 30.0)),
+            .map(|emits| (Emitter { emits }, Pt(30.0))),
     ));
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
     let arena = crate::arena::Arena::default();
-    let viewport = gfx::Rect::from_xywh(0.0, 0.0, 100.0, 75.0);
+    let viewport = gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(100.0), Pt(75.0));
     let mut widget = crate::layout::Layout::layout(
         crate::View::display(&rows, &arena, &store, &ui),
         &arena,
-        crate::constraints::Constraints::tight(gfx::Size::new(100.0, 120.0)),
+        crate::constraints::Constraints::tight(gfx::Size::new(Pt(100.0), Pt(120.0))),
     )
     .realize(&arena, viewport);
     let overlays = crate::Widget::overlays(&mut widget);
@@ -301,7 +305,10 @@ fn visible_rows_surface_their_overlays_through_the_list() {
         vec![
             // Row 1 (top 30) emits and is visible; row 3 (top 90)
             // lies past the viewport and is never realized.
-            (ROW_HOST, gfx::Rect::from_xywh(2.0, 34.0, 6.0, 8.0)),
+            (
+                ROW_HOST,
+                gfx::Rect::from_xywh(Pt(2.0), Pt(34.0), Pt(6.0), Pt(8.0))
+            ),
         ],
         "the emitting visible row's anchor rides into list coordinates"
     );
@@ -316,17 +323,20 @@ fn a_resting_viewport_stalls_the_unreachable_ask_quiet() {
     use crate::event::Event;
     use crate::store::Store;
     use crate::ui::UiCtx;
-    let mut rows = list(&[30.0; 10]); // total 300
+    let mut rows = list(&[Pt(30.0); 10]); // total 300
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
-    let clock = |rows: &mut ListView<Stub>, top: f32| -> Option<crate::event::Reveal> {
-        let viewport = gfx::Rect::from_xywh(0.0, top, 100.0, 100.0);
+    let clock = |rows: &mut ListView<Stub>, top: Pt| -> Option<crate::event::Reveal> {
+        let viewport = gfx::Rect::from_xywh(Pt(0.0), top, Pt(100.0), Pt(100.0));
         let (reveal, commands) = {
             let arena = crate::arena::Arena::default();
             let widget = crate::layout::Layout::layout(
                 crate::View::display(&*rows, &arena, &store, &ui),
                 &arena,
-                crate::constraints::Constraints::tight(gfx::Size::new(100.0, rows.total_height())),
+                crate::constraints::Constraints::tight(gfx::Size::new(
+                    Pt(100.0),
+                    rows.total_height(),
+                )),
             )
             .realize(&arena, viewport);
             let result = crate::Widget::handle_event(
@@ -358,18 +368,18 @@ fn a_resting_viewport_stalls_the_unreachable_ask_quiet() {
     // The viewport rests at 120 — short of the tail and never
     // moving: a native scroller that will not take the ask.
     let asked = (0..40)
-        .filter(|_| clock(&mut rows, 120.0).is_some())
+        .filter(|_| clock(&mut rows, Pt(120.0)).is_some())
         .count();
     assert!(asked >= 2, "the ask re-emits while the grace runs: {asked}");
     assert!(asked <= 12, "the stalled ask goes quiet: {asked}");
-    assert_eq!(clock(&mut rows, 120.0), None, "and stays quiet at rest");
+    assert_eq!(clock(&mut rows, Pt(120.0)), None, "and stays quiet at rest");
 
     // Growth moves the strip — the stall was keyed to the OLD
     // target, so the standing mode wakes on its own.
     let len = rows.len();
-    rows.splice(len..len, (0..3).map(|_| (Stub, 30.0)));
+    rows.splice(len..len, (0..3).map(|_| (Stub, Pt(30.0))));
     assert!(
-        clock(&mut rows, 120.0).is_some(),
+        clock(&mut rows, Pt(120.0)).is_some(),
         "growth re-asks: the stall dies with its target"
     );
 }
@@ -383,21 +393,24 @@ fn the_tail_ask_follows_growth_and_yields_to_the_hand() {
     use crate::event::{Event, Motion, Placement};
     use crate::store::Store;
     use crate::ui::UiCtx;
-    let mut rows = list(&[30.0; 10]); // total 300
+    let mut rows = list(&[Pt(30.0); 10]); // total 300
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
 
     // One clock tick seen from a viewport at `top` — what the list
     // broadcasts there (and performs back into itself, as a shell's
     // drain would).
-    let clock = |rows: &mut ListView<Stub>, top: f32| -> Option<crate::event::Reveal> {
-        let viewport = gfx::Rect::from_xywh(0.0, top, 100.0, 100.0);
+    let clock = |rows: &mut ListView<Stub>, top: Pt| -> Option<crate::event::Reveal> {
+        let viewport = gfx::Rect::from_xywh(Pt(0.0), top, Pt(100.0), Pt(100.0));
         let (reveal, commands) = {
             let arena = crate::arena::Arena::default();
             let widget = crate::layout::Layout::layout(
                 crate::View::display(&*rows, &arena, &store, &ui),
                 &arena,
-                crate::constraints::Constraints::tight(gfx::Size::new(100.0, rows.total_height())),
+                crate::constraints::Constraints::tight(gfx::Size::new(
+                    Pt(100.0),
+                    rows.total_height(),
+                )),
             )
             .realize(&arena, viewport);
             let result = crate::Widget::handle_event(
@@ -426,28 +439,28 @@ fn the_tail_ask_follows_growth_and_yields_to_the_hand() {
     };
 
     rows.reveal_tail();
-    let ask = clock(&mut rows, 0.0).expect("the armed tail asks from the top");
+    let ask = clock(&mut rows, Pt(0.0)).expect("the armed tail asks from the top");
     assert_eq!(ask.placement, Placement::EnsureVisible);
     assert_eq!(ask.motion, Motion::Jump, "a fresh landing never glides");
     assert!(
-        ask.rect.bottom > 297.0 && ask.rect.bottom <= 300.0,
+        ask.rect.bottom > Pt(297.0) && ask.rect.bottom <= Pt(300.0),
         "the ask aims at the bottom edge: {:?}",
         ask.rect
     );
 
     // The scroller landed at the tail: the ask satisfies — QUIET,
     // but the mode stands.
-    assert_eq!(clock(&mut rows, 200.0), None, "satisfied: quiet");
-    assert_eq!(clock(&mut rows, 200.0), None, "and stays quiet");
+    assert_eq!(clock(&mut rows, Pt(200.0)), None, "satisfied: quiet");
+    assert_eq!(clock(&mut rows, Pt(200.0)), None, "and stays quiet");
 
     // The content grows — a stream append, or a landing storm
     // re-heighting history. The STANDING mode re-asks at the live
     // total on its own, with no re-arm in sight.
     let len = rows.len();
-    rows.splice(len..len, (0..5).map(|_| (Stub, 30.0)));
-    let ask = clock(&mut rows, 200.0).expect("growth re-asks unprompted");
+    rows.splice(len..len, (0..5).map(|_| (Stub, Pt(30.0))));
+    let ask = clock(&mut rows, Pt(200.0)).expect("growth re-asks unprompted");
     assert!(
-        ask.rect.bottom > 447.0 && ask.rect.bottom <= 450.0,
+        ask.rect.bottom > Pt(447.0) && ask.rect.bottom <= Pt(450.0),
         "the ask re-aims at the grown tail: {:?}",
         ask.rect
     );
@@ -461,7 +474,11 @@ fn the_tail_ask_follows_growth_and_yields_to_the_hand() {
         ListCommand::Focus(3, None),
         &mut batch.effects(),
     );
-    assert_eq!(clock(&mut rows, 200.0), None, "a press releases the follow");
+    assert_eq!(
+        clock(&mut rows, Pt(200.0)),
+        None,
+        "a press releases the follow"
+    );
 
     // The hand proper: re-armed, then a viewport that moved UP and
     // LEFT the tail supersedes the ask — no re-emission yanks the
@@ -471,17 +488,17 @@ fn the_tail_ask_follows_growth_and_yields_to_the_hand() {
     rows.perform(
         &mut Store::clone(&store),
         &ui,
-        ListCommand::ViewportTop(350.0, 100.0),
+        ListCommand::ViewportTop(Pt(350.0), Pt(100.0)),
         &mut batch.effects(),
     );
     rows.perform(
         &mut Store::clone(&store),
         &ui,
-        ListCommand::ViewportTop(150.0, 100.0),
+        ListCommand::ViewportTop(Pt(150.0), Pt(100.0)),
         &mut batch.effects(),
     );
     assert_eq!(
-        clock(&mut rows, 150.0),
+        clock(&mut rows, Pt(150.0)),
         None,
         "the hand outranks the follow"
     );
@@ -530,12 +547,12 @@ fn a_splice_copies_refcounts_not_rows() {
             _store: &'a crate::store::Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, Nudge> + crate::layout::LayoutValue + 'a {
-            crate::layout::fixed(crate::leaf::leaf::<Nudge>(10.0, 30.0))
+            crate::layout::fixed(crate::leaf::leaf::<Nudge>(Pt(10.0), Pt(30.0)))
         }
     }
 
     let mut rows: ListView<Counted> =
-        ListView::from_rope(crate::list::measured((0..40).map(|_| (Counted, 30.0))));
+        ListView::from_rope(crate::list::measured((0..40).map(|_| (Counted, Pt(30.0)))));
     let store = crate::store::Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
 
@@ -554,7 +571,7 @@ fn a_splice_copies_refcounts_not_rows() {
     rows.perform(
         &mut crate::store::Store::clone(&store),
         &ui,
-        ListCommand::SetHeight(7, 12.0),
+        ListCommand::SetHeight(7, Pt(12.0)),
         &mut batch.effects(),
     );
     let set_height = CLONES.load(Ordering::Relaxed);
@@ -582,7 +599,7 @@ fn a_splice_copies_refcounts_not_rows() {
 
 /// A row with an intrinsic width: it ignores the width it gets.
 #[derive(Clone)]
-struct Wide(f32);
+struct Wide(Pt);
 
 impl crate::View for Wide {
     type Command = std::convert::Infallible;
@@ -603,11 +620,14 @@ impl crate::View for Wide {
         _ui: &'a crate::ui::UiCtx,
     ) -> impl crate::layout::Layout<'a, std::convert::Infallible> + crate::layout::LayoutValue + 'a
     {
-        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(self.0, 30.0))
+        crate::layout::fixed(crate::leaf::leaf::<std::convert::Infallible>(
+            self.0,
+            Pt(30.0),
+        ))
     }
 }
 
-fn wide_slice(widths: &[f32]) -> ListSlice<Wide> {
+fn wide_slice(widths: &[Pt]) -> ListSlice<Wide> {
     let store = crate::store::Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
     widths.iter().fold(ListSlice::new(), |mut slice, width| {
@@ -616,7 +636,7 @@ fn wide_slice(widths: &[f32]) -> ListSlice<Wide> {
     })
 }
 
-fn laid_width_of(rows: &ListView<Wide>, constraints: Constraints) -> f32 {
+fn laid_width_of(rows: &ListView<Wide>, constraints: Constraints) -> Pt {
     let arena = Arena::default();
     let store = crate::store::Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
@@ -629,63 +649,64 @@ fn laid_width_of(rows: &ListView<Wide>, constraints: Constraints) -> f32 {
 
 #[test]
 fn the_list_answers_its_widest_row_when_nothing_limits_the_width() {
-    let mut rows: ListView<Wide> = ListView::from_slice(wide_slice(&[80.0, 300.0, 120.0]));
-    assert_eq!(rows.widest_row(), 300.0);
-    let open = |floor: f32| Constraints {
-        min: Size::new(floor, 0.0),
-        max: Size::new(f32::MAX, f32::MAX),
+    let mut rows: ListView<Wide> =
+        ListView::from_slice(wide_slice(&[Pt(80.0), Pt(300.0), Pt(120.0)]));
+    assert_eq!(rows.widest_row(), Pt(300.0));
+    let open = |floor: Pt| Constraints {
+        min: Size::new(floor, Pt(0.0)),
+        max: Size::new(Pt::MAX, Pt::MAX),
     };
-    assert_eq!(laid_width_of(&rows, open(100.0)), 300.0);
+    assert_eq!(laid_width_of(&rows, open(Pt(100.0))), Pt(300.0));
     assert_eq!(
         laid_width_of(
             &rows,
             Constraints {
                 min: Size::default(),
-                max: Size::new(100.0, f32::MAX),
+                max: Size::new(Pt(100.0), Pt::MAX),
             }
         ),
-        100.0,
+        Pt(100.0),
         "a width limit still decides"
     );
 
     // The widest row leaves: the summary follows the splice.
-    rows.splice_slice(1..2, wide_slice(&[90.0]));
-    assert_eq!(rows.widest_row(), 120.0);
-    assert_eq!(rows.laid_size_at(1), Some(Size::new(90.0, 30.0)));
+    rows.splice_slice(1..2, wide_slice(&[Pt(90.0)]));
+    assert_eq!(rows.widest_row(), Pt(120.0));
+    assert_eq!(rows.laid_size_at(1), Some(Size::new(Pt(90.0), Pt(30.0))));
     assert_eq!(
-        laid_width_of(&rows, open(200.0)),
-        200.0,
+        laid_width_of(&rows, open(Pt(200.0))),
+        Pt(200.0),
         "never narrower than the viewport"
     );
 
-    rows.splice_slice(3..3, wide_slice(&[450.0]));
-    assert_eq!(rows.widest_row(), 450.0);
+    rows.splice_slice(3..3, wide_slice(&[Pt(450.0)]));
+    assert_eq!(rows.widest_row(), Pt(450.0));
 }
 
 #[test]
 fn a_panning_scroll_moves_sideways_by_the_extent_of_the_list() {
     use crate::scroll::{ScrollCommand, ScrollView};
-    let pan = |view: &ScrollView<ListView<Wide>>, delta_x: f32, delta_y: f32| {
+    let pan = |view: &ScrollView<ListView<Wide>>, delta_x: Pt, delta_y: Pt| {
         let arena = Arena::default();
         let store = crate::store::Store::new();
         let ui = crate::ui::UiCtx::dont_use_too_slow();
         let widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(100.0, 200.0)),
+            Constraints::tight(Size::new(Pt(100.0), Pt(200.0))),
         )
-        .realize(&arena, Rect::from_wh(100.0, 200.0));
+        .realize(&arena, Rect::from_wh(Pt(100.0), Pt(200.0)));
         let gesture = crate::event::ScrollGesture::default();
         let command: Option<ScrollCommand<_>> = widget
             .handle_event(
                 &arena,
                 &Event::Scroll {
-                    point: gfx::Point::new(50.0, 20.0),
+                    point: gfx::Point::new(Pt(50.0), Pt(20.0)),
                     delta_x,
                     delta_y,
                     gesture: &gesture,
                 },
-                Rect::from_wh(100.0, 200.0),
+                Rect::from_wh(Pt(100.0), Pt(200.0)),
             )
             .into_command();
         match command {
@@ -693,29 +714,33 @@ fn a_panning_scroll_moves_sideways_by_the_extent_of_the_list() {
             _ => None,
         }
     };
-    let list = || -> ListView<Wide> { ListView::from_slice(wide_slice(&[80.0, 300.0])) };
+    let list = || -> ListView<Wide> { ListView::from_slice(wide_slice(&[Pt(80.0), Pt(300.0)])) };
 
     let mut panning = ScrollView::panning(list());
     assert_eq!(
-        pan(&panning, 1_000.0, 0.0),
-        Some(200.0),
+        pan(&panning, Pt(1000.0), Pt(0.0)),
+        Some(Pt(200.0)),
         "clamped to the extent"
     );
-    assert_eq!(pan(&panning, 40.0, 90.0), None, "the larger delta decides");
+    assert_eq!(
+        pan(&panning, Pt(40.0), Pt(90.0)),
+        None,
+        "the larger delta decides"
+    );
 
     let store = &mut crate::store::Store::new();
     let ui = crate::ui::UiCtx::dont_use_too_slow();
     panning.perform(
         store,
         &ui,
-        ScrollCommand::SetScrollX(200.0),
+        ScrollCommand::SetScrollX(Pt(200.0)),
         &mut crate::effect::Batch::new().effects(),
     );
-    assert_eq!(panning.scroll_x(), 200.0);
-    assert_eq!(pan(&panning, -50.0, 0.0), Some(150.0));
+    assert_eq!(panning.scroll_x(), Pt(200.0));
+    assert_eq!(pan(&panning, Pt(-50.0), Pt(0.0)), Some(Pt(150.0)));
 
     assert_eq!(
-        pan(&ScrollView::new(list()), 1_000.0, 0.0),
+        pan(&ScrollView::new(list()), Pt(1000.0), Pt(0.0)),
         None,
         "a plain scroll limits the width and never pans"
     );

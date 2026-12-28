@@ -975,11 +975,11 @@ fn dump_sessions_drawer_screenshot() {
         label: "Sessions",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Left,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let offline = hiahp::engine::register_client(&mut app, ahp_wire::client::inert());
     let host = ahp_wire::SessionId::local_default(app.store()).host;
     const JB: &str = "file:///Users/dev/himark-jb";
@@ -1194,7 +1194,7 @@ fn session_switch_timing() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let host = ahp_wire::SessionId::local_default(app.store()).host;
     let minutes = |count: u64| stamp_ago(std::time::Duration::from_secs(count * 60));
     {
@@ -1249,7 +1249,7 @@ fn session_switch_timing() {
         let mut draws = Vec::new();
         for tick in 0..60 {
             let started = std::time::Instant::now();
-            app.draw_window(window, &surface.canvas());
+            app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
             draws.push(started.elapsed());
             let busy = test_driver::animate(app, AnimationClock::from_millis(tick as f64 * 32.0));
             if !busy && tick > 1 {

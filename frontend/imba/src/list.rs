@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::anim::{Animation, AnimationClock, Easing, Motion};
 use crate::ui::UiCtx;
-use gfx::{Color, Paint, Rect, Size};
+use gfx::{Color, Paint, Pt, Rect, Size};
 use intervals::{Interval, IntervalQuery, Intervals, Order};
 use rope::{
     cursor::Cursor, cursor::SeekMode, metrics::Measure, metrics::MetricId, metrics::Metrics,
@@ -40,7 +40,7 @@ const MAX_STICKY: usize = 4;
 pub struct StickyStyle {
     pub background: Color,
     pub divider: Color,
-    pub divider_width: f32,
+    pub divider_width: Pt,
 }
 
 /// Resolved at display time, so the band re-themes live.
@@ -53,11 +53,11 @@ pub type StickySource = std::sync::Arc<dyn Fn(&Store) -> StickyStyle + Send + Sy
 /// otherwise be deep-copied 32 times per command.
 pub struct ListElement<T> {
     view: Arc<T>,
-    height: f32,
+    height: Pt,
 
     /// The intrinsic width: the width of the row when nothing
     /// constrains it. Zero when the row was not measured.
-    width: f32,
+    width: Pt,
 }
 
 impl<T: Clone> Clone for ListElement<T> {
@@ -74,14 +74,14 @@ impl<T: Clone> Clone for ListElement<T> {
 /// metrics subtract, so they cannot hold a maximum. The sumtree
 /// summary can (docs/editor/sumtree.md).
 #[derive(Clone, Copy)]
-struct RowWidth(f32);
+struct RowWidth(Pt);
 
 #[derive(Clone, Copy)]
-struct WidestRow(f32);
+struct WidestRow(Pt);
 
 impl sumtree::summary::Summary for WidestRow {
     fn empty() -> Self {
-        Self(0.0)
+        Self(Pt(0.0))
     }
 
     fn add(&mut self, other: &Self) {
@@ -104,10 +104,10 @@ fn row_widths<T: Clone>(items: &Rope<ListElement<T>, ListMeasure>) -> RowWidths 
 }
 
 /// A row that fills the width it gets answers no intrinsic width.
-fn intrinsic_width(laid: f32) -> f32 {
-    match laid.is_finite() && laid < MAX_ROW_PX {
-        true => laid.max(0.0),
-        false => 0.0,
+fn intrinsic_width(laid: Pt) -> Pt {
+    match laid.is_finite() && laid < MAX_ROW {
+        true => laid.max(Pt(0.0)),
+        false => Pt(0.0),
     }
 }
 
@@ -134,31 +134,48 @@ impl<T: Clone> Measure<ListElement<T>> for ListMeasure {
 
     fn measure(element: &ListElement<T>) -> Self::Metrics {
         // A row's height is a pixel count. An unbounded layout that
-        // leaks f32::MAX through here would saturate to u32::MAX and
+        // leaks Pt::MAX through here would saturate to u32::MAX and
         // WRAP the sumtree's cumulative offsets (debug: add-overflow
         // panic; release: every later row painted on top of the
         // others). Clamp at the sink — the row is still absurd, but
         // the list stays a list.
-        Metrics([element.height.ceil().clamp(0.0, MAX_ROW_PX) as u32])
+        Metrics([row_metric(element.height)])
     }
 }
 
 /// The tallest a single measured row may claim. Generous for real
-/// content (a million pixels), small enough that thousands of
+/// content (half a million points), small enough that thousands of
 /// clamped rows still sum far below `u32::MAX`.
-const MAX_ROW_PX: f32 = 1_000_000.0;
+const MAX_ROW: Pt = Pt(500_000.0);
+
+/// The height tree counts in half points, so a row of 16.5pt keeps
+/// its height and no gap opens under it.
+const ROW_UNITS_PER_POINT: f32 = 2.0;
+
+fn row_metric(height: Pt) -> u32 {
+    (height.clamp(Pt::ZERO, MAX_ROW).0 * ROW_UNITS_PER_POINT).ceil() as u32
+}
+
+/// Where `y` falls in the height tree.
+fn row_offset(y: Pt) -> u32 {
+    (y.max(Pt::ZERO).0 * ROW_UNITS_PER_POINT) as u32
+}
+
+fn row_extent(metric: u32) -> Pt {
+    Pt(metric as f32 / ROW_UNITS_PER_POINT)
+}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SeparatorStyle {
     pub color: Color,
 
-    pub inset: f32,
-    pub thickness: f32,
+    pub inset: Pt,
+    pub thickness: Pt,
 }
 
 const SPLICE_MS: f64 = 160.0;
 
-const UNROLL_CAP_PX: f32 = 2048.0;
+const UNROLL_CAP_PX: Pt = Pt(1024.0);
 
 struct SpliceAnimation {
     start: usize,
@@ -167,13 +184,13 @@ struct SpliceAnimation {
 
 enum AnimationKind {
     Scale {
-        targets: Vec<f32>,
+        targets: Vec<Pt>,
         scale: Animation<f32>,
     },
 
     Unroll {
-        targets: Vec<f32>,
-        edge: Animation<f32>,
+        targets: Vec<Pt>,
+        edge: Animation<Pt>,
         written: usize,
     },
 }
@@ -186,7 +203,7 @@ impl SpliceAnimation {
         }
     }
 
-    fn targets(&self) -> &[f32] {
+    fn targets(&self) -> &[Pt] {
         match &self.kind {
             AnimationKind::Scale { targets, .. } => targets,
             AnimationKind::Unroll { targets, .. } => targets,
@@ -218,7 +235,7 @@ impl Clone for SpliceAnimation {
 }
 
 fn measured_slice<T: Clone, K: Clone + Eq + Hash>(
-    rows: impl IntoIterator<Item = (T, f32)>,
+    rows: impl IntoIterator<Item = (T, Pt)>,
 ) -> ListSlice<T, K> {
     let mut slice = ListSlice::new();
     slice.pending = rows
@@ -226,7 +243,7 @@ fn measured_slice<T: Clone, K: Clone + Eq + Hash>(
         .map(|(view, height)| ListElement {
             view: Arc::new(view),
             height,
-            width: 0.0,
+            width: Pt(0.0),
         })
         .collect();
     slice
@@ -237,17 +254,17 @@ pub struct SelectionStyle {
     pub fill: Color,
 
     pub accent: Color,
-    pub accent_width: f32,
+    pub accent_width: Pt,
 
-    pub accent_inset: f32,
-    pub radius: f32,
+    pub accent_inset: Pt,
+    pub radius: Pt,
 
     /// A 1px hairline around the well; TRANSPARENT draws none.
     pub border: Color,
     /// The well pulls in from the row's horizontal edges by this
     /// much — an island row's selection floats, it does not touch
     /// the panel walls.
-    pub inset_x: f32,
+    pub inset_x: Pt,
 }
 
 struct SelectionState<K> {
@@ -327,15 +344,15 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
     /// A row whose height the caller already knows — measured at a
     /// real width (width-dependent rows) or carried over from an
     /// existing rope element.
-    pub fn push_sized(&mut self, view: T, height: f32) {
+    pub fn push_sized(&mut self, view: T, height: Pt) {
         self.pending.push(ListElement {
             view: Arc::new(view),
             height,
-            width: 0.0,
+            width: Pt(0.0),
         });
     }
 
-    pub fn push_keyed_sized(&mut self, key: K, view: T, height: f32) {
+    pub fn push_keyed_sized(&mut self, key: K, view: T, height: Pt) {
         let index = self.len() as u32;
         self.push_sized(view, height);
         self.spans.push(Interval {
@@ -386,13 +403,13 @@ impl<T: Clone, K: Clone + Eq + Hash> ListSlice<T, K> {
         self.items.is_empty() && self.pending.is_empty()
     }
 
-    pub fn total_height(&self) -> f32 {
-        self.items.metrics().metric_at(ROW_PX) as f32
+    pub fn total_height(&self) -> Pt {
+        row_extent(self.items.metrics().metric_at(ROW_PX))
             + self
                 .pending
                 .iter()
                 .map(|element| element.height)
-                .sum::<f32>()
+                .sum::<Pt>()
     }
 }
 
@@ -423,17 +440,17 @@ pub struct ListView<T: Clone, K: Clone + Eq + Hash = ()> {
     /// `scroll_y`, pushed in via `View::scrolled` from the scroll's
     /// perform (docs/editor/viewport-preservation.md §3.1). Height mutations
     /// read it to anchor what the user was looking at.
-    viewport_top: f32,
+    viewport_top: Pt,
 
     /// The viewport's band height, from the same traversal report —
     /// what `page_index` steps by.
-    viewport_height: f32,
+    viewport_height: Pt,
 
     /// Where the anchored content sits AFTER a height mutation above
     /// the viewport — set by the mutation door, read by the settle
     /// pulse, cleared when the next Viewport report lands. Absolute,
     /// so repeated pulses converge instead of compounding.
-    settle_to: Option<f32>,
+    settle_to: Option<Pt>,
 
     /// An armed keyed reveal, independent of selection: `reveal_row`
     /// scrolls a row into view without touching what is selected.
@@ -453,7 +470,7 @@ pub struct ListView<T: Clone, K: Clone + Eq + Hash = ()> {
     /// Stall bookkeeping for the pending reveal / tail ask:
     /// (viewport top, target top, consecutive clocks there). Reset
     /// by movement of either, by arming, and by `Revealed`.
-    reveal_stall: Option<(f32, f32, u32)>,
+    reveal_stall: Option<(Pt, Pt, u32)>,
 
     animations: Vec<SpliceAnimation>,
 
@@ -488,9 +505,9 @@ pub enum ListCommand<C> {
     /// height; the retained copies refresh, and any pending
     /// correction is superseded — the scroll that moved the top
     /// knows better than the door did.
-    ViewportTop(f32, f32),
+    ViewportTop(Pt, Pt),
 
-    SetHeight(usize, f32),
+    SetHeight(usize, Pt),
 
     Animate(AnimationClock),
 
@@ -503,8 +520,8 @@ pub enum ListCommand<C> {
     /// never meet a fractional row top); past the grace the clock
     /// road goes quiet instead of ticking forever.
     RevealStalled {
-        top: f32,
-        target: f32,
+        top: Pt,
+        target: Pt,
     },
 }
 
@@ -547,11 +564,11 @@ pub enum Edge {
 /// is paid, instead of hiding it inside a constructor.
 pub type ListRope<T> = Rope<ListElement<T>, ListMeasure>;
 
-pub fn measured<T: Clone>(items: impl IntoIterator<Item = (T, f32)>) -> ListRope<T> {
+pub fn measured<T: Clone>(items: impl IntoIterator<Item = (T, Pt)>) -> ListRope<T> {
     Rope::from_iter(items.into_iter().map(|(view, height)| ListElement {
         view: Arc::new(view),
         height,
-        width: 0.0,
+        width: Pt(0.0),
     }))
 }
 
@@ -561,15 +578,15 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         Self::from_rope(Rope::from_iter([]))
     }
 
-    pub fn empty_at(width: f32) -> Self {
+    pub fn empty_at(width: Pt) -> Self {
         Self::from_rope_at(width, Rope::from_iter([]))
     }
 
     pub fn from_rope(items: ListRope<T>) -> Self {
-        Self::from_rope_at(f32::NAN, items)
+        Self::from_rope_at(Pt::NAN, items)
     }
 
-    pub(crate) fn from_rope_at(width: f32, items: ListRope<T>) -> Self {
+    pub(crate) fn from_rope_at(width: Pt, items: ListRope<T>) -> Self {
         Self {
             widths: row_widths(&items),
             items,
@@ -578,10 +595,10 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             matches: Intervals::new(),
             focused: None,
             separators: None,
-            laid_width: std::sync::atomic::AtomicU32::new(width.to_bits()),
+            laid_width: std::sync::atomic::AtomicU32::new(width.0.to_bits()),
             panned: std::sync::atomic::AtomicBool::new(false),
-            viewport_top: 0.0,
-            viewport_height: 0.0,
+            viewport_top: Pt(0.0),
+            viewport_height: Pt(0.0),
             settle_to: None,
             row_reveal: None,
             tail_reveal: false,
@@ -592,9 +609,9 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         }
     }
 
-    pub fn from_slice_at(width: f32, slice: ListSlice<T, K>) -> Self {
+    pub fn from_slice_at(width: Pt, slice: ListSlice<T, K>) -> Self {
         let mut list = Self::from_slice(slice);
-        list.laid_width = std::sync::atomic::AtomicU32::new(width.to_bits());
+        list.laid_width = std::sync::atomic::AtomicU32::new(width.0.to_bits());
         list
     }
 
@@ -672,7 +689,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     /// The row's measured height, straight from the rope — carriers
     /// re-splicing existing rows bring these along instead of
     /// re-measuring.
-    pub fn height_at(&self, index: usize) -> Option<f32> {
+    pub fn height_at(&self, index: usize) -> Option<Pt> {
         let mut cursor = self.items.cursor();
         cursor
             .seek_to_index(index as u32)
@@ -787,7 +804,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     /// against the new rows would re-aim the scroll at whatever row
     /// happens to share the old anchor's key.
     pub fn reset_viewport(&mut self) {
-        self.viewport_top = 0.0;
+        self.viewport_top = Pt(0.0);
         self.settle_to = None;
     }
 
@@ -815,13 +832,13 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
 
     /// TEST/PROBE: the retained viewport top (the last observation
     /// the scroller reported) — perf suites assert scroll landings.
-    pub fn probe_viewport_top(&self) -> f32 {
+    pub fn probe_viewport_top(&self) -> Pt {
         self.viewport_top
     }
 
     /// The retained viewport band height, from the same report — 0
     /// until the first traversal observes one.
-    pub fn probe_viewport_height(&self) -> f32 {
+    pub fn probe_viewport_height(&self) -> Pt {
         self.viewport_height
     }
 
@@ -918,7 +935,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             return None;
         }
         let extent = self.viewport_height;
-        if extent <= 0.0 {
+        if extent <= Pt(0.0) {
             return None;
         }
         let at = self.cursor_index().unwrap_or(0);
@@ -927,7 +944,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         let target = if direction >= 0 {
             top + extent
         } else {
-            (top - extent).max(0.0)
+            (top - extent).max(Pt(0.0))
         };
         let landed = self.index_at_y(target).unwrap_or(len - 1);
         if self.key_at(landed).is_some() {
@@ -988,13 +1005,13 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             .flatten()
     }
 
-    pub fn total_height(&self) -> f32 {
-        self.items.metrics().metric_at(ROW_PX) as f32
+    pub fn total_height(&self) -> Pt {
+        row_extent(self.items.metrics().metric_at(ROW_PX))
     }
 
     /// The intrinsic width of the widest row: one read of the root
     /// summary.
-    pub fn widest_row(&self) -> f32 {
+    pub fn widest_row(&self) -> Pt {
         self.widths.summary().0
     }
 
@@ -1006,26 +1023,28 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         Some(Size::new(width, height))
     }
 
-    pub fn laid_width(&self) -> f32 {
-        f32::from_bits(self.laid_width.load(std::sync::atomic::Ordering::Relaxed))
+    pub fn laid_width(&self) -> Pt {
+        Pt(f32::from_bits(
+            self.laid_width.load(std::sync::atomic::Ordering::Relaxed),
+        ))
     }
 
-    pub fn row_span(&self, index: usize) -> Option<(f32, f32)> {
+    pub fn row_span(&self, index: usize) -> Option<(Pt, Pt)> {
         let mut cursor = self.items.cursor();
         if !cursor.seek_to_index(index as u32) {
             return None;
         }
-        let top = cursor.position().metric_at(ROW_PX) as f32;
-        let height = cursor.element_metrics().metric_at(ROW_PX) as f32;
+        let top = row_extent(cursor.position().metric_at(ROW_PX));
+        let height = row_extent(cursor.element_metrics().metric_at(ROW_PX));
         Some((top, height))
     }
 
-    pub fn index_at_y(&self, y: f32) -> Option<usize> {
-        if self.items.is_empty() || y < 0.0 {
+    pub fn index_at_y(&self, y: Pt) -> Option<usize> {
+        if self.items.is_empty() || y < Pt(0.0) {
             return None;
         }
         let mut cursor = self.items.cursor();
-        if !cursor.seek(ROW_PX, y as u32, SeekMode::After) {
+        if !cursor.seek(ROW_PX, row_offset(y), SeekMode::After) {
             return None;
         }
         Some(cursor.index() as usize)
@@ -1034,7 +1053,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     pub fn splice(
         &mut self,
         range: std::ops::Range<usize>,
-        rows: impl IntoIterator<Item = (T, f32)>,
+        rows: impl IntoIterator<Item = (T, Pt)>,
     ) {
         self.splice_slice(range, measured_slice(rows));
     }
@@ -1046,7 +1065,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     pub fn splice_animated(
         &mut self,
         range: std::ops::Range<usize>,
-        rows: impl IntoIterator<Item = (T, f32)>,
+        rows: impl IntoIterator<Item = (T, Pt)>,
     ) {
         self.splice_slice_animated(range, measured_slice(rows));
     }
@@ -1057,11 +1076,11 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         let start = range.start.min(len);
         let old_extent = self.extent_of(start..range.end.clamp(start, len));
         let new_extent = slice.total_height();
-        if new_extent <= f32::EPSILON {
+        if new_extent <= Pt(f32::EPSILON) {
             return self.splice_impl(range, slice);
         }
         if new_extent <= old_extent {
-            let targets: Vec<f32> = slice.items.iter().map(|element| element.height).collect();
+            let targets: Vec<Pt> = slice.items.iter().map(|element| element.height).collect();
             let from_scale = (old_extent / new_extent).max(0.0);
             let mut scale = Animation::done(
                 from_scale,
@@ -1084,8 +1103,8 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
             return;
         }
 
-        let mut unrolled: Vec<f32> = Vec::new();
-        let mut extent = 0.0f32;
+        let mut unrolled: Vec<Pt> = Vec::new();
+        let mut extent = Pt::ZERO;
         for element in slice.items.iter() {
             if extent >= UNROLL_CAP_PX {
                 break;
@@ -1098,7 +1117,11 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         rezeroed.items =
             Rope::from_iter(rezeroed.items.iter().enumerate().map(|(index, element)| {
                 ListElement {
-                    height: if index < prefix { 0.0 } else { element.height },
+                    height: if index < prefix {
+                        Pt(0.0)
+                    } else {
+                        element.height
+                    },
                     ..element.clone()
                 }
             }));
@@ -1127,31 +1150,31 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     fn apply_unroll_frame(
         &mut self,
         start: usize,
-        targets: &[f32],
-        value: f32,
+        targets: &[Pt],
+        value: Pt,
         written: usize,
         settle: bool,
     ) -> usize {
-        let mut cum = 0.0f32;
+        let mut cum = Pt::ZERO;
         let mut crossed = 0usize;
         for target in targets {
-            if cum + target <= value {
-                cum += target;
+            if cum + *target <= value {
+                cum += *target;
                 crossed += 1;
             } else {
                 break;
             }
         }
         let from = written.min(crossed);
-        let mut frame: Vec<f32> = targets[from..crossed].to_vec();
+        let mut frame: Vec<Pt> = targets[from..crossed].to_vec();
         if !settle && crossed < targets.len() {
-            frame.push((value - cum).max(0.0));
+            frame.push((value - cum).max(Pt(0.0)));
         }
         if !frame.is_empty() {
             self.set_heights(start + from, frame.into_iter());
         }
         if settle {
-            let tail: Vec<f32> = targets[crossed..].to_vec();
+            let tail: Vec<Pt> = targets[crossed..].to_vec();
             if !tail.is_empty() {
                 self.set_heights(start + crossed, tail.into_iter());
             }
@@ -1159,26 +1182,26 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         crossed
     }
 
-    fn extent_of(&self, range: std::ops::Range<usize>) -> f32 {
+    fn extent_of(&self, range: std::ops::Range<usize>) -> Pt {
         if range.is_empty() || self.items.is_empty() {
-            return 0.0;
+            return Pt(0.0);
         }
         let mut cursor = self.items.cursor();
         if !cursor.seek_to_index(range.start as u32) {
-            return 0.0;
+            return Pt(0.0);
         }
-        let top = cursor.position().metric_at(ROW_PX) as f32;
+        let top = row_extent(cursor.position().metric_at(ROW_PX));
 
         let bottom = match range.end < self.items.len() {
             true if cursor.seek_to_index(range.end as u32) => {
-                cursor.position().metric_at(ROW_PX) as f32
+                row_extent(cursor.position().metric_at(ROW_PX))
             }
             _ => self.total_height(),
         };
         bottom - top
     }
 
-    fn set_heights(&mut self, start: usize, heights: impl ExactSizeIterator<Item = f32>) {
+    fn set_heights(&mut self, start: usize, heights: impl ExactSizeIterator<Item = Pt>) {
         if heights.len() == 0 || self.items.is_empty() {
             return;
         }
@@ -1224,7 +1247,7 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         }
         self.animations = kept;
         for animation in settled {
-            let targets: Vec<f32> = animation.targets().to_vec();
+            let targets: Vec<Pt> = animation.targets().to_vec();
             self.set_heights(animation.start, targets.into_iter());
         }
     }
@@ -1236,24 +1259,24 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
     /// The viewport anchor, captured BEFORE a height mutation: the
     /// keyed row under the reported viewport top, the offset into it
     /// and the top itself (docs/editor/viewport-preservation.md §3).
-    fn door_anchor(&self) -> Option<(K, f32, f32)> {
+    fn door_anchor(&self) -> Option<(K, Pt, Pt)> {
         let top = self.viewport_top;
-        if top <= 0.5 || self.items.is_empty() {
+        if top <= Pt(0.25) || self.items.is_empty() {
             return None;
         }
         let mut cursor = self.items.cursor();
-        if !cursor.seek(ROW_PX, top as u32, SeekMode::After) {
+        if !cursor.seek(ROW_PX, row_offset(top), SeekMode::After) {
             return None;
         }
         let key = self.key_at(cursor.index() as usize)?.clone();
-        let row_top = cursor.position().metric_at(ROW_PX) as f32;
+        let row_top = row_extent(cursor.position().metric_at(ROW_PX));
         Some((key, top - row_top, top))
     }
 
     /// Resolve the captured anchor against the mutated rope; if the
     /// anchored row moved, note where the viewport must re-aim. A
     /// deleted anchor row keeps plain pixels — the fallback.
-    fn door_resolve(&mut self, anchor: Option<(K, f32, f32)>) {
+    fn door_resolve(&mut self, anchor: Option<(K, Pt, Pt)>) {
         let Some((key, dy, was)) = anchor else {
             return;
         };
@@ -1264,8 +1287,8 @@ impl<T: Clone, K: Clone + Eq + Hash> ListView<T, K> {
         if !cursor.seek_to_index(interval.range.start) {
             return;
         }
-        let fresh = cursor.position().metric_at(ROW_PX) as f32 + dy;
-        if (fresh - was).abs() > 0.5 {
+        let fresh = row_extent(cursor.position().metric_at(ROW_PX)) + dy;
+        if (fresh - was).abs() > Pt(0.25) {
             self.settle_to = Some(fresh);
         }
     }
@@ -1713,7 +1736,7 @@ fn laid_row_size<T: View>(view: &T, store: &Store, ui: &UiCtx) -> Size {
         &arena,
         Constraints {
             min: Size::default(),
-            max: Size::new(f32::MAX, f32::MAX),
+            max: Size::new(Pt::MAX, Pt::MAX),
         },
     );
     let size = thunk.size();
@@ -1770,8 +1793,9 @@ where
                     |fx| Arc::make_mut(&mut element.view).perform(store, ui, command, fx),
                 );
 
-                let laid_width =
-                    f32::from_bits(self.laid_width.load(std::sync::atomic::Ordering::Relaxed));
+                let laid_width = Pt(f32::from_bits(
+                    self.laid_width.load(std::sync::atomic::Ordering::Relaxed),
+                ));
                 if laid_width.is_finite() {
                     let frame = Arena::default();
                     let live = crate::layout::Layout::layout(
@@ -1779,12 +1803,12 @@ where
                         &frame,
                         Constraints {
                             min: Size::default(),
-                            max: Size::new(laid_width, f32::MAX),
+                            max: Size::new(laid_width, Pt::MAX),
                         },
                     )
                     .size()
                     .height;
-                    if (live - element.height).abs() > 0.5 {
+                    if (live - element.height).abs() > Pt(0.25) {
                         element.height = live;
                     }
                 }
@@ -1827,8 +1851,8 @@ where
                             scale.advance(now);
                             let value = scale.value();
                             if scale.running() {
-                                let frame: Vec<f32> =
-                                    targets.iter().map(|target| target * value).collect();
+                                let frame: Vec<Pt> =
+                                    targets.iter().map(|target| *target * value).collect();
                                 self.set_heights(start, frame.into_iter());
                                 false
                             } else {
@@ -1876,15 +1900,16 @@ where
                 // reshapes it).
                 let own_correction = self
                     .settle_to
-                    .is_some_and(|target| (target - top).abs() < 1.0);
-                let resized =
-                    (height - self.viewport_height).abs() > 0.5 || self.viewport_height == 0.0;
+                    .is_some_and(|target| (target - top).abs() < Pt(0.5));
+                let resized = (height - self.viewport_height).abs() > Pt(0.25)
+                    || self.viewport_height == Pt(0.0);
                 // A report still AT the bottom edge is no escape
                 // either — a shrinking row clamps the scroller down
                 // a few pixels; the hand leaving the follow leaves
                 // the tail.
-                let at_tail = top + height >= self.items.metrics().metric_at(ROW_PX) as f32 - 2.0;
-                if top + 0.5 < self.viewport_top && !own_correction && !resized && !at_tail {
+                let at_tail =
+                    top + height >= row_extent(self.items.metrics().metric_at(ROW_PX)) - Pt(1.0);
+                if top + Pt(0.25) < self.viewport_top && !own_correction && !resized && !at_tail {
                     if self.tail_reveal && std::env::var_os("HIMARK_TRACE_REVEAL").is_some() {
                         eprintln!(
                             "[reveal] tail superseded: top {top} was {} height {height} settle {:?}",
@@ -1911,7 +1936,7 @@ where
             ListCommand::RevealStalled { top, target } => {
                 self.reveal_stall = Some(match self.reveal_stall {
                     Some((at, aim, clocks))
-                        if (at - top).abs() < 0.5 && (aim - target).abs() < 0.5 =>
+                        if (at - top).abs() < Pt(0.25) && (aim - target).abs() < Pt(0.25) =>
                     {
                         (at, aim, clocks.saturating_add(1))
                     }
@@ -2058,9 +2083,9 @@ where
             if !cursor.seek_to_index(index as u32) {
                 return None;
             }
-            let top = cursor.position().metric_at(ROW_PX) as f32;
-            let height = cursor.element_metrics().metric_at(ROW_PX) as f32;
-            Some(Rect::from_xywh(0.0, top, width.max(1.0), height))
+            let top = row_extent(cursor.position().metric_at(ROW_PX));
+            let height = row_extent(cursor.element_metrics().metric_at(ROW_PX));
+            Some(Rect::from_xywh(Pt(0.0), top, width.max(Pt(0.5)), height))
         };
         // The armed keyed reveal outranks the selection's: it is
         // explicit navigation. A key that left the list resolves
@@ -2068,7 +2093,7 @@ where
         // ask fills remaining silence: the bottom edge, resolved
         // against the LIVE total, riding Jump so the follow (and
         // a fresh view's first landing) never glides.
-        let total = list.items.metrics().metric_at(ROW_PX) as f32;
+        let total = row_extent(list.items.metrics().metric_at(ROW_PX));
         let (reveal, reveal_lost) = match &list.row_reveal {
             Some((key, placement)) => match rect_of(key) {
                 Some(rect) => {
@@ -2103,9 +2128,14 @@ where
         // very edge (the satisfaction check tolerates fractional
         // scroller landings), resolved against the LIVE total on
         // every realize.
-        let tail_ask = list
-            .tail_reveal
-            .then(|| Rect::from_xywh(0.0, (total - 2.0).max(0.0), width.max(1.0), 1.0));
+        let tail_ask = list.tail_reveal.then(|| {
+            Rect::from_xywh(
+                Pt(0.0),
+                (total - Pt(1.0)).max(Pt(0.0)),
+                width.max(Pt(0.5)),
+                Pt(0.5),
+            )
+        });
         crate::ThunkBox::new(
             arena,
             crate::thunk_ext::recording(
@@ -2128,14 +2158,14 @@ where
                     ui,
                     child_constraints: Constraints {
                         min: Size::default(),
-                        max: Size::new(width, f32::MAX),
+                        max: Size::new(width, Pt::MAX),
                     },
-                    size: Size::new(width, list.items.metrics().metric_at(ROW_PX) as f32),
+                    size: Size::new(width, row_extent(list.items.metrics().metric_at(ROW_PX))),
                     focused: list.focused,
                 },
                 move || {
                     list.laid_width
-                        .store(width.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                        .store(width.0.to_bits(), std::sync::atomic::Ordering::Relaxed);
                     list.panned
                         .store(panned, std::sync::atomic::Ordering::Relaxed);
                 },
@@ -2150,14 +2180,14 @@ struct ListWidget<'a, T: Clone, K: Clone + Eq + Hash> {
     selectable: bool,
     selection: Option<&'a SelectionState<K>>,
     matches: &'a Intervals<K, ()>,
-    settle_to: Option<f32>,
-    viewport_top: f32,
+    settle_to: Option<Pt>,
+    viewport_top: Pt,
 
     reveal: Option<(Rect, crate::event::Placement, crate::event::Motion)>,
     reveal_lost: bool,
     /// The follow mode's live bottom-edge strip, when armed.
     tail_ask: Option<Rect>,
-    reveal_stall: Option<(f32, f32, u32)>,
+    reveal_stall: Option<(Pt, Pt, u32)>,
     animations: &'a [SpliceAnimation],
     separators: Option<SeparatorStyle>,
     sticky: Option<StickyStyle>,
@@ -2174,9 +2204,9 @@ where
     K: Clone + Eq + Hash,
 {
     fn row_rect(&self, cursor: &Cursor<ListElement<T>, ListMeasure>) -> Rect {
-        let top = cursor.position().metric_at(ROW_PX) as f32;
-        let height = cursor.element_metrics().metric_at(ROW_PX) as f32;
-        Rect::from_xywh(0.0, top, self.size.width, height)
+        let top = row_extent(cursor.position().metric_at(ROW_PX));
+        let height = row_extent(cursor.element_metrics().metric_at(ROW_PX));
+        Rect::from_xywh(Pt(0.0), top, self.size.width, height)
     }
 
     /// The row's selection chrome, if any (none without a selection
@@ -2197,13 +2227,13 @@ where
         })
     }
 
-    fn cursor_at_y(&self, y: f32) -> Option<Cursor<ListElement<T>, ListMeasure>> {
+    fn cursor_at_y(&self, y: Pt) -> Option<Cursor<ListElement<T>, ListMeasure>> {
         if self.items.is_empty() {
             return None;
         }
         let mut cursor = self.items.cursor();
         cursor
-            .seek(ROW_PX, y.max(0.0) as u32, SeekMode::After)
+            .seek(ROW_PX, row_offset(y), SeekMode::After)
             .then_some(cursor)
     }
 
@@ -2235,7 +2265,7 @@ where
     /// so nothing plants and the handoff is seamless.
     fn sticky_chain(&self, viewport: Rect) -> Vec<StickyLine<T>> {
         let mut lines: Vec<StickyLine<T>> = Vec::new();
-        let mut consumed = 0.0f32;
+        let mut consumed = Pt::ZERO;
         while lines.len() < MAX_STICKY {
             let probe_y = viewport.top + consumed;
             if probe_y >= viewport.bottom {
@@ -2272,9 +2302,9 @@ where
             if !row.seek_to_index(span.start) {
                 break;
             }
-            let top = row.position().metric_at(ROW_PX) as f32;
-            let height = row.element_metrics().metric_at(ROW_PX) as f32;
-            if top >= probe_y || height <= 0.0 {
+            let top = row_extent(row.position().metric_at(ROW_PX));
+            let height = row_extent(row.element_metrics().metric_at(ROW_PX));
+            if top >= probe_y || height <= Pt(0.0) {
                 break;
             }
             lines.push(StickyLine {
@@ -2291,7 +2321,7 @@ where
 struct StickyLine<T> {
     index: usize,
     view: Arc<T>,
-    height: f32,
+    height: Pt,
 }
 
 /// The planted band: an overlay over the scrolled list re-realizing
@@ -2307,13 +2337,13 @@ struct StickyLines<'a, T: Clone> {
     child_constraints: Constraints,
 
     /// Where the list's content starts inside the pane-wide band.
-    content_left: f32,
+    content_left: Pt,
     size: Size,
 }
 
 impl<'a, T: Clone> StickyLines<'a, T> {
-    fn line_at(&self, y: f32) -> Option<(&StickyLine<T>, f32)> {
-        let mut top = 0.0;
+    fn line_at(&self, y: Pt) -> Option<(&StickyLine<T>, Pt)> {
+        let mut top = Pt::ZERO;
         for line in &self.rows {
             if y < top + line.height {
                 return Some((line, top));
@@ -2343,9 +2373,9 @@ where
             |line: &StickyLine<T>, event: &Event<'_>| -> EventResult<ListCommand<T::Command>> {
                 let index = line.index;
                 let child_viewport = Rect::from_xywh(
-                    0.0,
-                    0.0,
-                    self.child_constraints.max.width.max(1.0),
+                    Pt(0.0),
+                    Pt(0.0),
+                    self.child_constraints.max.width.max(Pt(0.5)),
                     line.height,
                 );
                 crate::layout::Layout::layout(
@@ -2359,28 +2389,40 @@ where
                 .map(move |command| ListCommand::Child(index, command))
             };
         match event {
-            Event::Paint { canvas, .. } => {
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => {
                 let bounds = Rect::from_size(self.size);
                 let mut paint = Paint::default();
                 paint.set_anti_alias(false);
                 paint.set_color(self.style.background);
-                canvas.draw_rect(bounds, &paint);
+                canvas.draw_rect(grid.rect(bounds), &paint);
 
                 let mut merged: EventResult<ListCommand<T::Command>> = EventResult::Ignored;
-                let mut top = 0.0;
+                let mut top = Pt::ZERO;
                 for line in &self.rows {
+                    let line_grid = grid.translated(self.content_left, top);
                     canvas.save();
-                    canvas.translate(self.content_left, top);
+                    canvas.translate(grid.x(self.content_left), grid.y(top));
                     canvas.clip_rect(
-                        Rect::from_xywh(
-                            0.0,
-                            0.0,
-                            (bounds.width() - self.content_left).max(0.0),
+                        line_grid.rect(Rect::from_xywh(
+                            Pt(0.0),
+                            Pt(0.0),
+                            (bounds.width() - self.content_left).max(Pt(0.0)),
                             line.height,
-                        ),
+                        )),
                         false,
                     );
-                    let result = route(line, event);
+                    let result = route(
+                        line,
+                        &Event::Paint {
+                            canvas: *canvas,
+                            grid: line_grid,
+                            focused: *focused,
+                        },
+                    );
                     merged = std::mem::replace(&mut merged, EventResult::Ignored).merge(result);
                     canvas.restore();
                     top += line.height;
@@ -2388,12 +2430,12 @@ where
 
                 paint.set_color(self.style.divider);
                 canvas.draw_rect(
-                    Rect::from_xywh(
-                        0.0,
+                    grid.rect(Rect::from_xywh(
+                        Pt(0.0),
                         bounds.bottom - self.style.divider_width,
                         bounds.width(),
                         self.style.divider_width,
-                    ),
+                    )),
                     &paint,
                 );
                 merged
@@ -2471,7 +2513,9 @@ where
                 Some(backdrop) => rows.place(
                     rect.left,
                     rect.top,
-                    thunk.paint_below(move |_, canvas, rect| backdrop.paint(canvas, rect)),
+                    thunk.paint_below(move |_, canvas, grid, rect| {
+                        backdrop.paint(canvas, grid, rect)
+                    }),
                 ),
                 None => rows.place(rect.left, rect.top, thunk),
             }
@@ -2489,14 +2533,14 @@ where
                     rect.left + style.inset,
                     rect.top - style.thickness * 0.5,
                     crate::leaf::leaf::<ListCommand<T::Command>>(
-                        (rect.width() - style.inset * 2.0).max(0.0),
+                        (rect.width() - style.inset * 2.0).max(Pt(0.0)),
                         style.thickness,
                     )
-                    .paint_instead(move |_, canvas, rect| {
+                    .paint_instead(move |_, canvas, grid, rect| {
                         let mut paint = Paint::default();
                         paint.set_anti_alias(true);
                         paint.set_color(style.color);
-                        canvas.draw_rect(rect, &paint);
+                        canvas.draw_rect(grid.rect(rect), &paint);
                     }),
                 );
             }
@@ -2524,48 +2568,47 @@ struct Backdrop {
 }
 
 impl Backdrop {
-    fn paint(&self, canvas: &gfx::Canvas<'_>, rect: Rect) {
+    fn paint(&self, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let style = self.style;
+        let radius = grid.length(style.radius);
         if self.matched {
             let fill = style.fill;
             let mut paint = Paint::default();
             paint.set_color(Color::from_argb(fill.a() / 3, fill.r(), fill.g(), fill.b()));
-            canvas.draw_rect(rect, &paint);
+            canvas.draw_rect(grid.rect(rect), &paint);
         }
         if self.covered {
-            let rect = Rect::new(
+            let well = Rect::new(
                 rect.left + style.inset_x,
                 rect.top,
                 rect.right - style.inset_x,
                 rect.bottom,
             );
+            let rect = grid.rect(well);
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(style.fill);
-            canvas.draw_round_rect(rect, style.radius, style.radius, &paint);
+            canvas.draw_round_rect(rect, radius, radius, &paint);
             if style.border != Color::TRANSPARENT {
                 let mut stroke = Paint::default();
                 stroke.set_anti_alias(true);
                 stroke.set_style(gfx::PaintStyle::Stroke);
-                stroke.set_stroke_width(1.0);
+                let hairline = grid.length(Pt(0.5));
+                let half = hairline * 0.5;
+                stroke.set_stroke_width(hairline);
                 stroke.set_color(style.border);
-                canvas.draw_round_rect(
-                    rect.with_inset((0.5, 0.5)),
-                    style.radius,
-                    style.radius,
-                    &stroke,
-                );
+                canvas.draw_round_rect(rect.with_inset((half, half)), radius, radius, &stroke);
             }
-            if style.accent_width > 0.0 {
+            if style.accent_width > Pt(0.0) {
                 let mut accent = Paint::default();
                 accent.set_color(style.accent);
                 canvas.draw_rect(
-                    Rect::from_xywh(
-                        rect.left,
-                        rect.top + style.accent_inset,
+                    grid.rect(Rect::from_xywh(
+                        well.left,
+                        well.top + style.accent_inset,
                         style.accent_width,
-                        (rect.height() - style.accent_inset * 2.0).max(0.0),
-                    ),
+                        (well.height() - style.accent_inset * 2.0).max(Pt(0.0)),
+                    )),
                     &accent,
                 );
             }
@@ -2578,8 +2621,8 @@ impl Backdrop {
 struct VisibleRow {
     index: usize,
     rect: Rect,
-    height: f32,
-    live: f32,
+    height: Pt,
+    live: Pt,
 }
 
 struct RealizedList<'a, T: View + Clone, K: Clone + Eq + Hash> {
@@ -2605,14 +2648,14 @@ where
         viewport: Rect,
     ) -> Option<crate::overlay::Overlay<'a, ListCommand<T::Command>>> {
         let style = self.list.sticky?;
-        if viewport.top <= 0.0 || viewport.height() <= 0.0 {
+        if viewport.top <= Pt(0.0) || viewport.height() <= Pt(0.0) {
             return None;
         }
         let rows = self.list.sticky_chain(viewport);
         if rows.is_empty() {
             return None;
         }
-        let height: f32 = rows.iter().map(|line| line.height).sum();
+        let height: Pt = rows.iter().map(|line| line.height).sum();
         let width = self.list.size.width;
         let store = self.list.store;
         let ui = self.list.ui;
@@ -2621,7 +2664,7 @@ where
         Some(crate::overlay::Overlay {
             host: STICKY_HOST,
             attachment: crate::overlay::Attachment::Cover,
-            anchor: Rect::from_xywh(0.0, viewport.top, width.max(1.0), height),
+            anchor: Rect::from_xywh(Pt(0.0), viewport.top, width.max(Pt(0.5)), height),
             content: Box::new(move |host_size: Size, anchor: Rect| {
                 let widget = StickyLines {
                     rows,
@@ -2629,11 +2672,11 @@ where
                     store,
                     ui,
                     child_constraints,
-                    content_left: anchor.left.max(0.0),
-                    size: Size::new(host_size.width.max(1.0), height),
+                    content_left: anchor.left.max(Pt(0.0)),
+                    size: Size::new(host_size.width.max(Pt(0.5)), height),
                 };
                 vec![(
-                    gfx::Point::new(0.0, anchor.top),
+                    gfx::Point::new(Pt(0.0), anchor.top),
                     crate::ThunkBox::new(arena, crate::eager(widget)),
                 )]
             }),
@@ -2655,7 +2698,7 @@ where
             let animating = list.animations.iter().any(|animation| {
                 (animation.start..animation.start + animation.len()).contains(&row.index)
             });
-            if !animating && (row.live - row.height).abs() > 0.5 {
+            if !animating && (row.live - row.height).abs() > Pt(0.25) {
                 // The BELT, not the mechanism: heights are supposed to
                 // land as data through the command road (a build's
                 // landing, a placed cell, the editor repair). A report
@@ -2683,8 +2726,8 @@ where
         // exact road; a pending correction keeps the belt exact too,
         // so the landed correction is what clears it.
         let slack = match list.settle_to {
-            Some(_) => 0.5,
-            None => (viewport.height() * 0.5).max(1.0),
+            Some(_) => Pt(0.25),
+            None => (viewport.height() * 0.5).max(Pt(0.5)),
         };
         if (viewport.top - list.viewport_top).abs() > slack {
             merged = std::mem::replace(&mut merged, EventResult::Ignored).merge(
@@ -2712,7 +2755,7 @@ where
             // any pending correction (the move supersedes the door),
             // so no reveal rides this round; the next round, if any,
             // speaks from fresh state.
-            if (viewport.top - list.viewport_top).abs() > 0.5 {
+            if (viewport.top - list.viewport_top).abs() > Pt(0.25) {
                 let mine =
                     EventResult::command(ListCommand::ViewportTop(viewport.top, viewport.height()));
                 merged = std::mem::replace(&mut merged, EventResult::Ignored).merge(mine);
@@ -2732,7 +2775,7 @@ where
             ) {
                 if let Some(fresh) = list.settle_to {
                     let mine = EventResult::reveal(crate::event::Reveal::top_left_at(
-                        Rect::from_xywh(0.0, fresh, list.size.width, viewport.height()),
+                        Rect::from_xywh(Pt(0.0), fresh, list.size.width, viewport.height()),
                     ));
                     merged = std::mem::replace(&mut merged, EventResult::Ignored).merge(mine);
                 }
@@ -2762,14 +2805,14 @@ where
             // scroller's grid may never meet a fractional row top),
             // and without this gate the pending ask ticks the
             // animation clock forever — the iOS idle-burn bug.
-            let stalled_at = |target: f32| {
+            let stalled_at = |target: Pt| {
                 list.reveal_stall.is_some_and(|(at, aim, clocks)| {
-                    (at - viewport.top).abs() < 0.5
-                        && (aim - target).abs() < 0.5
+                    (at - viewport.top).abs() < Pt(0.25)
+                        && (aim - target).abs() < Pt(0.25)
                         && clocks >= REVEAL_GRACE_CLOCKS
                 })
             };
-            let stall_tally = |target: f32| {
+            let stall_tally = |target: Pt| {
                 EventResult::command(ListCommand::RevealStalled {
                     top: viewport.top,
                     target,
@@ -2805,8 +2848,8 @@ where
                         // forever.
                         let best = rect
                             .top
-                            .min((list.size.height - viewport.height()).max(0.0));
-                        match (viewport.top - best).abs() < 0.5 || stalled_at(best) {
+                            .min((list.size.height - viewport.height()).max(Pt(0.0)));
+                        match (viewport.top - best).abs() < Pt(0.25) || stalled_at(best) {
                             true => EventResult::command(ListCommand::Revealed),
                             false => EventResult::reveal(crate::event::Reveal::top_left_at(rect))
                                 .merge(stall_tally(best)),
@@ -2830,7 +2873,7 @@ where
                 // chat). A live viewport above the last report rides
                 // the same supersede door the report rides, with the
                 // same escapes (own correction, resize, still-at-tail).
-                if viewport.top + 0.5 < list.viewport_top {
+                if viewport.top + Pt(0.25) < list.viewport_top {
                     let mine = EventResult::command(ListCommand::ViewportTop(
                         viewport.top,
                         viewport.height(),

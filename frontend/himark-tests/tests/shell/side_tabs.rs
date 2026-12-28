@@ -56,7 +56,7 @@ fn register_tabs(app: &mut Himark) {
             label,
             order: order as f32,
             side: ::workbench::toolbar::ToolbarSide::Right,
-            glyph: Arc::new(|_canvas, _rect, _color| {}),
+            glyph: Arc::new(|_canvas, _grid, _rect, _color| {}),
         });
     }
 }
@@ -220,7 +220,7 @@ fn dump_files_tab_screenshot() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     register_tabs(&mut app);
     assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
         window,
@@ -243,7 +243,7 @@ fn dump_files_tab_filtering_screenshot() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     register_tabs(&mut app);
     assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
         window,
@@ -408,7 +408,7 @@ fn dump_find_tab_screenshot() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     register_tabs(&mut app);
     assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
         window,

@@ -12,6 +12,8 @@
 
 use std::sync::Arc;
 
+use gfx::Pt;
+
 use imba::arena::Arena;
 use imba::constraints::Constraints;
 use imba::dyn_view::DynCommand;
@@ -64,8 +66,8 @@ impl BridgeView for PanelMount {
         let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
-            0.0,
-            0.0,
+            Pt::ZERO,
+            Pt::ZERO,
             content
                 // No window impersonation: WINDOW overlays BUBBLE
                 // to the frame root, the bridge records them, the
@@ -137,8 +139,8 @@ where
         let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
-            0.0,
-            0.0,
+            Pt::ZERO,
+            Pt::ZERO,
             content
                 // No window impersonation: WINDOW overlays BUBBLE
                 // to the frame root, the bridge records them, the
@@ -331,7 +333,7 @@ impl BridgeView for OverlayMount {
             // The parent unmounted under the popover — stand
             // empty; the shell closes on the next epoch.
             *self.content.lock().unwrap() = None;
-            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(1.0, 1.0));
+            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(Pt(0.5), Pt(0.5)));
         };
         let inner = parent.layout(arena, store, ui, constraints);
         let host_size = inner.size();
@@ -342,7 +344,7 @@ impl BridgeView for OverlayMount {
             .unwrap_or_else(|| gfx::Rect::from_size(host_size));
         let mut stacked = {
             let mut base = imba::container::Container::new(arena, host_size);
-            base.place(0.0, 0.0, inner);
+            base.place(Pt::ZERO, Pt::ZERO, inner);
             base.realize_into(band)
         };
         // The stable identity pick: the nth overlay OF THIS HOST,
@@ -355,7 +357,7 @@ impl BridgeView for OverlayMount {
             // The overlay left between frames — the shell's next
             // reconciliation closes this popover; stand empty.
             *self.content.lock().unwrap() = None;
-            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(1.0, 1.0));
+            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(Pt(0.5), Pt(0.5)));
         };
         let placed = overlay.content.layout(arena, host_size, overlay.anchor);
         // EVERY piece stays, at its TRUE position — including the
@@ -369,8 +371,8 @@ impl BridgeView for OverlayMount {
         let mut content: Option<gfx::Rect> = None;
         for (point, thunk) in &placed {
             let size = thunk.size();
-            let host_covering =
-                size.width >= host_size.width - 0.5 && size.height >= host_size.height - 0.5;
+            let host_covering = size.width >= host_size.width - Pt(0.25)
+                && size.height >= host_size.height - Pt(0.25);
             if !host_covering {
                 let rect = gfx::Rect::from_xywh(point.x, point.y, size.width, size.height);
                 content = Some(match content {
@@ -381,7 +383,7 @@ impl BridgeView for OverlayMount {
         }
         *self.content.lock().unwrap() = content;
         if content.is_none() {
-            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(1.0, 1.0));
+            return imba::ThunkBox::new(arena, imba::leaf::leaf::<AppCommand>(Pt(0.5), Pt(0.5)));
         }
         let mut full = imba::container::container(arena, host_size);
         for (point, thunk) in placed {
@@ -427,8 +429,8 @@ impl BridgeView for DynModalMount {
         let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
-            0.0,
-            0.0,
+            Pt::ZERO,
+            Pt::ZERO,
             content
                 // No window impersonation: WINDOW overlays BUBBLE
                 // to the frame root, the bridge records them, the
@@ -719,8 +721,8 @@ impl BridgeView for EditorMount {
         let size = content.size();
         let mut container = imba::container::container(arena, size);
         container.place(
-            0.0,
-            0.0,
+            Pt::ZERO,
+            Pt::ZERO,
             content
                 // No window impersonation: WINDOW overlays BUBBLE
                 // to the frame root, the bridge records them, the
@@ -754,7 +756,7 @@ impl BridgeView for EditorMount {
 /// The width a mounted editor wraps at before its host measures it
 /// — the same theme-derived fallback a workbench pane uses, read
 /// from the window chrome part (a THEME fact, no window needed).
-pub fn fallback_editor_width(store: &imba::store::Store) -> f32 {
+pub fn fallback_editor_width(store: &imba::store::Store) -> Pt {
     let theme = ::editor::env::Themes::of(store);
     let window = theme.part(::editor::theme::WindowChrome::KEY);
     let gutter = theme.part(::editor::theme::EditorGutterChrome::KEY).width;

@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 use crate::{
     arena::Arena,
@@ -16,7 +16,7 @@ pub struct Leaf<'a, Command> {
     _marker: PhantomData<(&'a (), fn() -> Command)>,
 }
 
-pub fn leaf<'a, Command>(width: f32, height: f32) -> crate::Eager<Leaf<'a, Command>> {
+pub fn leaf<'a, Command>(width: Pt, height: Pt) -> crate::Eager<Leaf<'a, Command>> {
     crate::Eager(Leaf {
         size: Size::new(width, height),
         _marker: PhantomData,

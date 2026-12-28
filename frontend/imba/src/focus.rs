@@ -5,6 +5,7 @@ use crate::clipboard::ClipboardClient;
 use crate::event::{EventResult, Key, Modifiers};
 use crate::ime::ImeClient;
 use crate::PresentableCommand;
+use gfx::Pt;
 
 pub type KeyHandler<'w, Command> = Box<dyn FnMut(Key, Modifiers) -> EventResult<Command> + 'w>;
 pub type TextHandler<'w, Command> = Box<dyn FnMut(&str) -> EventResult<Command> + 'w>;
@@ -226,7 +227,7 @@ impl<Command> Default for LayoutData<'_, Command> {
 }
 
 impl<'w, Command> LayoutData<'w, Command> {
-    pub fn translated(mut self, dx: f32, dy: f32) -> Self {
+    pub fn translated(mut self, dx: Pt, dy: Pt) -> Self {
         if let Some(seat) = &mut self.ime {
             seat.origin.x += dx;
             seat.origin.y += dy;

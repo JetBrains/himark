@@ -103,7 +103,7 @@ fn landed_files(
 /// list measures a row once, width-blind, so a row's height must not
 /// hang on the width it is later laid at (a narrower drag ellipsizes
 /// each line instead).
-fn broken(style: &TextStyle, text: &str, measure: f32) -> Vec<String> {
+fn broken(style: &TextStyle, text: &str, measure: gfx::Pt) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -275,7 +275,7 @@ impl DockRow {
         let trail_inset = hikit::ui::RowStyle::drawer(store, ui).trail_inset;
         self.row.display(arena, store, ui).pad_insets(Insets {
             left: wanted - framed,
-            right: (window.side_trailing - trail_inset).max(0.0),
+            right: (window.side_trailing - trail_inset).max(gfx::Pt::ZERO),
             ..Insets::default()
         })
     }
@@ -339,22 +339,35 @@ fn within(key: &ResourceLocation, commit: &ResourceLocation) -> bool {
 }
 
 impl<'a> Rail<'a> {
-    /// The rows the clip shows, as (index, top, height, key).
+    /// The rows the clip shows, as (index, top, height, key). The
+    /// clip is in pixels, so the rows' edges are compared on the
+    /// pixel grid: the first row whose bottom reaches the clip's top,
+    /// through the last whose top stands above its bottom.
     fn visible(
         list: &'a imba::list::ListView<crate::changes_view::HistoryRow, ResourceLocation>,
         canvas: &gfx::Canvas<'_>,
+        grid: gfx::Grid,
         rect: gfx::Rect,
-    ) -> Vec<(usize, f32, f32, ResourceLocation)> {
+    ) -> Vec<(usize, gfx::Pt, gfx::Pt, ResourceLocation)> {
         let Some(clip) = canvas.local_clip_bounds() else {
             return Vec::new();
         };
-        let mut index = list.index_at_y((clip.top - rect.top).max(0.0)).unwrap_or(0);
+        let (mut index, mut end) = (0, list.len());
+        while index < end {
+            let middle = index + (end - index) / 2;
+            match list.row_span(middle) {
+                Some((top, height)) if grid.y(rect.top + top + height) <= clip.top => {
+                    index = middle + 1
+                }
+                _ => end = middle,
+            }
+        }
         let mut rows = Vec::new();
         while index < list.len() {
             let Some((top, height)) = list.row_span(index) else {
                 break;
             };
-            if rect.top + top > clip.bottom {
+            if grid.y(rect.top + top) > clip.bottom {
                 break;
             }
             if let Some(key) = list.key_at(index) {
@@ -368,7 +381,7 @@ impl<'a> Rail<'a> {
     /// The commit the cursor rests in, if any.
     fn here(
         list: &imba::list::ListView<crate::changes_view::HistoryRow, ResourceLocation>,
-        rows: &[(usize, f32, f32, ResourceLocation)],
+        rows: &[(usize, gfx::Pt, gfx::Pt, ResourceLocation)],
     ) -> Option<ResourceLocation> {
         let cursor = list.cursor()?;
         rows.iter()
@@ -390,21 +403,25 @@ impl<'a> Rail<'a> {
         } = self;
         let below = chrome.clone();
         let below_ink = ink.clone();
-        rows.paint_below(move |_arena, canvas, rect| {
-            let rows = Self::visible(list, canvas, rect);
+        rows.paint_below(move |_arena, canvas, grid, rect| {
+            let rows = Self::visible(list, canvas, grid, rect);
             let here = Self::here(list, &rows);
             let mut paint = gfx::Paint::default();
             paint.set_color(below_ink.rule_strong.0);
+            // The rail's left edge stands on its own pixel line; its
+            // thickness is a stroke width, never lost to rounding.
+            let rail_left = grid.x(rect.left + below.rail_x);
+            let rail_width = grid.length(below.rail_width);
             for (_, top, height, key) in &rows {
                 if *key.kind() == ResourceType::new(GRAPH_KIND) {
                     continue;
                 }
                 canvas.draw_rect(
-                    gfx::Rect::from_xywh(
-                        rect.left + below.rail_x,
-                        rect.top + top,
-                        below.rail_width,
-                        *height,
+                    gfx::Rect::new(
+                        rail_left,
+                        grid.y(rect.top + *top),
+                        rail_left + rail_width,
+                        grid.y(rect.top + *top + *height),
                     ),
                     &paint,
                 );
@@ -412,7 +429,7 @@ impl<'a> Rail<'a> {
             // The here-commit's block — its title row through the
             // last row hanging under it — washes across the rail.
             let Some(here) = here else { return };
-            let block: Vec<&(usize, f32, f32, ResourceLocation)> = rows
+            let block: Vec<&(usize, gfx::Pt, gfx::Pt, ResourceLocation)> = rows
                 .iter()
                 .skip_while(|(_, _, _, key)| *key != here)
                 .take_while(|(_, _, _, key)| within(key, &here))
@@ -420,29 +437,31 @@ impl<'a> Rail<'a> {
             if let (Some(first), Some(last)) = (block.first(), block.last()) {
                 paint.set_color(below_ink.here.0);
                 canvas.draw_rect(
-                    gfx::Rect::from_ltrb(
+                    grid.rect(gfx::Rect::from_ltrb(
                         rect.left,
                         rect.top + first.1,
                         rect.right,
                         rect.top + last.1 + last.2,
-                    ),
+                    )),
                     &paint,
                 );
             }
         })
-        .paint_above(move |_arena, canvas, rect| {
-            let rows = Self::visible(list, canvas, rect);
+        .paint_above(move |_arena, canvas, grid, rect| {
+            let rows = Self::visible(list, canvas, grid, rect);
             let here = Self::here(list, &rows);
             let mut paint = gfx::Paint::default();
             paint.set_anti_alias(true);
-            let radius = (chrome.node_size - chrome.node_stroke) * 0.5;
+            let radius = grid.length((chrome.node_size - chrome.node_stroke) * 0.5);
+            // A node centres on the rail as the rail was painted.
+            let center_x = grid.x(rect.left + chrome.rail_x) + grid.length(chrome.rail_width) * 0.5;
             for (_, top, _, key) in &rows {
                 if *key.kind() != ResourceType::new(COMMIT_KIND) {
                     continue;
                 }
-                let center = (
-                    rect.left + chrome.rail_x + chrome.rail_width * 0.5,
-                    rect.top + top + chrome.node_top + chrome.node_size * 0.5,
+                let center = gfx::Point::new(
+                    center_x,
+                    grid.y(rect.top + *top + chrome.node_top + chrome.node_size * 0.5),
                 );
                 let (fill, ring) = match (Some(key) == here.as_ref(), newest.contains(key)) {
                     (true, _) => (ink.live.0, ink.live.0),
@@ -451,11 +470,11 @@ impl<'a> Rail<'a> {
                 };
                 paint.set_style(gfx::paint::Style::Fill);
                 paint.set_color(fill);
-                canvas.draw_circle(center.into(), radius, &paint);
+                canvas.draw_circle(center, radius, &paint);
                 paint.set_style(gfx::paint::Style::Stroke);
-                paint.set_stroke_width(chrome.node_stroke);
+                paint.set_stroke_width(grid.length(chrome.node_stroke));
                 paint.set_color(ring);
-                canvas.draw_circle(center.into(), radius, &paint);
+                canvas.draw_circle(center, radius, &paint);
             }
         })
     }

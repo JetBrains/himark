@@ -11,7 +11,7 @@
 //! until they adopt the band. Call sites map the presses onto their
 //! own command type.
 
-use gfx::{Paint, Rect, Size};
+use gfx::{Paint, Pt, Rect, Size};
 use imba::{
     arena::Arena,
     event::{Event, EventResult},
@@ -49,11 +49,11 @@ pub struct DiffHeaderSpec {
     /// Title typography — the canvas passes its H1, the chat its cell
     /// title. The trail and the glyphs size from the chat chrome in
     /// both, so the affordances match across the app.
-    pub title_size: f32,
+    pub title_size: Pt,
     pub bold: bool,
     pub title_color: Option<gfx::Color>,
     /// The text baseline, from the band's top.
-    pub baseline: f32,
+    pub baseline: Pt,
 }
 
 pub struct DiffHeaderFace {
@@ -64,10 +64,10 @@ pub struct DiffHeaderFace {
     added: Option<i64>,
     removed: Option<i64>,
 
-    band: f32,
-    width: f32,
-    inset: f32,
-    baseline: f32,
+    band: Pt,
+    width: Pt,
+    inset: Pt,
+    baseline: Pt,
 
     title_font: gfx::Font,
     title_color: gfx::Color,
@@ -83,7 +83,7 @@ pub struct DiffHeaderFace {
 }
 
 impl DiffHeaderFace {
-    pub fn new(store: &Store, ui: &UiCtx, spec: DiffHeaderSpec, band: f32, width: f32) -> Self {
+    pub fn new(store: &Store, ui: &UiCtx, spec: DiffHeaderSpec, band: Pt, width: Pt) -> Self {
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
         let mut title_font = hikit::fonts::ui_text_font(ui, spec.title_size);
@@ -99,7 +99,7 @@ impl DiffHeaderFace {
         let mut buttons = Vec::new();
         let mut right = width - inset;
         for press in spec.buttons {
-            buttons.push((press, Rect::from_xywh(right - zone, 0.0, zone, band)));
+            buttons.push((press, Rect::from_xywh(right - zone, Pt(0.0), zone, band)));
             right -= zone;
         }
 
@@ -126,7 +126,7 @@ impl DiffHeaderFace {
             affordance_color: chrome.loader_color.0,
             chevron: spec.chevron.map(|collapsed| {
                 (
-                    Rect::from_xywh(0.0, 0.0, inset + chrome.title_size, band),
+                    Rect::from_xywh(Pt(0.0), Pt(0.0), inset + chrome.title_size, band),
                     collapsed,
                 )
             }),
@@ -142,7 +142,7 @@ impl DiffHeaderFace {
         DiffHeaderWidget { face: self, map }
     }
 
-    fn press_at(&self, x: f32) -> Option<DiffHeaderPress> {
+    fn press_at(&self, x: Pt) -> Option<DiffHeaderPress> {
         if let Some((zone, _)) = &self.chevron {
             if zone.right > x {
                 return Some(DiffHeaderPress::ToggleCollapse);
@@ -158,17 +158,18 @@ impl DiffHeaderFace {
 
     /// Where the trail (and the title's left clamp) starts: after the
     /// chevron when one stands, at the inset otherwise.
-    fn lead(&self) -> f32 {
+    fn lead(&self) -> Pt {
         match &self.chevron {
             Some((zone, _)) => zone.right,
             None => self.inset,
         }
     }
 
-    fn paint(&self, canvas: &gfx::Canvas<'_>, rect: Rect) {
+    fn paint(&self, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         let baseline = rect.top + self.baseline;
+        let at = |x: Pt, y: Pt| grid.point(gfx::Point::new(x, y));
 
         // The chevron: right-pointing when collapsed, down when open.
         if let Some((zone, collapsed)) = &self.chevron {
@@ -178,18 +179,18 @@ impl DiffHeaderFace {
                 baseline - glyph * 0.6,
             );
             paint.set_style(gfx::paint::Style::Stroke);
-            paint.set_stroke_width((glyph * 0.22).max(1.0));
+            paint.set_stroke_width(grid.length((glyph * 0.22).max(Pt(0.5))));
             paint.set_stroke_cap(gfx::paint::Cap::Round);
             paint.set_color(self.affordance_color);
             let mut path = gfx::PathBuilder::new();
             if *collapsed {
-                path.move_to((center.0 - glyph * 0.25, center.1 - glyph * 0.5));
-                path.line_to((center.0 + glyph * 0.35, center.1));
-                path.line_to((center.0 - glyph * 0.25, center.1 + glyph * 0.5));
+                path.move_to(at(center.0 - glyph * 0.25, center.1 - glyph * 0.5));
+                path.line_to(at(center.0 + glyph * 0.35, center.1));
+                path.line_to(at(center.0 - glyph * 0.25, center.1 + glyph * 0.5));
             } else {
-                path.move_to((center.0 - glyph * 0.5, center.1 - glyph * 0.25));
-                path.line_to((center.0, center.1 + glyph * 0.35));
-                path.line_to((center.0 + glyph * 0.5, center.1 - glyph * 0.25));
+                path.move_to(at(center.0 - glyph * 0.5, center.1 - glyph * 0.25));
+                path.line_to(at(center.0, center.1 + glyph * 0.35));
+                path.line_to(at(center.0 + glyph * 0.5, center.1 - glyph * 0.25));
             }
             canvas.draw_path(&path.detach(), &paint);
             paint.set_style(gfx::paint::Style::Fill);
@@ -204,7 +205,12 @@ impl DiffHeaderFace {
             .unwrap_or(self.width - self.inset);
         canvas.save();
         canvas.clip_rect(
-            Rect::new(rect.left, rect.top, rect.left + buttons_left, rect.bottom),
+            grid.rect(Rect::new(
+                rect.left,
+                rect.top,
+                rect.left + buttons_left,
+                rect.bottom,
+            )),
             false,
         );
 
@@ -213,20 +219,22 @@ impl DiffHeaderFace {
         if !self.prefix.is_empty() {
             x += self.shaper.draw(
                 canvas,
+                grid,
                 &self.trail_font,
                 &self.prefix,
                 self.affordance_color,
-                0.0,
+                Pt::ZERO,
                 x,
                 baseline,
             );
         }
         x += self.shaper.draw(
             canvas,
+            grid,
             &self.title_font,
             &self.title,
             self.title_color,
-            0.0,
+            Pt::ZERO,
             x,
             baseline,
         ) + self.trail_font.size();
@@ -236,79 +244,102 @@ impl DiffHeaderFace {
             let label = format!("+{added}");
             x += self.shaper.draw(
                 canvas,
+                grid,
                 &self.trail_font,
                 &label,
                 self.added_color,
-                0.0,
+                Pt::ZERO,
                 x,
                 baseline,
-            ) + 8.0;
+            ) + Pt(4.0);
         }
         if let Some(removed) = self.removed {
             self.shaper.draw(
                 canvas,
+                grid,
                 &self.trail_font,
                 &format!("−{removed}"),
                 self.removed_color,
-                0.0,
+                Pt::ZERO,
                 x,
                 baseline,
             );
         }
         canvas.restore();
 
-        // The buttons, hairline glyphs on the affordance color.
+        // The buttons, hairline glyphs on the affordance color. Each
+        // glyph's frame lands on the pixel grid; its inner strokes are
+        // then laid out inside that frame, in pixels.
         paint.set_style(gfx::paint::Style::Stroke);
         paint.set_color(self.affordance_color);
         let side = self.trail_font.size() * 1.05;
-        paint.set_stroke_width((side * 0.11).max(1.0));
+        paint.set_stroke_width(grid.length((side * 0.11).max(Pt(0.5))));
+        let corner = grid.length(Pt(1.0));
         for (press, zone) in &self.buttons {
             let center = (
                 rect.left + zone.left + zone.width() * 0.5,
                 baseline - side * 0.42,
             );
             let half = side * 0.5;
-            let frame = Rect::from_xywh(center.0 - half, center.1 - half, side, side);
+            let frame = grid.rect(Rect::from_xywh(
+                center.0 - half,
+                center.1 - half,
+                side,
+                side,
+            ));
+            let (wide, tall) = (frame.width(), frame.height());
+            let middle = gfx::Point::new(frame.left + wide * 0.5, frame.top + tall * 0.5);
             match press {
                 DiffHeaderPress::ToggleFace => {
                     // Two columns — switch the diff's face.
-                    canvas.draw_round_rect(frame, 2.0, 2.0, &paint);
+                    canvas.draw_round_rect(frame, corner, corner, &paint);
                     canvas.draw_line(
-                        (center.0, frame.top).into(),
-                        (center.0, frame.bottom).into(),
+                        gfx::Point::new(middle.x, frame.top),
+                        gfx::Point::new(middle.x, frame.bottom),
                         &paint,
                     );
                 }
                 DiffHeaderPress::OpenFile => {
                     // A corner arrow leaving the box.
-                    let inset = side * 0.22;
+                    let (inset_x, inset_y) = (wide * 0.22, tall * 0.22);
                     let mut path = gfx::PathBuilder::new();
-                    path.move_to((frame.left + side * 0.5, frame.top + inset));
-                    path.line_to((frame.left + inset, frame.top + inset));
-                    path.line_to((frame.left + inset, frame.bottom - inset));
-                    path.line_to((frame.right - inset, frame.bottom - inset));
-                    path.line_to((frame.right - inset, frame.top + side * 0.5));
+                    path.move_to(gfx::Point::new(middle.x, frame.top + inset_y));
+                    path.line_to(gfx::Point::new(frame.left + inset_x, frame.top + inset_y));
+                    path.line_to(gfx::Point::new(
+                        frame.left + inset_x,
+                        frame.bottom - inset_y,
+                    ));
+                    path.line_to(gfx::Point::new(
+                        frame.right - inset_x,
+                        frame.bottom - inset_y,
+                    ));
+                    path.line_to(gfx::Point::new(frame.right - inset_x, middle.y));
                     canvas.draw_path(&path.detach(), &paint);
                     let mut arrow = gfx::PathBuilder::new();
-                    arrow.move_to((center.0 + side * 0.05, center.1 - side * 0.05));
-                    arrow.line_to((frame.right, frame.top));
-                    arrow.move_to((frame.right - side * 0.32, frame.top));
-                    arrow.line_to((frame.right, frame.top));
-                    arrow.line_to((frame.right, frame.top + side * 0.32));
+                    arrow.move_to(gfx::Point::new(
+                        middle.x + wide * 0.05,
+                        middle.y - tall * 0.05,
+                    ));
+                    arrow.line_to(gfx::Point::new(frame.right, frame.top));
+                    arrow.move_to(gfx::Point::new(frame.right - wide * 0.32, frame.top));
+                    arrow.line_to(gfx::Point::new(frame.right, frame.top));
+                    arrow.line_to(gfx::Point::new(frame.right, frame.top + tall * 0.32));
                     canvas.draw_path(&arrow.detach(), &paint);
                 }
                 DiffHeaderPress::OpenPane => {
                     // A framed pair of panes — the standalone
                     // side-by-side diff.
-                    canvas.draw_round_rect(frame, 2.0, 2.0, &paint);
-                    let third = frame.left + frame.width() * 0.5;
+                    canvas.draw_round_rect(frame, corner, corner, &paint);
                     canvas.draw_line(
-                        (third, frame.top).into(),
-                        (third, frame.bottom).into(),
+                        gfx::Point::new(middle.x, frame.top),
+                        gfx::Point::new(middle.x, frame.bottom),
                         &paint,
                     );
-                    let mid = frame.top + frame.height() * 0.5;
-                    canvas.draw_line((frame.left, mid).into(), (third, mid).into(), &paint);
+                    canvas.draw_line(
+                        gfx::Point::new(frame.left, middle.y),
+                        gfx::Point::new(middle.x, middle.y),
+                        &paint,
+                    );
                 }
                 _ => {}
             }
@@ -337,8 +368,9 @@ where
         _viewport: Rect,
     ) -> EventResult<Command> {
         match event {
-            Event::Paint { canvas, .. } => {
-                self.face.paint(*canvas, Rect::from_size(self.size()));
+            Event::Paint { canvas, grid, .. } => {
+                self.face
+                    .paint(*canvas, *grid, Rect::from_size(self.size()));
                 EventResult::handled()
             }
             Event::MouseDown {
@@ -377,7 +409,7 @@ pub struct FileBand<'a, Command> {
     words: Vec<(&'static str, std::rc::Rc<dyn Fn() -> Command + 'a>)>,
     styles: FileBandStyles,
     chrome: std::sync::Arc<::hikit::chrome::DiffChrome>,
-    lead: f32,
+    lead: Pt,
     rule: gfx::Color,
     ground: gfx::Color,
 }
@@ -397,12 +429,12 @@ struct FileBandStyles {
 /// The band's height from the chrome alone — what the canvas reserves
 /// for a header row before it lays out: the insets around the name's
 /// line box.
-pub fn file_band_height(store: &Store) -> f32 {
+pub fn file_band_height(store: &Store) -> Pt {
     let chrome = env::Themes::of(store).part(::hikit::chrome::DiffChrome::KEY);
     file_band_height_of(&chrome)
 }
 
-pub fn file_band_height_of(chrome: &::hikit::chrome::DiffChrome) -> f32 {
+pub fn file_band_height_of(chrome: &::hikit::chrome::DiffChrome) -> Pt {
     chrome.band_pad_top
         + (chrome.file_name.size * chrome.file_name.line_height).ceil()
         + chrome.band_pad_bottom
@@ -503,7 +535,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
             ground,
         } = self;
         let (collapsed, lead, rule, ground) = (*collapsed, *lead, *rule, *ground);
-        let gap = |left: f32| Insets {
+        let gap = |left: Pt| Insets {
             left,
             ..Default::default()
         };
@@ -521,7 +553,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
             heading = heading.child_by_baseline(text(&styles.dir, dir));
         }
         let step = match dir.is_empty() {
-            true => 0.0,
+            true => Pt::ZERO,
             false => chrome.band_name_gap,
         };
         heading = heading.child_by_baseline(text(&name_style, name).pad_insets(gap(step)));
@@ -564,17 +596,17 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
         // One Row, one baseline group — the column header's shape:
         // the heading, a main-axis-only flexible gap, the trailing
         // words.
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let height = file_band_height_of(&chrome);
-        let room = (width - lead - chrome.band_pad_right).max(1.0);
+        let room = (width - lead - chrome.band_pad_right).max(Pt(0.5));
         let laid = Row::new(arena)
             .child_by_baseline(heading)
-            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .child_by_baseline(trailing)
             .layout(
                 arena,
                 imba::constraints::Constraints {
-                    min: Size::new(room, 0.0),
+                    min: Size::new(room, Pt(0.0)),
                     max: Size::new(room, height),
                 },
             );
@@ -584,7 +616,7 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for FileBand<'a, Command
         let (ascent, descent) = (-metrics.ascent, metrics.descent);
         let line = chrome.file_name.size * chrome.file_name.line_height;
         let baseline = chrome.band_pad_top + (line - ascent - descent) * 0.5 + ascent;
-        let at = laid.first_baseline().unwrap_or(0.0);
+        let at = laid.first_baseline().unwrap_or(Pt(0.0));
         let mut band = imba::container::container(arena, Size::new(width, height));
         band.place_boxed(lead, baseline - at, laid);
         // Layers, bottom up: the ground, the hairline over it, the

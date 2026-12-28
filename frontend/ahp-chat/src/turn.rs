@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::{
     arena::Arena,
     effect::Effects,
@@ -80,7 +81,7 @@ pub struct TurnView {
 impl TurnView {
     pub(crate) fn new(
         id: impl Into<String>,
-        laid_width: f32,
+        laid_width: Pt,
         cells: imba::list::ListSlice<Cell, CellKey>,
     ) -> Self {
         Self {
@@ -98,12 +99,12 @@ impl TurnView {
     /// The turn's height exactly as the transcript ropes it: the
     /// cells' sum — the height accounting re-splices the row to this
     /// after a cell's element moved.
-    pub(crate) fn cells_height(&self) -> f32 {
+    pub(crate) fn cells_height(&self) -> Pt {
         self.cells.total_height()
     }
 
     /// One cell's STORED element height.
-    pub(crate) fn cell_height_at(&self, index: usize) -> Option<f32> {
+    pub(crate) fn cell_height_at(&self, index: usize) -> Option<Pt> {
         self.cells.height_at(index)
     }
 
@@ -116,8 +117,8 @@ impl TurnView {
         &self.id
     }
 
-    pub(crate) fn content_width(width: f32) -> f32 {
-        width.max(1.0)
+    pub(crate) fn content_width(width: Pt) -> Pt {
+        width.max(Pt(0.5))
     }
 
     pub(crate) fn cells_oracle(&self) -> Vec<(String, String)> {
@@ -127,7 +128,7 @@ impl TurnView {
     /// Put a cell where its key belongs: a part goes after the parts
     /// (before the tail, if the turn already ended), the tail goes last.
     /// Two keyed lookups — never a walk over the cells.
-    pub(crate) fn place(&mut self, key: CellKey, cell: Cell, height: f32) {
+    pub(crate) fn place(&mut self, key: CellKey, cell: Cell, height: Pt) {
         let at = match key {
             CellKey::Prompt | CellKey::Part(_) => self
                 .cell_at(&CellKey::Life)

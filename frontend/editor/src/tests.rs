@@ -3,6 +3,7 @@
 
 use crate::theme::ThemeStyles as _;
 use gfx::Painter as _;
+use gfx::Pt;
 use std::str;
 
 use operation::{op::Op, operation::Operation};
@@ -34,12 +35,12 @@ fn document_layout_wraps_more_at_narrow_width() {
     let blocks = [(0..heading.len() as u32, header_marks(1))];
     let document = marked_document(&source, &blocks);
 
-    let narrow = layout_of(&document, 180.0);
-    let wide = layout_of(&document, 900.0);
+    let narrow = layout_of(&document, Pt(180.0));
+    let wide = layout_of(&document, Pt(900.0));
 
     assert_eq!(text_string(&document), source);
-    assert_eq!(narrow.layout_width(), 180.0);
-    assert_eq!(wide.layout_width(), 900.0);
+    assert_eq!(narrow.layout_width(), Pt(180.0));
+    assert_eq!(wide.layout_width(), Pt(900.0));
     assert!(narrow.height() > wide.height());
 }
 
@@ -47,7 +48,7 @@ fn document_layout_wraps_more_at_narrow_width() {
 fn adjacent_list_items_stay_separate_layout_items() {
     let source = "- [x] Parse a tree-sitter tree\n- [x] Build document elements\n- [ ] Paint real inline spans\n";
     let document = list_document(source);
-    let layout = layout_of(&document, 2000.0);
+    let layout = layout_of(&document, Pt(2000.0));
     let ranges = layout_ranges(&document, &layout);
 
     assert_eq!(ranges.len(), 4, "three items plus the empty last line");
@@ -65,7 +66,7 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
     let source = format!("{long}\nshort\n");
     let mut document = plain_document(&source);
     let editor = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -78,7 +79,7 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
     let ui = crate::test_document::test_ui();
 
     let wrapped_height = document.content_height(editor);
-    assert_eq!(document.layout_width(editor), 600.0);
+    assert_eq!(document.layout_width(editor), Pt(600.0));
     assert!(document.softwrap(editor));
 
     document.perform(
@@ -101,7 +102,7 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
     );
     let extent = document.max_width(editor);
     assert!(
-        extent > 600.0,
+        extent > Pt(600.0),
         "the content extends past the pane: {extent}"
     );
 
@@ -109,19 +110,19 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
         &mut store,
         &ui,
         editor,
-        crate::editor_view::EditorCommand::HorizontalScroll(120.0),
+        crate::editor_view::EditorCommand::HorizontalScroll(Pt(120.0)),
         fx!(),
     );
-    assert_eq!(document.scroll_x(editor), 120.0);
+    assert_eq!(document.scroll_x(editor), Pt(120.0));
     document.perform(
         &mut store,
         &ui,
         editor,
-        crate::editor_view::EditorCommand::HorizontalScroll(1.0e9),
+        crate::editor_view::EditorCommand::HorizontalScroll(Pt(1.0e9)),
         fx!(),
     );
     assert!(
-        document.scroll_x(editor) <= extent - 600.0 + 1.0,
+        document.scroll_x(editor) <= extent - Pt(600.0) + Pt(1.0),
         "the pan clamps to the content: {}",
         document.scroll_x(editor)
     );
@@ -129,10 +130,10 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
         &mut store,
         &ui,
         editor,
-        crate::editor_view::EditorCommand::HorizontalScroll(-1.0e9),
+        crate::editor_view::EditorCommand::HorizontalScroll(Pt(-1.0e9)),
         fx!(),
     );
-    assert_eq!(document.scroll_x(editor), 0.0);
+    assert_eq!(document.scroll_x(editor), Pt(0.0));
 
     document.perform(
         &mut store,
@@ -142,7 +143,7 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
         fx!(),
     );
     assert!(document.softwrap(editor));
-    assert_eq!(document.layout_width(editor), 600.0);
+    assert_eq!(document.layout_width(editor), Pt(600.0));
     assert_eq!(
         document.content_height(editor),
         wrapped_height,
@@ -154,7 +155,7 @@ fn softwrap_toggles_to_a_panning_single_row_layout() {
 fn box_backgrounds_hug_their_content() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
-    let width = 800.0;
+    let width = Pt(400.0);
 
     let json = include_str!("../assets/theme.json").replace("#4025252a", "#ff2fc142");
     let theme = crate::theme::Theme::from_json(&json).expect("test theme parses");
@@ -175,9 +176,9 @@ fn box_backgrounds_hug_their_content() {
     let layout = &document.editor(editor).layout;
     let box_extent = layout.max_width_in(0..fence_end as u32);
     let document_max = layout.max_width();
-    assert!(box_extent > 0.0, "the code lines carry widths");
+    assert!(box_extent > Pt(0.0), "the code lines carry widths");
     assert!(
-        box_extent + 30.0 < document_max,
+        box_extent + Pt(15.0) < document_max,
         "the plain line is wider than the box: box {box_extent}, document {document_max}"
     );
 
@@ -187,7 +188,8 @@ fn box_backgrounds_hug_their_content() {
     document.paint(
         editor,
         canvas,
-        gfx::Rect::from_xywh(0.0, 0.0, 800.0, 300.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(400.0), Pt(150.0)),
         false,
         store,
         ui,
@@ -204,13 +206,15 @@ fn box_backgrounds_hug_their_content() {
         })
     };
     let right_edge = (0..800).rev().find(|x| green_column(*x));
-    let right_edge = right_edge.expect("the box painted") as f32;
+    let grid = crate::test_document::test_grid();
+    let (box_extent, document_max) = (grid.x(box_extent), grid.x(document_max));
+    let right_edge = gfx::Px(right_edge.expect("the box painted") as f32);
     assert!(
-        (right_edge - box_extent).abs() < 3.0,
+        (right_edge - box_extent).abs() < gfx::Px(3.0),
         "the box's right edge sits at the content extent: edge {right_edge}, extent {box_extent}"
     );
     assert!(
-        right_edge + 30.0 < document_max,
+        right_edge + gfx::Px(30.0) < document_max,
         "the box ignores the wide plain line: edge {right_edge}, document {document_max}"
     );
 }
@@ -219,7 +223,7 @@ fn box_backgrounds_hug_their_content() {
 fn the_width_mirror_tracks_the_widest_line_through_edits() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
-    let width = 100_000.0;
+    let width = Pt(100_000.0);
     let mut document = plain_document("short\nmedium line here\ntiny\n");
     let extras: Vec<_> = document.document_scoped_markups().collect();
     let mut layout = DocumentLayout::build_complete_slow(
@@ -231,7 +235,7 @@ fn the_width_mirror_tracks_the_widest_line_through_edits() {
     );
     drop(extras);
     let base = layout.max_width();
-    assert!(base > 0.0, "laid lines carry widths");
+    assert!(base > Pt(0.0), "laid lines carry widths");
     let tiny_start = "short\nmedium line here\n".len() as u32;
     assert!(
         layout.max_width_in(tiny_start..tiny_start + 4) < base,
@@ -278,7 +282,7 @@ fn the_width_mirror_tracks_the_widest_line_through_edits() {
     );
     drop(extras);
     assert!(
-        (layout.max_width() - base).abs() < 0.5,
+        (layout.max_width() - base).abs() < Pt(0.5),
         "the max shrinks back when the widest line dies: {} vs {base}",
         layout.max_width()
     );
@@ -292,7 +296,7 @@ fn the_width_mirror_tracks_the_widest_line_through_edits() {
         None,
     );
     assert!(
-        (fresh.max_width() - layout.max_width()).abs() < 0.5,
+        (fresh.max_width() - layout.max_width()).abs() < Pt(0.5),
         "the repaired mirror converges to a from-scratch layout"
     );
 }
@@ -301,7 +305,7 @@ fn the_width_mirror_tracks_the_widest_line_through_edits() {
 fn repaired_layout_matches_fresh_layout_after_plain_insert() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
-    let width = 320.0;
+    let width = Pt(320.0);
     let mut document = plain_document("alpha beta gamma delta\n\nsecond paragraph stays here");
     let mut layout = layout_of(&document, width);
     let operation = Operation::insert_in(
@@ -336,7 +340,7 @@ fn repaired_layout_matches_fresh_layout_after_plain_insert() {
 fn code_block_with_emoji_keeps_layout_ranges_on_utf8_boundaries_after_edit() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
-    let width = 220.0;
+    let width = Pt(220.0);
     let mut document = fenced_code_document(code_block_with_emoji());
     let mut layout = layout_of(&document, width);
     assert_layout_ranges_are_utf8(&document, &layout);
@@ -371,7 +375,7 @@ fn code_block_with_emoji_keeps_layout_ranges_on_utf8_boundaries_after_edit() {
 #[test]
 fn newline_is_a_hard_break() {
     let document = plain_document("first\nsecond\n");
-    let layout = layout_of(&document, 800.0);
+    let layout = layout_of(&document, Pt(800.0));
 
     assert_eq!(
         layout_ranges(&document, &layout),
@@ -382,15 +386,15 @@ fn newline_is_a_hard_break() {
 
 #[test]
 fn blank_line_keeps_its_height() {
-    let flat = layout_of(&plain_document("first\nsecond"), 800.0);
-    let spaced = layout_of(&plain_document("first\n\nsecond"), 800.0);
+    let flat = layout_of(&plain_document("first\nsecond"), Pt(800.0));
+    let spaced = layout_of(&plain_document("first\n\nsecond"), Pt(800.0));
 
     assert!(spaced.height() > flat.height());
 }
 
 #[test]
 fn hidden_interval_takes_no_space() {
-    let width = 200.0;
+    let width = Pt(200.0);
     let source = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi";
     let visible_end = source.find(" epsilon").expect("marker");
 
@@ -409,7 +413,7 @@ fn caret_hit_testing_maps_emoji_position_to_source_bytes() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
     let source = "a😀b";
-    let view = view_of(plain_document(source), 800.0);
+    let view = view_of(plain_document(source), Pt(800.0));
     // Probe at the caret's OWN x for the boundary — the geometry
     // source and the hit-test must be the same road (mouse x in the
     // app comes from the painted glyphs).
@@ -420,7 +424,7 @@ fn caret_hit_testing_maps_emoji_position_to_source_bytes() {
 
     let byte = view
         .document
-        .byte_at_point(view.editor, x + 0.1, 10.0, store, ui, &test_theme())
+        .byte_at_point(view.editor, x + Pt(0.1), Pt(10.0), store, ui, &test_theme())
         .expect("caret hit");
 
     assert_eq!(byte, "a😀".len() as u32);
@@ -431,7 +435,7 @@ fn caret_hit_testing_moves_inside_visible_whitespace() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
     let source = "a    b";
-    let view = view_of(plain_document(source), 800.0);
+    let view = view_of(plain_document(source), Pt(800.0));
     let (x, _, _, _) = view
         .document
         .caret_content_rect(view.editor, "a  ".len() as u32, store, ui, &test_theme())
@@ -439,13 +443,13 @@ fn caret_hit_testing_moves_inside_visible_whitespace() {
 
     let byte = view
         .document
-        .byte_at_point(view.editor, x + 0.1, 10.0, store, ui, &test_theme())
+        .byte_at_point(view.editor, x + Pt(0.1), Pt(10.0), store, ui, &test_theme())
         .expect("caret hit");
 
     assert_eq!(byte, "a  ".len() as u32);
 }
 
-fn layout_of(document: &Document, width: f32) -> DocumentLayout {
+fn layout_of(document: &Document, width: Pt) -> DocumentLayout {
     let extras: Vec<_> = document.document_scoped_markups().collect();
     DocumentLayout::build_slow(
         document.text(),
@@ -456,7 +460,7 @@ fn layout_of(document: &Document, width: f32) -> DocumentLayout {
     )
 }
 
-fn view_of(document: Document, width: f32) -> EditorView {
+fn view_of(document: Document, width: Pt) -> EditorView {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
     EditorView::of_document(document, width, store, ui, &test_theme())
@@ -468,7 +472,7 @@ fn text_string(document: &Document) -> String {
 }
 
 fn layout_ranges(document: &Document, layout: &DocumentLayout) -> Vec<String> {
-    let (mut cursor, _, mut byte_start) = layout.cursor_at_y(0.0);
+    let (mut cursor, _, mut byte_start) = layout.cursor_at_y(Pt(0.0));
     let mut view = document.text().view();
     let mut ranges = Vec::new();
 
@@ -491,7 +495,7 @@ fn code_block_with_emoji() -> &'static str {
 }
 
 fn assert_layout_ranges_are_utf8(document: &Document, layout: &DocumentLayout) {
-    let (mut cursor, _, mut byte_start) = layout.cursor_at_y(0.0);
+    let (mut cursor, _, mut byte_start) = layout.cursor_at_y(Pt(0.0));
     let mut view = document.text().view();
     loop {
         let item = cursor.element();
@@ -520,7 +524,7 @@ fn misaligned_boundary_detector_fires() {
         Text::from_string_exact("aa\u{1F600}aa\nbb\u{1F600}bb\n"),
         crate::markup::Markup::builder().finish(),
     );
-    let layout = layout_of(&document, 300.0);
+    let layout = layout_of(&document, Pt(300.0));
     assert_eq!(layout.find_misaligned_boundary(document.text()), None);
 
     let shifted = Text::from_string_exact("\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}");
@@ -532,7 +536,7 @@ fn ime_doc(source: &str) -> (Document, crate::editor::EditorId) {
     let ui = crate::test_document::test_ui();
     let mut document = plain_document(source);
     let editor = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -559,7 +563,7 @@ fn shaped_lines_are_retained_across_builds() {
         crate::viewport::EditorViewport::build(
             document,
             editor,
-            0.0..10_000.0,
+            Pt(0.0)..Pt(10_000.0),
             false,
             false,
             None,
@@ -607,7 +611,7 @@ fn repairs_preserve_the_trailing_empty_line() {
     let document = plain_document("a\nb\nc\n");
     let extras: Vec<_> = document.document_scoped_markups().collect();
     let markup = crate::markup::OverlaidMarkup::new(document.markup(), &extras);
-    let fresh = layout_of(&document, 600.0);
+    let fresh = layout_of(&document, Pt(600.0));
     let heights = fresh.element_heights();
     assert_eq!(
         heights.len(),
@@ -618,7 +622,7 @@ fn repairs_preserve_the_trailing_empty_line() {
     for damage_at in [0u32, 2, 4, 5] {
         let mut layout = fresh.clone();
         let start = layout.mark_modified(damage_at);
-        layout.repair_layout_slow(document.text(), markup, 600.0, &test_theme(), start);
+        layout.repair_layout_slow(document.text(), markup, Pt(600.0), &test_theme(), start);
         assert_eq!(
             layout.element_heights(),
             heights,
@@ -633,10 +637,10 @@ fn repairs_preserve_the_trailing_empty_line() {
         layout.repair_layout_bounded_slow(
             document.text(),
             markup,
-            600.0,
+            Pt(600.0),
             &test_theme(),
             resume,
-            1.0,
+            Pt(1.0),
         );
         match layout.repair_pending() {
             Some(pending) => resume = pending,
@@ -656,7 +660,7 @@ fn backspacing_a_document_to_nothing_settles_clean() {
         let document = plain_document(source);
         let extras: Vec<_> = document.document_scoped_markups().collect();
         let markup = crate::markup::OverlaidMarkup::new(document.markup(), &extras);
-        let mut layout = layout_of(&document, 600.0);
+        let mut layout = layout_of(&document, Pt(600.0));
         let mut text = source.to_string();
 
         while !text.is_empty() {
@@ -676,7 +680,7 @@ fn backspacing_a_document_to_nothing_settles_clean() {
                 layout.repair_layout_bounded_slow(
                     &value,
                     markup,
-                    600.0,
+                    Pt(600.0),
                     &test_theme(),
                     pending,
                     crate::document_layout::SYNC_LAYOUT_HEIGHT,
@@ -697,7 +701,7 @@ fn backspacing_a_document_to_nothing_settles_clean() {
             layout.repair_layout_bounded_slow(
                 &empty,
                 markup,
-                600.0,
+                Pt(600.0),
                 &test_theme(),
                 pending,
                 crate::document_layout::SYNC_LAYOUT_HEIGHT,
@@ -712,7 +716,7 @@ fn deleting_everything_leaves_no_unhealable_damage() {
         let document = plain_document(source);
         let extras: Vec<_> = document.document_scoped_markups().collect();
         let markup = crate::markup::OverlaidMarkup::new(document.markup(), &extras);
-        let mut layout = layout_of(&document, 600.0);
+        let mut layout = layout_of(&document, Pt(600.0));
         layout.edit(&operation::operation::Operation::delete_at(0, source));
         assert_eq!(
             layout.repair_pending(),
@@ -720,13 +724,13 @@ fn deleting_everything_leaves_no_unhealable_damage() {
             "{source:?}: an emptied layout keeps no damage"
         );
 
-        let mut stale = layout_of(&plain_document("hello world"), 600.0);
+        let mut stale = layout_of(&plain_document("hello world"), Pt(600.0));
         let mut anchor = stale.mark_modified(0);
         for _ in 0..8 {
             stale.repair_layout_bounded_slow(
                 document.text(),
                 markup,
-                600.0,
+                Pt(600.0),
                 &test_theme(),
                 anchor,
                 crate::document_layout::SYNC_LAYOUT_HEIGHT,
@@ -758,7 +762,7 @@ fn trailing_newline_gets_its_own_last_line() {
     );
     let (last_start, last_height) = *heights.last().expect("the phantom row");
     assert_eq!(last_start, 4, "the row starts at the document end");
-    assert!(last_height > 0.0, "the row has a text line's height");
+    assert!(last_height > Pt(0.0), "the row has a text line's height");
     let (populated, populated_editor) = ime_doc("a\nb\nx");
     let populated_heights = populated.element_heights(populated_editor);
     assert_eq!(
@@ -774,22 +778,22 @@ fn trailing_newline_gets_its_own_last_line() {
     let (x, y, _, height) = document
         .caret_content_rect(editor, 4, store, ui, &test_theme())
         .expect("the EOF caret has a rect");
-    assert_eq!(x, 0.0, "the EOF caret sits at the line start");
+    assert_eq!(x, Pt(0.0), "the EOF caret sits at the line start");
     let empty_row_top = heights[0].1 + heights[1].1;
     assert!(
         y >= empty_row_top && y < empty_row_top + last_height,
         "the EOF caret sits on the empty last line: y={y}, row={empty_row_top}..{}",
         empty_row_top + last_height
     );
-    assert!(height > 0.0);
+    assert!(height > Pt(0.0));
     let (_, populated_y, _, populated_height) = populated
         .caret_content_rect(populated_editor, 5, store, ui, &test_theme())
         .expect("the populated EOF caret has a rect");
     let populated_row_top = populated_heights
         .iter()
         .take(2)
-        .map(|(_, height)| height)
-        .sum::<f32>();
+        .map(|(_, height)| *height)
+        .sum::<Pt>();
     assert_eq!(
         (y, height),
         (populated_y, populated_height),
@@ -800,11 +804,11 @@ fn trailing_newline_gets_its_own_last_line() {
     let clicked = document
         .caret_at_point_in(
             editor,
-            3.0,
-            y + 2.0,
-            0.0,
-            0.0,
-            0.0,
+            Pt(3.0),
+            y + Pt(2.0),
+            Pt(0.0),
+            Pt(0.0),
+            Pt(0.0),
             store,
             ui,
             &test_theme(),
@@ -879,7 +883,7 @@ fn a_marked_range_shifts_when_a_sibling_editor_edits() {
     let ui = crate::test_document::test_ui();
     let mut document = plain_document("hello world");
     let composing = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -889,7 +893,7 @@ fn a_marked_range_shifts_when_a_sibling_editor_edits() {
         &mut imba::effect::Batch::new().effects(),
     );
     let sibling = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -937,7 +941,7 @@ fn caret_rect_tracks_the_composing_caret() {
         .caret_content_rect(editor, 3, store, ui, &test_theme())
         .expect("rect at 3");
     assert!(x0 < x3, "caret advances rightward: {x0} < {x3}");
-    assert!(y0 >= 0.0 && h0 > 0.0, "a real line rect");
+    assert!(y0 >= Pt(0.0) && h0 > Pt(0.0), "a real line rect");
 
     document.set_marked_text(
         editor,
@@ -970,8 +974,11 @@ fn the_caret_sizes_to_the_run_not_the_line_box() {
         height < element_height,
         "the caret ({height}) must sit inside the line box ({element_height})"
     );
-    assert!(height > 6.0, "a real glyph-sized caret, got {height}");
-    assert!(top >= 0.0, "the caret starts inside the line, top {top}");
+    assert!(height > Pt(6.0), "a real glyph-sized caret, got {height}");
+    assert!(
+        top >= Pt(0.0),
+        "the caret starts inside the line, top {top}"
+    );
 }
 
 #[test]
@@ -982,14 +989,14 @@ fn a_focused_empty_document_has_and_paints_a_caret() {
     let theme = test_theme();
     assert_eq!(
         document.content_height(editor),
-        0.0,
+        Pt(0.0),
         "an empty document deliberately has no layout rows"
     );
 
     let (_, top, width, height) = document
         .caret_content_rect(editor, 0, store, ui, &theme)
         .expect("the empty document still has caret geometry");
-    assert!(top >= 0.0 && width > 0.0 && height > 0.0);
+    assert!(top >= Pt(0.0) && width > Pt(0.0) && height > Pt(0.0));
 
     let mut surface = gfx_raster::raster_tuple((40, 40)).expect("surface");
     let background = gfx::Color::from_rgb(1, 2, 3);
@@ -997,7 +1004,8 @@ fn a_focused_empty_document_has_and_paints_a_caret() {
     document.paint(
         editor,
         &surface.canvas(),
-        gfx::Rect::from_wh(40.0, 40.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_wh(Pt(20.0), Pt(20.0)),
         true,
         store,
         ui,
@@ -1019,7 +1027,7 @@ fn typing_into_an_empty_document_shows_the_text() {
     document.insert(editor, "a", store, ui, &test_theme(), fx!());
     assert_eq!(text_of(&document), "a", "the byte is inserted");
     assert!(
-        document.content_height(editor) > 0.0,
+        document.content_height(editor) > Pt(0.0),
         "the inserted line must have height (it must render)"
     );
 }
@@ -1033,7 +1041,7 @@ fn a_bounded_editor_lays_out_exactly_its_fragment() {
     let key = document.add_fragment(set, 6..20);
     let mut batch = imba::effect::Batch::new();
     let editor = document.add_editor(
-        400.0,
+        Pt(400.0),
         Some(key),
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1049,13 +1057,13 @@ fn a_bounded_editor_lays_out_exactly_its_fragment() {
 
     let reference = crate::editor_view::EditorView::complete(
         plain_document("bravo\ncharlie"),
-        400.0,
+        Pt(400.0),
         store,
         ui,
         &test_theme(),
     );
     assert!(
-        (document.content_height(editor) - reference.content_height()).abs() < 0.5,
+        (document.content_height(editor) - reference.content_height()).abs() < Pt(0.5),
         "bounded height {} vs reference {}",
         document.content_height(editor),
         reference.content_height()
@@ -1066,7 +1074,7 @@ fn a_bounded_editor_lays_out_exactly_its_fragment() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     assert_eq!(view.find_misaligned_boundary(), None);
@@ -1090,7 +1098,7 @@ fn a_bounded_editor_edits_the_shared_document_and_tracks_shifts() {
     let set = document.add_fragment_set();
     let key = document.add_fragment(set, 6..20);
     let bounded = document.add_editor(
-        400.0,
+        Pt(400.0),
         Some(key),
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1100,7 +1108,7 @@ fn a_bounded_editor_edits_the_shared_document_and_tracks_shifts() {
         fx!(),
     );
     let whole = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1131,19 +1139,19 @@ fn a_bounded_editor_edits_the_shared_document_and_tracks_shifts() {
         Some(8..23),
         "the fragment shifted under the edit"
     );
-    assert!((document.content_height(bounded) - before).abs() < 0.5);
+    assert!((document.content_height(bounded) - before).abs() < Pt(0.5));
 
     document.set_caret(bounded, 9);
     let _ = document.insert(bounded, "\n", store, ui, &test_theme(), fx!());
     let reference = crate::editor_view::EditorView::complete(
         plain_document("b\nXravo\ncharlie"),
-        400.0,
+        Pt(400.0),
         store,
         ui,
         &test_theme(),
     );
     assert!(
-        (document.content_height(bounded) - reference.content_height()).abs() < 0.5,
+        (document.content_height(bounded) - reference.content_height()).abs() < Pt(0.5),
         "grew to three lines: {} vs {}",
         document.content_height(bounded),
         reference.content_height()
@@ -1154,7 +1162,7 @@ fn a_bounded_editor_edits_the_shared_document_and_tracks_shifts() {
         editor: bounded,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     assert_eq!(view.find_misaligned_boundary(), None);
@@ -1175,7 +1183,7 @@ fn a_bounded_editor_paints_only_its_fragment() {
     let set = document.add_fragment_set();
     let key = document.add_fragment(set, start..end);
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         Some(key),
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1185,16 +1193,18 @@ fn a_bounded_editor_paints_only_its_fragment() {
         fx!(),
     );
     let height = document.content_height(editor);
-    assert!(height > 0.0 && height < 100.0, "one line: {height}");
+    assert!(height > Pt(0.0) && height < Pt(50.0), "one line: {height}");
 
     let extra = 120;
-    let mut surface = gfx_raster::raster_tuple((400, height as i32 + extra)).expect("surface");
+    let height_px = crate::test_document::test_grid().y(height).0 as i32;
+    let mut surface = gfx_raster::raster_tuple((400, height_px + extra)).expect("surface");
     let background = gfx::Color::from_rgb(1, 2, 3);
     surface.canvas().clear(background);
     document.paint(
         editor,
         &surface.canvas(),
-        gfx::Rect::from_wh(400.0, height + extra as f32),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_wh(Pt(200.0), height + Pt(60.0)),
         true,
         store,
         ui,
@@ -1204,7 +1214,7 @@ fn a_bounded_editor_paints_only_its_fragment() {
     let image = surface.snapshot();
     let pixmap = &image;
     let mut painted_below = 0;
-    for y in (height as i32 + 8)..(height as i32 + extra) {
+    for y in (height_px + 8)..(height_px + extra) {
         for x in 0..400 {
             let color = pixmap.get_color((x, y));
             if color != background {
@@ -1226,6 +1236,7 @@ mod injected_syntax {
     use crate::theme::StyleId;
     use crate::theme::ThemeStyles as _;
     use gfx::Painter as _;
+    use gfx::Pt;
     use operation::operation::Operation;
 
     fn payload(tokens: &[(std::ops::Range<u32>, StyleId)]) -> Syntax {
@@ -1356,7 +1367,7 @@ mod injected_syntax {
         let mut document = plain_document("prefix keyword tail");
         document.add_syntax(7..14, payload(&[(0..7, StyleId::Keyword)]));
         let editor = document.add_editor(
-            400.0,
+            Pt(200.0),
             None,
             crate::document::EditorBuild::Bounded,
             &[],
@@ -1366,13 +1377,15 @@ mod injected_syntax {
             fx!(),
         );
         let height = document.content_height(editor);
-        let mut surface = gfx_raster::raster_tuple((400, height as i32 + 4)).expect("surface");
+        let height_px = crate::test_document::test_grid().y(height).0 as i32;
+        let mut surface = gfx_raster::raster_tuple((400, height_px + 4)).expect("surface");
         let background = gfx::Color::from_rgb(1, 2, 3);
         surface.canvas().clear(background);
         document.paint(
             editor,
             &surface.canvas(),
-            gfx::Rect::from_wh(400.0, height + 4.0),
+            crate::test_document::test_grid(),
+            gfx::Rect::from_wh(Pt(200.0), height + Pt(2.0)),
             true,
             store,
             ui,
@@ -1386,7 +1399,7 @@ mod injected_syntax {
             .color
             .expect("keyword entry has a color");
         let mut hits = 0;
-        for y in 0..(height as i32) {
+        for y in 0..height_px {
             for x in 0..400 {
                 let color = pixmap.get_color((x, y));
                 if color == background {
@@ -1478,7 +1491,7 @@ fn typing_in_a_blank_line_free_document_repairs_one_line() {
         crate::markup::Markup::new(),
     );
     let _editor = document.add_editor(
-        700.0,
+        Pt(700.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1554,7 +1567,7 @@ fn paired_layouts_align_retained_boundaries() {
 
     let mut left = crate::test_document::plain_document(&left_source);
     let left_editor = left.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1565,7 +1578,7 @@ fn paired_layouts_align_retained_boundaries() {
     );
     let mut right = crate::test_document::plain_document(&right_source);
     let right_editor = right.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1612,10 +1625,8 @@ fn paired_layouts_align_retained_boundaries() {
                 continue;
             }
             aligned += 1;
-            let left_top = left_layout.height_before(boundary) as i64
-                + spacer_at(&left_layout, boundary) as i64;
-            let right_top =
-                right_layout.height_before(mapped) as i64 + spacer_at(&right_layout, mapped) as i64;
+            let left_top = left_layout.height_before(boundary) + spacer_at(&left_layout, boundary);
+            let right_top = right_layout.height_before(mapped) + spacer_at(&right_layout, mapped);
             assert_eq!(
                 left_top, right_top,
                 "boundary {boundary}↔{mapped} must share a content top"
@@ -1639,7 +1650,7 @@ fn paired_layouts_align_retained_boundaries() {
     }
 }
 
-fn spacer_at(layout: &crate::document_layout::DocumentLayout, byte: u32) -> f32 {
+fn spacer_at(layout: &crate::document_layout::DocumentLayout, byte: u32) -> Pt {
     for (range, spacer) in layout
         .element_byte_ranges()
         .into_iter()
@@ -1649,7 +1660,7 @@ fn spacer_at(layout: &crate::document_layout::DocumentLayout, byte: u32) -> f32 
             return spacer;
         }
     }
-    0.0
+    Pt(0.0)
 }
 
 #[test]
@@ -1672,8 +1683,8 @@ fn popup_overlays_carry_projected_inlays() {
         crate::markup::Inlay::new(
             crate::markup::InlayMode::Above,
             FixedInlay {
-                width: 60.0,
-                height: 40.0,
+                width: Pt(60.0),
+                height: Pt(40.0),
             },
         )
         .over(crate::markup::INLAY_HOST),
@@ -1683,7 +1694,7 @@ fn popup_overlays_carry_projected_inlays() {
         &mut imba::effect::Batch::new().effects(),
     );
     let editor = document.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1697,7 +1708,7 @@ fn popup_overlays_carry_projected_inlays() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     let store = imba::store::Store::new();
@@ -1708,9 +1719,9 @@ fn popup_overlays_carry_projected_inlays() {
     let laid = imba::layout::Layout::layout(
         imba::View::display(&view, &arena, &store, &ui),
         &arena,
-        imba::constraints::Constraints::tight(gfx::Size::new(240.0, 400.0)),
+        imba::constraints::Constraints::tight(gfx::Size::new(Pt(240.0), Pt(400.0))),
     );
-    let mut widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(240.0, 400.0));
+    let mut widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(Pt(240.0), Pt(400.0)));
     let overlays = imba::Widget::overlays(&mut widget);
     let projected: Vec<_> = overlays
         .iter()
@@ -1718,7 +1729,7 @@ fn popup_overlays_carry_projected_inlays() {
         .collect();
     assert_eq!(projected.len(), 1, "the projected inlay rides the path");
     assert!(
-        (projected[0].anchor.height() - 40.0).abs() < 0.5,
+        (projected[0].anchor.height() - Pt(40.0)).abs() < Pt(0.5),
         "anchored at its reserved slot: {:?}",
         projected[0].anchor
     );
@@ -1740,8 +1751,8 @@ fn paired_layouts_absorb_one_sided_inlays() {
         crate::markup::Inlay::new(
             crate::markup::InlayMode::Above,
             FixedInlay {
-                width: 60.0,
-                height: 40.0,
+                width: Pt(60.0),
+                height: Pt(40.0),
             },
         ),
         store,
@@ -1750,7 +1761,7 @@ fn paired_layouts_absorb_one_sided_inlays() {
         &mut imba::effect::Batch::new().effects(),
     );
     let left_editor = left.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1761,7 +1772,7 @@ fn paired_layouts_absorb_one_sided_inlays() {
     );
     let mut right = crate::test_document::plain_document(source);
     let right_editor = right.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1786,9 +1797,9 @@ fn paired_layouts_absorb_one_sided_inlays() {
     let gamma = source.find("gamma").unwrap() as u32;
     let left_top = left_layout.height_before(gamma) + spacer_at(&left_layout, gamma);
     let right_top = right_layout.height_before(gamma) + spacer_at(&right_layout, gamma);
-    assert_eq!(left_top as i64, right_top as i64);
+    assert_eq!(left_top, right_top);
     assert!(
-        spacer_at(&right_layout, gamma) >= 39.0,
+        spacer_at(&right_layout, gamma) >= Pt(39.0),
         "the right side absorbed the inlay height: {}",
         spacer_at(&right_layout, gamma)
     );
@@ -1796,8 +1807,8 @@ fn paired_layouts_absorb_one_sided_inlays() {
 
 #[derive(Clone)]
 struct FixedInlay {
-    width: f32,
-    height: f32,
+    width: Pt,
+    height: Pt,
 }
 
 impl imba::View for FixedInlay {
@@ -1834,8 +1845,8 @@ fn alignment_markers_place_the_covered_lines() {
     builder.push_alignment(6..11, crate::theme::TextAlignment::Center);
     let markup = builder.finish();
 
-    let width = 400.0;
-    let line_x = |range: std::ops::Range<u32>| -> f32 {
+    let width = Pt(400.0);
+    let line_x = |range: std::ops::Range<u32>| -> Pt {
         let range_start = range.start;
         let mut inline = Vec::new();
         let mut hidden = Vec::new();
@@ -1853,7 +1864,7 @@ fn alignment_markers_place_the_covered_lines() {
                 store,
                 ui,
             },
-            0.0,
+            Pt(0.0),
             true,
         );
         shaped.x_at_byte(range_start)
@@ -1862,13 +1873,13 @@ fn alignment_markers_place_the_covered_lines() {
     let right = line_x(0..5);
     let center = line_x(6..11);
     let plain = line_x(12..17);
-    assert_eq!(plain, 0.0, "unmarked lines keep reading left");
+    assert_eq!(plain, Pt(0.0), "unmarked lines keep reading left");
     assert!(
-        center > 10.0 && center < right,
+        center > Pt(10.0) && center < right,
         "centered sits between left and right: center={center} right={right}"
     );
     assert!(
-        right > 200.0 && right < width,
+        right > Pt(200.0) && right < width,
         "right-aligned pushes to the laid width, on screen: x={right}"
     );
 }
@@ -2036,17 +2047,17 @@ fn line_spanning_background_markers_paint_to_the_line_end() {
             &hidden,
             &theme,
             crate::markup::InlayMeasure {
-                width: 400.0,
+                width: Pt(200.0),
                 store,
                 ui,
             },
-            0.0,
+            Pt(0.0),
             true,
         );
         let mut surface = gfx_raster::raster_tuple((400, 40)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::WHITE);
-        shaped.paint(canvas, 0.0);
+        shaped.paint(canvas, crate::test_document::test_grid(), Pt(0.0));
         let image = surface.snapshot();
         let pixmap = &image;
         let bytes = pixmap.bytes();
@@ -2098,26 +2109,32 @@ fn a_through_end_wash_fills_the_block_gap_below() {
             &hidden,
             &theme,
             crate::markup::InlayMeasure {
-                width: 400.0,
+                width: Pt(200.0),
                 store,
                 ui,
             },
-            0.0,
+            Pt(0.0),
             true,
         );
-        let render = |slot: Option<f32>| -> Vec<u8> {
+        let render = |slot: Option<Pt>| -> Vec<u8> {
             let mut surface = gfx_raster::raster_tuple((400, 120)).expect("surface");
             let canvas = &surface.canvas();
             canvas.clear(gfx::Color::WHITE);
             match slot {
-                None => shaped.paint(canvas, 0.0),
-                Some(bottom) => shaped.paint_in_slot(canvas, 0.0, 0.0, bottom),
+                None => shaped.paint(canvas, crate::test_document::test_grid(), Pt(0.0)),
+                Some(bottom) => shaped.paint_in_slot(
+                    canvas,
+                    crate::test_document::test_grid(),
+                    Pt(0.0),
+                    Pt(0.0),
+                    bottom,
+                ),
             }
             let image = surface.snapshot();
             let pixmap = &image;
             pixmap.bytes().to_vec()
         };
-        (render(None), render(Some(110.0)))
+        (render(None), render(Some(Pt(55.0))))
     };
 
     let gap_rows = |(bare, slotted): (Vec<u8>, Vec<u8>)| -> usize {
@@ -2179,17 +2196,17 @@ fn tight_background_markers_hug_their_glyphs() {
             &hidden,
             &theme,
             crate::markup::InlayMeasure {
-                width: 400.0,
+                width: Pt(200.0),
                 store,
                 ui,
             },
-            0.0,
+            Pt(0.0),
             true,
         );
         let mut surface = gfx_raster::raster_tuple((400, 80)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::WHITE);
-        shaped.paint(canvas, 0.0);
+        shaped.paint(canvas, crate::test_document::test_grid(), Pt(0.0));
         let image = surface.snapshot();
         let pixmap = &image;
         pixmap.bytes().to_vec()
@@ -2292,8 +2309,8 @@ fn spacers_on_zero_height_elements_shift_and_fill_the_paint_below() {
         crate::markup::Inlay::new(
             crate::markup::InlayMode::Instead(crate::markup::InsteadKind::FullLine),
             FixedInlay {
-                width: 60.0,
-                height: 30.0,
+                width: Pt(30.0),
+                height: Pt(15.0),
             },
         ),
         store,
@@ -2302,7 +2319,7 @@ fn spacers_on_zero_height_elements_shift_and_fill_the_paint_below() {
         &mut imba::effect::Batch::new().effects(),
     );
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -2315,7 +2332,7 @@ fn spacers_on_zero_height_elements_shift_and_fill_the_paint_below() {
     let heights = document.element_heights(editor);
     let (hidden_byte, _) = *heights
         .iter()
-        .find(|(_, height)| *height == 0.0)
+        .find(|(_, height)| *height == Pt(0.0))
         .expect("the Instead-covered line is a zero-height element");
 
     let ink_rows = |document: &Document| -> Vec<usize> {
@@ -2325,7 +2342,8 @@ fn spacers_on_zero_height_elements_shift_and_fill_the_paint_below() {
         document.paint(
             editor,
             canvas,
-            gfx::Rect::from_xywh(0.0, 0.0, 400.0, 400.0),
+            crate::test_document::test_grid(),
+            gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(200.0)),
             false,
             store,
             ui,
@@ -2349,7 +2367,7 @@ fn spacers_on_zero_height_elements_shift_and_fill_the_paint_below() {
         .get_mut(&editor)
         .expect("editor")
         .layout
-        .set_spacer(hidden_byte, 40.0);
+        .set_spacer(hidden_byte, Pt(20.0));
     let spaced = ink_rows(&document);
 
     let last_flush = *flush.last().expect("the tail line painted");
@@ -2523,7 +2541,7 @@ fn layout_survives_chars_straddling_the_chunk_grid() {
         text::text::Text::from_string_exact(&source),
         crate::markup::Markup::builder().finish(),
     );
-    let mut layout = layout_of(&document, 300.0);
+    let mut layout = layout_of(&document, Pt(300.0));
 
     let mut rounds = 0;
     while let Some(pending) = layout.repair_pending() {
@@ -2532,10 +2550,10 @@ fn layout_survives_chars_straddling_the_chunk_grid() {
         layout.repair_layout_bounded_slow(
             document.text(),
             crate::markup::OverlaidMarkup::plain(document.markup()),
-            300.0,
+            Pt(300.0),
             &test_theme(),
             pending,
-            60_000.0,
+            Pt(60_000.0),
         );
     }
 
@@ -2561,7 +2579,7 @@ fn layout_survives_chars_straddling_the_chunk_grid() {
                 .map(|(byte, _)| *byte)
                 .chain(std::iter::once(source.len() as u32)),
         )
-        .filter(|((_, height), _)| *height <= 0.0)
+        .filter(|((_, height), _)| *height <= Pt(0.0))
         .map(|((byte, _), end)| end - byte)
         .max()
         .unwrap_or(0);
@@ -2604,7 +2622,7 @@ fn a_repair_relaunch_cancels_the_in_flight_lane() {
 
     let mut open = Batch::new();
     let editor = document.add_editor(
-        300.0,
+        Pt(300.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[],
@@ -2619,7 +2637,7 @@ fn a_repair_relaunch_cancels_the_in_flight_lane() {
     let mut resize = Batch::new();
     assert!(document.resize(
         editor,
-        500.0,
+        Pt(500.0),
         0,
         store,
         ui,
@@ -2636,7 +2654,7 @@ fn a_repair_relaunch_cancels_the_in_flight_lane() {
     let mut again = Batch::new();
     assert!(document.resize(
         editor,
-        400.0,
+        Pt(400.0),
         0,
         store,
         ui,
@@ -2765,7 +2783,7 @@ fn other_editors_carets_transform_through_a_bulk_edit() {
     let ui = crate::test_document::test_ui();
     let (mut document, editor) = ime_doc("aa bb cc");
     let other = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -3000,7 +3018,7 @@ fn click_past_a_line_end_stays_on_that_line() {
     let ui = crate::test_document::test_ui();
     let (document, editor) = ime_doc("ab\nlonger second line");
     let byte = document
-        .byte_at_point(editor, 500.0, 5.0, store, ui, &test_theme())
+        .byte_at_point(editor, Pt(500.0), Pt(5.0), store, ui, &test_theme())
         .expect("hit");
     assert_eq!(
         byte, 2,
@@ -3014,7 +3032,7 @@ fn text_focus_offers_caret_commands_to_the_palette() {
     let ui = crate::test_document::test_ui();
     let document = plain_document("foo bar foo");
     let mut view =
-        crate::editor_view::EditorView::complete(document, 600.0, store, ui, &test_theme());
+        crate::editor_view::EditorView::complete(document, Pt(600.0), store, ui, &test_theme());
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
 
@@ -3052,15 +3070,15 @@ fn short_lines_straddling_the_chunk_grid_do_not_split() {
         text::text::Text::from_string_exact(&source),
         crate::markup::Markup::builder().finish(),
     );
-    let mut layout = layout_of(&document, 100_000.0);
+    let mut layout = layout_of(&document, Pt(100_000.0));
     while let Some(pending) = layout.repair_pending() {
         layout.repair_layout_bounded_slow(
             document.text(),
             crate::markup::OverlaidMarkup::plain(document.markup()),
-            100_000.0,
+            Pt(100_000.0),
             &test_theme(),
             pending,
-            60_000.0,
+            Pt(60_000.0),
         );
     }
     let line_starts: std::collections::HashSet<u32> = std::iter::once(0u32)
@@ -3091,15 +3109,15 @@ fn monster_lines_still_tile_on_the_grid() {
         text::text::Text::from_string_exact(&source),
         crate::markup::Markup::builder().finish(),
     );
-    let mut layout = layout_of(&document, 300.0);
+    let mut layout = layout_of(&document, Pt(300.0));
     while let Some(pending) = layout.repair_pending() {
         layout.repair_layout_bounded_slow(
             document.text(),
             crate::markup::OverlaidMarkup::plain(document.markup()),
-            300.0,
+            Pt(300.0),
             &test_theme(),
             pending,
-            60_000.0,
+            Pt(60_000.0),
         );
     }
     let starts: Vec<u32> = layout
@@ -3119,7 +3137,7 @@ fn monster_lines_still_tile_on_the_grid() {
 fn viewport_numbers_first_soft_rows_only() {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
-    let width = 220.0;
+    let width = Pt(220.0);
 
     let source = format!("first\n{}\nthird", "wrap ".repeat(40));
     let document = {
@@ -3140,7 +3158,7 @@ fn viewport_numbers_first_soft_rows_only() {
     let viewport = crate::viewport::EditorViewport::build(
         &document,
         editor,
-        0.0..10_000.0,
+        Pt(0.0)..Pt(10_000.0),
         false,
         true,
         None,
@@ -3194,7 +3212,7 @@ fn viewport_build_is_band_scoped() {
     let source = "line\n".repeat(10_000);
     let mut document = plain_document(&source);
     let editor = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -3207,7 +3225,7 @@ fn viewport_build_is_band_scoped() {
     let viewport = crate::viewport::EditorViewport::build(
         &document,
         editor,
-        band_top..band_top + 300.0,
+        band_top..band_top + Pt(300.0),
         false,
         true,
         None,
@@ -3235,7 +3253,7 @@ fn gutter_paints_numbers_beside_shifted_text() {
     let source = "alpha\nbeta\ngamma\n";
     let mut view = crate::editor_view::EditorView::complete(
         plain_document(source),
-        400.0,
+        Pt(200.0),
         store,
         ui,
         &test_theme(),
@@ -3246,7 +3264,7 @@ fn gutter_paints_numbers_beside_shifted_text() {
     let arena = imba::arena::Arena::default();
     let constraints = imba::constraints::Constraints {
         min: gfx::Size::default(),
-        max: gfx::Size::new(400.0 + chrome_width, f32::MAX),
+        max: gfx::Size::new(Pt(200.0) + chrome_width, Pt::MAX),
     };
     let widget = imba::layout::Layout::layout(
         imba::View::display(&view, &arena, &store, &ui),
@@ -3254,14 +3272,17 @@ fn gutter_paints_numbers_beside_shifted_text() {
         constraints,
     );
     let size = widget.size();
-    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, Pt(100.0)));
     assert!(
-        (size.width - (400.0 + chrome_width)).abs() < 1.0,
+        (size.width - (Pt(200.0) + chrome_width)).abs() < Pt(0.5),
         "gutter + text: {}",
         size.width
     );
 
-    let mut surface = gfx_raster::raster_tuple((size.width as i32, 200)).expect("surface");
+    let grid = crate::test_document::test_grid();
+    let chrome_px = grid.x(chrome_width).0 as i32;
+    let mut surface =
+        gfx_raster::raster_tuple((grid.x(size.width).0 as i32, 200)).expect("surface");
     let background = gfx::Color::from_rgb(9, 9, 9);
     surface.canvas().clear(background);
     let result = imba::Widget::handle_event(
@@ -3269,9 +3290,10 @@ fn gutter_paints_numbers_beside_shifted_text() {
         &arena,
         &imba::event::Event::Paint {
             canvas: &surface.canvas(),
+            grid,
             focused: false,
         },
-        gfx::Rect::from_wh(size.width, 200.0),
+        gfx::Rect::from_wh(size.width, Pt(100.0)),
     );
     drop(result);
 
@@ -3280,7 +3302,7 @@ fn gutter_paints_numbers_beside_shifted_text() {
     let mut gutter_ink = 0;
     let mut text_gutterband_ink = 0;
     for y in 0..200 {
-        for x in 0..(chrome_width as i32) {
+        for x in 0..chrome_px {
             if pixmap.get_color((x, y)) != background {
                 gutter_ink += 1;
             }
@@ -3289,27 +3311,28 @@ fn gutter_paints_numbers_beside_shifted_text() {
     assert!(gutter_ink > 0, "line numbers ink the gutter stripe");
 
     drop(widget);
-    view.gutter_width = 0.0;
+    view.gutter_width = Pt(0.0);
     let widget = imba::layout::Layout::layout(
         imba::View::display(&view, &arena, &store, &ui),
         &arena,
         constraints,
     );
-    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, Pt(100.0)));
     surface.canvas().clear(background);
     let _ = imba::Widget::handle_event(
         &widget,
         &arena,
         &imba::event::Event::Paint {
             canvas: &surface.canvas(),
+            grid,
             focused: false,
         },
-        gfx::Rect::from_wh(size.width, 200.0),
+        gfx::Rect::from_wh(size.width, Pt(100.0)),
     );
     let image = surface.snapshot();
     let pixmap = &image;
     for y in 0..200 {
-        for x in 0..(chrome_width as i32) {
+        for x in 0..chrome_px {
             if pixmap.get_color((x, y)) != background {
                 text_gutterband_ink += 1;
             }
@@ -3330,7 +3353,7 @@ fn gutter_numbers_share_the_text_baseline() {
     let source = "alpha\nbeta\ngamma";
     let mut view = crate::editor_view::EditorView::complete(
         plain_document(source),
-        400.0,
+        Pt(200.0),
         store,
         ui,
         &test_theme(),
@@ -3341,7 +3364,7 @@ fn gutter_numbers_share_the_text_baseline() {
     let arena = imba::arena::Arena::default();
     let constraints = imba::constraints::Constraints {
         min: gfx::Size::default(),
-        max: gfx::Size::new(400.0 + chrome.width, f32::MAX),
+        max: gfx::Size::new(Pt(200.0) + chrome.width, Pt::MAX),
     };
     let widget = imba::layout::Layout::layout(
         imba::View::display(&view, &arena, &store, &ui),
@@ -3349,8 +3372,11 @@ fn gutter_numbers_share_the_text_baseline() {
         constraints,
     );
     let size = widget.size();
-    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, 200.0));
-    let mut surface = gfx_raster::raster_tuple((size.width as i32, 200)).expect("surface");
+    let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, Pt(100.0)));
+    let grid = crate::test_document::test_grid();
+    let chrome_px = grid.x(chrome.width).0 as i32;
+    let mut surface =
+        gfx_raster::raster_tuple((grid.x(size.width).0 as i32, 200)).expect("surface");
     let background = gfx::Color::from_rgb(9, 9, 9);
     surface.canvas().clear(background);
     let _ = imba::Widget::handle_event(
@@ -3358,9 +3384,10 @@ fn gutter_numbers_share_the_text_baseline() {
         &arena,
         &imba::event::Event::Paint {
             canvas: &surface.canvas(),
+            grid,
             focused: false,
         },
-        gfx::Rect::from_wh(size.width, 200.0),
+        gfx::Rect::from_wh(size.width, Pt(100.0)),
     );
     let image = surface.snapshot();
     let pixmap = &image;
@@ -3369,8 +3396,8 @@ fn gutter_numbers_share_the_text_baseline() {
             .filter(|y| (x0..x1).any(|x| pixmap.get_color((x, *y)) != background))
             .collect()
     };
-    let number_rows = ink_rows(0, chrome.width as i32);
-    let text_rows = ink_rows(chrome.width as i32, size.width as i32);
+    let number_rows = ink_rows(0, chrome_px);
+    let text_rows = ink_rows(chrome_px, grid.x(size.width).0 as i32);
     assert!(!number_rows.is_empty() && !text_rows.is_empty());
 
     let text_top = *text_rows.first().expect("text ink");
@@ -3388,6 +3415,7 @@ mod folding {
     use crate::document::Document;
     use crate::markup::{Markup, Syntax};
     use crate::viewport::EditorViewport;
+    use gfx::Pt;
     use operation::operation::Operation;
 
     fn foldable_document(source: &str, foldable: std::ops::Range<u32>) -> Document {
@@ -3443,7 +3471,7 @@ mod folding {
         EditorViewport::build(
             document,
             editor,
-            0.0..10_000.0,
+            Pt(0.0)..Pt(10_000.0),
             false,
             true,
             None,
@@ -3459,7 +3487,7 @@ mod folding {
         let ui = crate::test_document::test_ui();
         let mut document = foldable_document(SOURCE, interior());
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3500,7 +3528,7 @@ mod folding {
         assert_eq!(ranges[1], fn_start..brace_end, "the unit spans the fold");
 
         let born_heights = document.element_heights(editor);
-        let covered: f32 = open_heights[1..4].iter().map(|(_, height)| height).sum();
+        let covered: Pt = open_heights[1..4].iter().map(|(_, height)| *height).sum();
         assert!(
             (born_heights[1].1 - covered).abs() <= line_height * 0.5,
             "the joined unit is born at the folded rows' height: {} vs {covered}",
@@ -3554,7 +3582,7 @@ mod folding {
         let ui = crate::test_document::test_ui();
         let mut document = foldable_document(SOURCE, interior());
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3598,7 +3626,7 @@ mod folding {
         let ui = crate::test_document::test_ui();
         let mut document = foldable_document(SOURCE, interior());
         let folder = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3608,7 +3636,7 @@ mod folding {
             fx!(),
         );
         let other = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3645,7 +3673,7 @@ mod folding {
         let ui = crate::test_document::test_ui();
         let mut document = foldable_document(SOURCE, interior());
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3664,7 +3692,7 @@ mod folding {
         let ui = crate::test_document::test_ui();
         let mut document = foldable_document(SOURCE, interior());
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3707,7 +3735,7 @@ mod folding {
             .width;
         let mut view = crate::editor_view::EditorView::complete(
             foldable_document(SOURCE, interior()),
-            400.0,
+            Pt(400.0),
             store,
             ui,
             &test_theme(),
@@ -3719,9 +3747,9 @@ mod folding {
         let arena = imba::arena::Arena::default();
         let constraints = imba::constraints::Constraints {
             min: gfx::Size::default(),
-            max: gfx::Size::new(400.0 + chrome_width, f32::MAX),
+            max: gfx::Size::new(Pt(400.0) + chrome_width, Pt::MAX),
         };
-        let y = view.document.height_before(editor, interior().start) + 2.0;
+        let y = view.document.height_before(editor, interior().start) + Pt(2.0);
         let widget = imba::layout::Layout::layout(
             imba::View::display(&view, &arena, &store, &ui),
             &arena,
@@ -3730,7 +3758,7 @@ mod folding {
         let widget = imba::Thunk::realize(
             widget,
             &arena,
-            gfx::Rect::from_wh(400.0 + chrome_width, 600.0),
+            gfx::Rect::from_wh(Pt(400.0) + chrome_width, Pt(600.0)),
         );
         let result = imba::Widget::handle_event(
             &widget,
@@ -3741,7 +3769,7 @@ mod folding {
                 mods: imba::event::Modifiers::default(),
                 count: 1,
             },
-            gfx::Rect::from_wh(400.0 + chrome_width, 600.0),
+            gfx::Rect::from_wh(Pt(400.0) + chrome_width, Pt(600.0)),
         );
         let Some(crate::editor_view::EditorCommand::ToggleFold { range }) = result.into_command()
         else {
@@ -3764,7 +3792,7 @@ mod folding {
         let end = source.rfind('}').unwrap() as u32;
         let mut document = foldable_document(&source, start..end);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3823,7 +3851,7 @@ mod gutter_stripes {
         EditorViewport::build(
             document,
             editor,
-            0.0..10_000.0,
+            Pt(0.0)..Pt(10_000.0),
             false,
             true,
             stripes,
@@ -3841,7 +3869,7 @@ mod gutter_stripes {
         let source = "one\nTWO!\nthree\nadded\nfour\nsix\n";
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3883,7 +3911,7 @@ mod gutter_stripes {
         let source = "alpha\nBETA\ngamma\n";
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3952,7 +3980,7 @@ mod gutter_stripes {
         let source = "one\ntwo\n";
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -3972,7 +4000,7 @@ mod gutter_stripes {
         let gutterless = EditorViewport::build(
             &document,
             editor,
-            0.0..10_000.0,
+            Pt(0.0)..Pt(10_000.0),
             false,
             false,
             Some(id),
@@ -4001,7 +4029,7 @@ mod before_inlay {
         let ui = crate::test_document::test_ui();
         let mut document = plain_document(SOURCE);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -4018,7 +4046,7 @@ mod before_inlay {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: Some((base_document, id)),
         }
     }
@@ -4154,7 +4182,7 @@ mod before_inlay {
         let source = "keep\nnew one\nnew two\ntail\n";
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -4171,7 +4199,7 @@ mod before_inlay {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: Some((base_document, id)),
         };
         toggle(&mut view, source.find("new two").unwrap() as u32);
@@ -4207,7 +4235,7 @@ mod before_inlay_presentation {
         let ui = crate::test_document::test_ui();
         let mut document = plain_document(SOURCE);
         let editor = document.add_editor(
-            600.0,
+            Pt(600.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -4224,7 +4252,7 @@ mod before_inlay_presentation {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: Some((base_document, id)),
         }
     }
@@ -4298,7 +4326,7 @@ mod before_inlay_presentation {
             let viewport = crate::viewport::EditorViewport::build(
                 &view.document,
                 view.editor,
-                0.0..10_000.0,
+                Pt(0.0)..Pt(10_000.0),
                 false,
                 true,
                 view.base.as_ref().map(|(_, id)| *id),
@@ -4321,7 +4349,7 @@ mod before_inlay_presentation {
         assert!(!card(&view).is_appearing(), "the growth settles");
         let (mark, card_rows) = extent(&view);
         assert!(
-            card_rows.end - card_rows.start > 10.0,
+            card_rows.end - card_rows.start > Pt(10.0),
             "the card takes rows"
         );
         assert_eq!(mark, Some(card_rows), "the mark covers the card");
@@ -4336,12 +4364,12 @@ mod before_inlay_presentation {
             &mut view,
             crate::editor_view::EditorCommand::Inlay {
                 key,
-                command: imba::dyn_view::DynCommand::new(BeforeCommand::Rewrap(before + 120.0)),
+                command: imba::dyn_view::DynCommand::new(BeforeCommand::Rewrap(before + Pt(120.0))),
             },
         );
         assert_eq!(
             card(&view).card_width(),
-            before + 120.0,
+            before + Pt(120.0),
             "the card re-laid at the reported width"
         );
     }
@@ -4363,7 +4391,7 @@ mod before_inlay_presentation {
                 command: imba::dyn_view::DynCommand::new(BeforeCommand::Editor(
                     crate::editor_view::EditorCommand::Click {
                         kind: crate::editor_view::ClickKind::Set,
-                        point: gfx::Point::new(2.0, 2.0),
+                        point: gfx::Point::new(Pt(2.0), Pt(2.0)),
                     },
                 )),
             },
@@ -4389,7 +4417,7 @@ fn coinciding_decoration_starts_compose_instead_of_dropping() {
     let paint = |with_tint: bool| -> Vec<u8> {
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            400.0,
+            Pt(200.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -4425,7 +4453,8 @@ fn coinciding_decoration_starts_compose_instead_of_dropping() {
         document.paint(
             editor,
             &surface.canvas(),
-            gfx::Rect::from_wh(400.0, 40.0),
+            crate::test_document::test_grid(),
+            gfx::Rect::from_wh(Pt(200.0), Pt(20.0)),
             false,
             store,
             ui,
@@ -4492,8 +4521,8 @@ fn editor_scroll_bench() {
             &mut imba::effect::Batch::new().effects(),
         );
     }
-    let band_height = 800.0f32;
-    let frame = |top: f32| -> Duration {
+    let band_height = Pt(800.0);
+    let frame = |top: Pt| -> Duration {
         let started = Instant::now();
         let viewport = crate::viewport::EditorViewport::build(
             &document,
@@ -4510,7 +4539,7 @@ fn editor_scroll_bench() {
         started.elapsed()
     };
 
-    let step = 9.0f32;
+    let step = Pt(9.0);
     for index in 0..100 {
         frame(index as f32 * step);
     }
@@ -4578,7 +4607,7 @@ fn line_marks_sweep_matches_the_per_line_query() {
         let measure_ui = crate::test_document::test_ui();
         {
             let measure = crate::markup::InlayMeasure {
-                width: 480.0,
+                width: Pt(480.0),
                 store: &measure_store,
                 ui: &measure_ui,
             };
@@ -4639,9 +4668,9 @@ fn sticky_lines_pin_the_enclosing_scopes() {
         crate::markup::Markup::new(),
     )
     .with_syntax(syntax, &[]);
-    let mut view = crate::editor_view::EditorView::complete(document, 400.0, store, ui, &theme);
+    let mut view = crate::editor_view::EditorView::complete(document, Pt(400.0), store, ui, &theme);
 
-    view.gutter_width = 100.0;
+    view.gutter_width = Pt(100.0);
     let editor = view.editor;
     let line_height = view.document.content_height(editor) / 201.0;
 
@@ -4658,7 +4687,7 @@ fn sticky_lines_pin_the_enclosing_scopes() {
     let arena = imba::arena::Arena::default();
     let constraints = imba::constraints::Constraints {
         min: gfx::Size::default(),
-        max: gfx::Size::new(400.0, f32::MAX),
+        max: gfx::Size::new(Pt(400.0), Pt::MAX),
     };
     let drain =
         |viewport: gfx::Rect| -> Vec<imba::overlay::Overlay<'_, crate::editor_view::EditorCommand>> {
@@ -4675,48 +4704,67 @@ fn sticky_lines_pin_the_enclosing_scopes() {
         };
 
     assert!(
-        drain(gfx::Rect::from_xywh(0.0, 0.0, 400.0, 300.0)).is_empty(),
+        drain(gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(400.0), Pt(300.0))).is_empty(),
         "unscrolled: no sticky stack"
     );
 
     assert!(
-        drain(gfx::Rect::from_xywh(0.0, line_height * 10.0, 400.0, 300.0)).is_empty(),
+        drain(gfx::Rect::from_xywh(
+            Pt(0.0),
+            line_height * 10.0,
+            Pt(400.0),
+            Pt(300.0)
+        ))
+        .is_empty(),
         "a header at the top edge stays a plain line"
     );
 
-    let minted = drain(gfx::Rect::from_xywh(0.0, line_height * 20.0, 400.0, 300.0));
+    let minted = drain(gfx::Rect::from_xywh(
+        Pt(0.0),
+        line_height * 20.0,
+        Pt(400.0),
+        Pt(300.0),
+    ));
     assert_eq!(minted.len(), 1, "one request for the whole stack");
     assert!(
-        (minted[0].anchor.height() - line_height).abs() < 1.0,
+        (minted[0].anchor.height() - line_height).abs() < Pt(1.0),
         "one row"
     );
 
     let top = line_height * 60.0;
-    let minted = drain(gfx::Rect::from_xywh(0.0, top, 400.0, 300.0));
+    let minted = drain(gfx::Rect::from_xywh(Pt(0.0), top, Pt(400.0), Pt(300.0)));
     assert_eq!(minted.len(), 1);
     let overlay = minted.into_iter().next().unwrap();
-    assert!((overlay.anchor.top - top).abs() < 0.5, "pinned at the top");
     assert!(
-        (overlay.anchor.height() - line_height * 2.0).abs() < 1.0,
+        (overlay.anchor.top - top).abs() < Pt(0.5),
+        "pinned at the top"
+    );
+    assert!(
+        (overlay.anchor.height() - line_height * 2.0).abs() < Pt(1.0),
         "two rows: {}",
         overlay.anchor.height()
     );
 
     let placed = overlay.content.layout(
         &arena,
-        gfx::Size::new(400.0, 300.0),
-        gfx::Rect::from_xywh(0.0, 0.0, overlay.anchor.width(), overlay.anchor.height()),
+        gfx::Size::new(Pt(400.0), Pt(300.0)),
+        gfx::Rect::from_xywh(
+            Pt(0.0),
+            Pt(0.0),
+            overlay.anchor.width(),
+            overlay.anchor.height(),
+        ),
     );
     assert_eq!(placed.len(), 1, "the stack is one widget");
     let (at, thunk) = placed.into_iter().next().unwrap();
-    assert_eq!((at.x, at.y), (0.0, 0.0));
+    assert_eq!((at.x, at.y), (Pt(0.0), Pt(0.0)));
     let size = thunk.size();
     let widget = imba::Thunk::realize(thunk, &arena, gfx::Rect::from_size(size));
     let pressed = imba::Widget::handle_event(
         &widget,
         &arena,
         &imba::event::Event::MouseDown {
-            point: gfx::Point::new(50.0, line_height * 1.5),
+            point: gfx::Point::new(Pt(50.0), line_height * 1.5),
             button: imba::event::MouseButton::Left,
             mods: imba::event::Modifiers::default(),
             count: 1,
@@ -4732,16 +4780,21 @@ fn sticky_lines_pin_the_enclosing_scopes() {
 
     // The band and its divider run EDGE TO EDGE of the hosting pane,
     // even when the editor sits inset inside a wider host.
-    let minted = drain(gfx::Rect::from_xywh(0.0, top, 400.0, 300.0));
+    let minted = drain(gfx::Rect::from_xywh(Pt(0.0), top, Pt(400.0), Pt(300.0)));
     let overlay = minted.into_iter().next().unwrap();
-    let anchor = gfx::Rect::from_xywh(120.0, 0.0, overlay.anchor.width(), overlay.anchor.height());
+    let anchor = gfx::Rect::from_xywh(
+        Pt(120.0),
+        Pt(0.0),
+        overlay.anchor.width(),
+        overlay.anchor.height(),
+    );
     let placed = overlay
         .content
-        .layout(&arena, gfx::Size::new(1000.0, 300.0), anchor);
+        .layout(&arena, gfx::Size::new(Pt(1000.0), Pt(300.0)), anchor);
     let (at, thunk) = placed.into_iter().next().unwrap();
-    assert_eq!(at.x, 0.0, "the band starts at the pane's left edge");
+    assert_eq!(at.x, Pt(0.0), "the band starts at the pane's left edge");
     assert!(
-        (thunk.size().width - 1000.0).abs() < 0.5,
+        (thunk.size().width - Pt(1000.0)).abs() < Pt(0.5),
         "the band spans the pane: {}",
         thunk.size().width
     );
@@ -4841,13 +4894,13 @@ fn selection_rects_cover_the_range_row_by_row() {
     let one = document.selection_content_rects(editor, 2..6, store, ui, &theme);
     assert_eq!(one.len(), 1, "a single-line selection is one rect");
     let (x, y, width, height) = one[0];
-    assert!(x >= 0.0 && y >= 0.0);
-    assert!(width > 0.0 && height > 0.0);
+    assert!(x >= Pt(0.0) && y >= Pt(0.0));
+    assert!(width > Pt(0.0) && height > Pt(0.0));
     let caret = document
         .caret_content_rect(editor, 2, store, ui, &theme)
         .expect("the caret at the range start");
     assert!(
-        (y - (caret.1 - (height - caret.3).max(0.0))).abs() < height,
+        (y - (caret.1 - (height - caret.3).max(Pt(0.0)))).abs() < height,
         "the rect sits on the caret's line"
     );
 
@@ -4898,11 +4951,11 @@ fn the_first_baseline_is_cached_at_shape_time() {
             &hidden,
             &theme,
             crate::markup::InlayMeasure {
-                width: 200.0,
+                width: Pt(200.0),
                 store,
                 ui,
             },
-            0.0,
+            Pt(0.0),
             true,
         );
         assert_eq!(
@@ -4913,7 +4966,7 @@ fn the_first_baseline_is_cached_at_shape_time() {
         assert!(
             shaped
                 .first_baseline()
-                .is_some_and(|baseline| baseline > 0.0),
+                .is_some_and(|baseline| baseline > Pt(0.0)),
             "and is a real baseline for {source:?}"
         );
     }
@@ -4967,7 +5020,7 @@ fn a_markup_change_reshapes_only_the_lines_it_touches() {
         crate::viewport::EditorViewport::build(
             document,
             editor,
-            0.0..10_000.0,
+            Pt(0.0)..Pt(10_000.0),
             false,
             false,
             None,
@@ -5023,7 +5076,7 @@ fn a_small_scroll_keeps_the_overlapping_shaped_lines() {
         .map(|i| format!("line number {i} with some words\n"))
         .collect();
     let (document, editor) = ime_doc(&source);
-    let build = |band: std::ops::Range<f32>| {
+    let build = |band: std::ops::Range<Pt>| {
         crate::viewport::EditorViewport::build(
             &document,
             editor,
@@ -5036,8 +5089,8 @@ fn a_small_scroll_keeps_the_overlapping_shaped_lines() {
             &test_theme(),
         )
     };
-    let first = build(0.0..800.0);
-    let second = build(37.0..837.0);
+    let first = build(Pt(0.0)..Pt(800.0));
+    let second = build(Pt(37.0)..Pt(837.0));
     let mut overlapping = 0;
     for b in &second.lines {
         let Some(a) = first.lines.iter().find(|a| a.byte_start == b.byte_start) else {
@@ -5065,7 +5118,7 @@ fn translucent_washes_never_double_at_block_seams() {
     let mut document = crate::test_document::fenced_code_document(source);
     let theme = test_theme();
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5103,7 +5156,8 @@ fn translucent_washes_never_double_at_block_seams() {
     document.paint(
         editor,
         canvas,
-        gfx::Rect::from_xywh(0.0, 0.0, 400.0, 300.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(150.0)),
         false,
         store,
         ui,
@@ -5114,7 +5168,9 @@ fn translucent_washes_never_double_at_block_seams() {
     let bytes = pixmap.bytes();
     let row_bytes = image.width() as usize * 4;
     let x = 300usize; // far right of any glyph
-    let content = document.content_height(editor) as usize;
+    let content = crate::test_document::test_grid()
+        .y(document.content_height(editor))
+        .0 as usize;
     let first = &bytes[x * 4..x * 4 + 4];
     let first: [u8; 4] = first.try_into().expect("rgba");
     for y in 0..content.min(299) {
@@ -5156,7 +5212,7 @@ fn inline_diff_wash_is_seamless_at_retina_scale() {
     );
     let _ = left;
     let editor = right.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[hunks, extras],
@@ -5170,16 +5226,17 @@ fn inline_diff_wash_is_seamless_at_retina_scale() {
     // offsets — stripes that come and go with the scroll position
     // are sub-pixel seams between per-row bands.
     for step in 0..20u32 {
-        let scroll = step as f32 * 0.05;
+        let scroll = Pt(step as f32 * 0.05);
         let mut surface = gfx_raster::raster_tuple((800, 1200)).expect("surface");
         let canvas: &gfx::Canvas<'_> = &surface.canvas();
         canvas.clear(gfx::Color::BLACK);
-        canvas.scale(2.0, 2.0);
-        canvas.translate(0.0, -scroll);
+        let grid = crate::test_document::test_grid();
+        canvas.translate(gfx::Px::ZERO, grid.y(-scroll));
         right.paint(
             editor,
             canvas,
-            gfx::Rect::from_xywh(0.0, 0.0, 400.0, 600.0),
+            grid.translated(Pt::ZERO, -scroll),
+            gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(400.0), Pt(600.0)),
             false,
             store,
             ui,
@@ -5190,7 +5247,7 @@ fn inline_diff_wash_is_seamless_at_retina_scale() {
         let bytes = pixmap.bytes();
         let row_bytes = image.width() as usize * 4;
         let x = 760usize;
-        let content = ((right.content_height(editor) * 2.0) as usize).min(1199);
+        let content = (grid.y(right.content_height(editor)).0 as usize).min(1199);
         let at = |y: usize| -> [u8; 4] {
             bytes[y * row_bytes + x * 4..y * row_bytes + x * 4 + 4]
                 .try_into()
@@ -5222,7 +5279,7 @@ fn an_edit_above_the_viewport_leaves_an_exact_settle_target() {
         "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\n",
     );
     let editor = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5235,8 +5292,8 @@ fn an_edit_above_the_viewport_leaves_an_exact_settle_target() {
     // The widget's Viewport report: the top edge cuts 3px into
     // line 4 — RETAINED state, landed through the command road.
     let line4 = document.text().to_string().find("line 4").unwrap() as u32;
-    let top = document.height_before(editor, line4) + 3.0;
-    let report = |document: &mut Document, store: &mut imba::store::Store, top: f32| {
+    let top = document.height_before(editor, line4) + Pt(3.0);
+    let report = |document: &mut Document, store: &mut imba::store::Store, top: Pt| {
         let width = document.layout_width(editor);
         let mut batch = imba::effect::Batch::new();
         document.perform(
@@ -5246,7 +5303,7 @@ fn an_edit_above_the_viewport_leaves_an_exact_settle_target() {
             crate::editor_view::EditorCommand::Viewport {
                 width,
                 top,
-                bottom: top + 100.0,
+                bottom: top + Pt(100.0),
                 anchor: document.first_visible_byte(editor, top),
             },
             &mut batch.effects(),
@@ -5271,13 +5328,13 @@ fn an_edit_above_the_viewport_leaves_an_exact_settle_target() {
 
     assert_eq!(
         document.settle_target(editor),
-        Some(after + 3.0),
+        Some(after + Pt(3.0)),
         "the door notes exactly where the anchored line went"
     );
 
     // The next Viewport report (a frame painted at the corrected
     // offset) clears the pending correction.
-    report(&mut document, &mut store, after + 3.0);
+    report(&mut document, &mut store, after + Pt(3.0));
     assert_eq!(
         document.settle_target(editor),
         None,
@@ -5307,7 +5364,7 @@ fn a_rewrap_keeps_the_viewport_anchor_in_view() {
     let mut document =
         crate::test_document::plain_document(&format!("{}{}", long.repeat(8), "short tail\n"));
     let editor = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5319,16 +5376,16 @@ fn a_rewrap_keeps_the_viewport_anchor_in_view() {
 
     // The viewport top cuts 2px into the sixth long line.
     let line6 = (long.len() * 5) as u32;
-    let top = document.height_before(editor, line6) + 2.0;
+    let top = document.height_before(editor, line6) + Pt(2.0);
     let mut batch = Batch::new();
     document.perform(
         &mut store,
         &ui,
         editor,
         crate::editor_view::EditorCommand::Viewport {
-            width: 600.0,
+            width: Pt(600.0),
             top,
-            bottom: top + 100.0,
+            bottom: top + Pt(100.0),
             anchor: document.first_visible_byte(editor, top),
         },
         &mut batch.effects(),
@@ -5345,9 +5402,9 @@ fn a_rewrap_keeps_the_viewport_anchor_in_view() {
         &ui,
         editor,
         crate::editor_view::EditorCommand::Viewport {
-            width: 220.0,
+            width: Pt(220.0),
             top,
-            bottom: top + 100.0,
+            bottom: top + Pt(100.0),
             anchor: line6,
         },
         &mut batch.effects(),
@@ -5395,12 +5452,12 @@ fn a_rewrap_keeps_the_viewport_anchor_in_view() {
 
     let after = document.height_before(editor, line6);
     assert!(
-        after > before + 0.5,
+        after > before + Pt(0.5),
         "the rewrap grew the prefix: {before} -> {after}"
     );
     assert_eq!(
         document.settle_target(editor),
-        Some(after + 2.0),
+        Some(after + Pt(2.0)),
         "the landed rewrap re-aims at the anchored byte"
     );
 }
@@ -5413,7 +5470,7 @@ fn a_hovered_link_styles_the_viewport() {
     // are line-local, so the push must rebase by the line start.
     let mut document = plain_document("first line\nfn main() {}\n");
     let editor = document.add_editor(
-        600.0,
+        Pt(600.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5435,7 +5492,7 @@ fn a_hovered_link_styles_the_viewport() {
     let viewport = crate::viewport::EditorViewport::build(
         &document,
         editor,
-        0.0..10_000.0,
+        Pt(0.0)..Pt(10_000.0),
         false,
         false,
         None,
@@ -5476,7 +5533,7 @@ fn a_diagnostic_span_paints_its_squiggle() {
     let theme = test_theme();
     let mut document = crate::test_document::plain_document("fn main() {}\n");
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5513,7 +5570,8 @@ fn a_diagnostic_span_paints_its_squiggle() {
     document.paint(
         editor,
         canvas,
-        gfx::Rect::from_xywh(0.0, 0.0, 400.0, 60.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(30.0)),
         false,
         store,
         ui,
@@ -5550,7 +5608,7 @@ fn a_one_character_diagnostic_still_paints() {
     let theme = test_theme();
     let mut document = crate::test_document::plain_document("fn main() {}\n");
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5587,7 +5645,8 @@ fn a_one_character_diagnostic_still_paints() {
     document.paint(
         editor,
         canvas,
-        gfx::Rect::from_xywh(0.0, 0.0, 400.0, 60.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(200.0), Pt(30.0)),
         false,
         store,
         ui,
@@ -5627,7 +5686,7 @@ fn editor_resize_bench() {
     let body = "alpha beta gamma delta epsilon zeta eta theta iota kappa\n".repeat(4_000);
     let (mut document, editor) = ime_doc(&body);
     let theme = test_theme();
-    let band = 900.0f32;
+    let band = Pt(900.0);
     let mut quiet = imba::effect::Batch::new();
     // The viewport a painted frame would report: the budget for the
     // synchronous part of a repair is this band times 1.5.
@@ -5638,8 +5697,8 @@ fn editor_resize_bench() {
         ui,
         editor,
         crate::editor_view::EditorCommand::Viewport {
-            width: 900.0,
-            top: 0.0,
+            width: Pt(900.0),
+            top: Pt(0.0),
             bottom: band,
             anchor: 0,
         },
@@ -5649,7 +5708,7 @@ fn editor_resize_bench() {
         let viewport = crate::viewport::EditorViewport::build(
             &document,
             editor,
-            0.0..band,
+            Pt(0.0)..band,
             true,
             true,
             None,
@@ -5658,11 +5717,11 @@ fn editor_resize_bench() {
             &theme,
         );
         std::hint::black_box(&viewport);
-        (band / 20.0) as usize
+        (band / Pt(10.0)) as usize
     };
 
     for step in 0..6 {
-        let width = 900.0 - step as f32 * 37.0;
+        let width = Pt(900.0 - step as f32 * 37.0);
         let before = crate::parley_line::shaper(ui).shapes_so_far();
         let started = Instant::now();
         document.resize(editor, width, 0, store, ui, &theme, &mut quiet.effects());
@@ -5673,7 +5732,7 @@ fn editor_resize_bench() {
         let viewport = crate::viewport::EditorViewport::build(
             &document,
             editor,
-            0.0..band,
+            Pt(0.0)..band,
             true,
             true,
             None,
@@ -5801,7 +5860,7 @@ fn a_rowless_completion_session_leaves_the_walk_keys_to_the_caret() {
             Authority::new("local"),
             vec!["main.rs".to_owned()],
         )),
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     view.focus_text();
@@ -5898,8 +5957,8 @@ fn inlay_placement_reuses_the_painted_line() {
         crate::markup::Inlay::new(
             crate::markup::InlayMode::Left,
             FixedInlay {
-                width: 20.0,
-                height: 10.0,
+                width: Pt(20.0),
+                height: Pt(10.0),
             },
         ),
         store,
@@ -5908,7 +5967,7 @@ fn inlay_placement_reuses_the_painted_line() {
         &mut imba::effect::Batch::new().effects(),
     );
     let editor = document.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5922,7 +5981,7 @@ fn inlay_placement_reuses_the_painted_line() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     let walk = |view: &crate::editor_view::EditorView| {
@@ -5930,9 +5989,9 @@ fn inlay_placement_reuses_the_painted_line() {
         let laid = imba::layout::Layout::layout(
             imba::View::display(view, &arena, store, ui),
             &arena,
-            imba::constraints::Constraints::tight(gfx::Size::new(240.0, 400.0)),
+            imba::constraints::Constraints::tight(gfx::Size::new(Pt(240.0), Pt(400.0))),
         );
-        let widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(240.0, 400.0));
+        let widget = imba::Thunk::realize(laid, &arena, gfx::Rect::from_wh(Pt(240.0), Pt(400.0)));
         std::hint::black_box(&widget);
     };
     let shapes = || crate::parley_line::shaper(ui).shapes_so_far();
@@ -5941,7 +6000,7 @@ fn inlay_placement_reuses_the_painted_line() {
     // rows it paints. Placing an anchored inlay must not add a line.
     let mut bare = crate::test_document::plain_document(source);
     let bare_editor = bare.add_editor(
-        240.0,
+        Pt(240.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -5955,7 +6014,7 @@ fn inlay_placement_reuses_the_painted_line() {
         editor: bare_editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: Pt(0.0),
         base: None,
     };
     let before_bare = shapes();
@@ -5984,8 +6043,8 @@ fn inlay_placement_reuses_the_painted_line() {
         crate::markup::Inlay::new(
             crate::markup::InlayMode::Above,
             FixedInlay {
-                width: 20.0,
-                height: 10.0,
+                width: Pt(20.0),
+                height: Pt(10.0),
             },
         ),
         store,
@@ -6039,7 +6098,7 @@ fn cyrillic_under_the_prompt_register_paints_ink() {
         &[],
     );
     let editor = document.add_editor(
-        600.0,
+        Pt(300.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -6058,7 +6117,8 @@ fn cyrillic_under_the_prompt_register_paints_ink() {
     document.paint(
         editor,
         &surface.canvas(),
-        gfx::Rect::from_wh(400.0, 60.0),
+        crate::test_document::test_grid(),
+        gfx::Rect::from_wh(Pt(200.0), Pt(30.0)),
         false,
         store,
         ui,
@@ -6083,8 +6143,8 @@ mod postline {
     use crate::markup::{Markup, MarkupId, OverlaidMarkup, Postline};
 
     const SOURCE: &str = "short\nsecond line\n";
-    const WIDTH: f32 = 800.0;
-    const TAG: f32 = 120.0;
+    const WIDTH: Pt = Pt(800.0);
+    const TAG: Pt = Pt(120.0);
 
     /// A fixed box that records a press.
     #[derive(Clone)]
@@ -6136,7 +6196,7 @@ mod postline {
     }
 
     /// A view of `SOURCE` at `width` with a tag on the first line.
-    fn tagged(width: f32, store: &imba::store::Store) -> (EditorView, MarkupId) {
+    fn tagged(width: Pt, store: &imba::store::Store) -> (EditorView, MarkupId) {
         let ui = crate::test_document::test_ui();
         let mut view =
             EditorView::complete(plain_document(SOURCE), width, store, ui, &test_theme());
@@ -6152,13 +6212,13 @@ mod postline {
     /// The command of a press at `x` on the middle of the first line.
     fn press(
         view: &EditorView,
-        width: f32,
-        x: f32,
+        width: Pt,
+        x: Pt,
         store: &imba::store::Store,
     ) -> Option<EditorCommand> {
         let ui = crate::test_document::test_ui();
         let arena = imba::arena::Arena::default();
-        let frame = gfx::Rect::from_wh(width, 600.0);
+        let frame = gfx::Rect::from_wh(width, Pt(600.0));
         let row = view.document.element_heights(view.editor)[0].1;
         let widget = imba::Thunk::realize(
             imba::layout::Layout::layout(
@@ -6166,7 +6226,7 @@ mod postline {
                 &arena,
                 imba::constraints::Constraints {
                     min: gfx::Size::default(),
-                    max: gfx::Size::new(width, f32::MAX),
+                    max: gfx::Size::new(width, Pt::MAX),
                 },
             ),
             &arena,
@@ -6216,16 +6276,16 @@ mod postline {
 
         // The tag is `TAG` wide and ends near the right edge. A press
         // on the text at the left stays a press on the text.
-        let on_tag = press(&view, WIDTH, WIDTH - TAG * 0.5 - 20.0, &store);
+        let on_tag = press(&view, WIDTH, WIDTH - TAG * 0.5 - Pt(20.0), &store);
         let Some(EditorCommand::Postline { .. }) = &on_tag else {
             panic!("a press on the postline answers its command");
         };
         assert!(!matches!(
-            press(&view, WIDTH, WIDTH - TAG - 80.0, &store),
+            press(&view, WIDTH, WIDTH - TAG - Pt(80.0), &store),
             Some(EditorCommand::Postline { .. })
         ));
         assert!(!matches!(
-            press(&view, WIDTH, 10.0, &store),
+            press(&view, WIDTH, Pt(10.0), &store),
             Some(EditorCommand::Postline { .. })
         ));
 
@@ -6264,9 +6324,9 @@ mod postline {
     fn a_line_without_room_shows_no_postline() {
         let store = imba::store::Store::new();
         // The text of the first line leaves less than the least room.
-        let width = 90.0;
+        let width = Pt(90.0);
         let (view, _) = tagged(width, &store);
-        let anywhere = (0..9).map(|step| step as f32 * 10.0 + 5.0);
+        let anywhere = (0..9).map(|step| Pt(step as f32 * 10.0 + 5.0));
         assert!(anywhere
             .map(|x| press(&view, width, x, &store))
             .all(|command| !matches!(command, Some(EditorCommand::Postline { .. }))));

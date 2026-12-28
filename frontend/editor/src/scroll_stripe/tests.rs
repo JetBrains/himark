@@ -21,7 +21,7 @@ fn pane(document: &mut Document) -> crate::editor::EditorId {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
     let editor = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -96,7 +96,7 @@ fn flagged_styled_ranges_project_onto_the_track() {
     let outcome = derive_once(&mut document, editor);
 
     let stripes = &outcome.stripes;
-    assert!(stripes.content_height > 0.0);
+    assert!(stripes.content_height > Pt(0.0));
     assert_eq!(stripes.segments.len(), 2, "two marks, far apart");
     assert_eq!(stripes.segments[0].byte, 90);
     assert_eq!(stripes.segments[1].byte, 810);

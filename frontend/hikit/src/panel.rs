@@ -71,7 +71,7 @@ pub trait PanelView: imba::dyn_view::CloneDynView + Clone + Sized + 'static {
         None
     }
 
-    fn collapsed_height(&self, _store: &Store, _nominal_height: f32) -> Option<f32> {
+    fn collapsed_height(&self, _store: &Store, _nominal_height: gfx::Pt) -> Option<gfx::Pt> {
         None
     }
 
@@ -121,7 +121,7 @@ pub trait DynPanelView: imba::dyn_view::CloneDynView {
     fn displaced(&mut self, store: &mut Store);
     fn take_request(&mut self) -> Option<PanelRequest>;
     fn pane_row(&self) -> Option<PaneRow>;
-    fn collapsed_height(&self, store: &Store, nominal_height: f32) -> Option<f32>;
+    fn collapsed_height(&self, store: &Store, nominal_height: gfx::Pt) -> Option<gfx::Pt>;
     fn as_any(&self) -> &dyn std::any::Any;
     fn full_bleed(&self) -> bool;
     fn navigation_location_dyn(&self, store: &Store) -> Option<NavigationLocation>;
@@ -161,7 +161,7 @@ impl<P: PanelView> DynPanelView for P {
     fn pane_row(&self) -> Option<PaneRow> {
         PanelView::pane_row(self)
     }
-    fn collapsed_height(&self, store: &Store, nominal_height: f32) -> Option<f32> {
+    fn collapsed_height(&self, store: &Store, nominal_height: gfx::Pt) -> Option<gfx::Pt> {
         PanelView::collapsed_height(self, store, nominal_height)
     }
     fn as_any(&self) -> &dyn std::any::Any {

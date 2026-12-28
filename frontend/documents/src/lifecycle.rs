@@ -12,7 +12,7 @@ pub fn mount_editor(
     store: &Store,
     ui: &imba::ui::UiCtx,
     document: &mut Document,
-    width: f32,
+    width: gfx::Pt,
     target: Option<std::ops::Range<crate::text_ext::LineCol>>,
     shown: &[editor::markup::MarkupId],
     fx: &mut EditorEffects<'_>,

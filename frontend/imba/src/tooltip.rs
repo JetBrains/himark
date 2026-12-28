@@ -213,10 +213,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Thunk as _;
     use crate::anim::AnimationClock;
     use crate::leaf::leaf;
+    use crate::Thunk as _;
     use crate::Widget;
+    use gfx::Pt;
 
     struct Body;
     impl View for Body {
@@ -235,7 +236,7 @@ mod tests {
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, u32> + crate::layout::LayoutValue + 'a {
-            crate::layout::fixed(leaf(200.0, 40.0))
+            crate::layout::fixed(leaf(Pt(200.0), Pt(40.0)))
         }
     }
 
@@ -258,7 +259,7 @@ mod tests {
             _store: &'a Store,
             _ui: &'a crate::ui::UiCtx,
         ) -> impl crate::layout::Layout<'a, Infallible> + crate::layout::LayoutValue + 'a {
-            crate::layout::fixed(leaf(60.0, 24.0))
+            crate::layout::fixed(leaf(Pt(60.0), Pt(24.0)))
         }
     }
 
@@ -270,11 +271,11 @@ mod tests {
             let widget = crate::layout::Layout::layout(
                 view.display(&arena, &store, &ui),
                 &arena,
-                Constraints::tight(Size::new(200.0, 40.0)),
+                Constraints::tight(Size::new(Pt(200.0), Pt(40.0))),
             )
-            .realize(&arena, Rect::from_wh(200.0, 40.0));
+            .realize(&arena, Rect::from_wh(Pt(200.0), Pt(40.0)));
             widget
-                .handle_event(&arena, &event, Rect::from_wh(200.0, 40.0))
+                .handle_event(&arena, &event, Rect::from_wh(Pt(200.0), Pt(40.0)))
                 .into_commands()
         };
         let mut store = Store::new();
@@ -291,15 +292,15 @@ mod tests {
         let mut widget = crate::layout::Layout::layout(
             view.display(&arena, &store, &ui),
             &arena,
-            Constraints::tight(Size::new(200.0, 40.0)),
+            Constraints::tight(Size::new(Pt(200.0), Pt(40.0))),
         )
-        .realize(&arena, Rect::from_wh(200.0, 40.0));
+        .realize(&arena, Rect::from_wh(Pt(200.0), Pt(40.0)));
         let count = widget.overlays().len();
         drop(widget);
         count
     }
 
-    fn hit(x: f32, y: f32) -> Event<'static> {
+    fn hit(x: Pt, y: Pt) -> Event<'static> {
         Event::HitTest {
             point: gfx::Point::new(x, y),
             miss: false,
@@ -321,14 +322,14 @@ mod tests {
     #[test]
     fn a_rested_hover_shows_and_leaving_hides() {
         let mut view = TooltipView::new(Body, |_: &Body, _: &Store| Some(Tip));
-        drive(&mut view, hit(50.0, 10.0));
+        drive(&mut view, hit(Pt(50.0), Pt(10.0)));
         assert!(!view.showing(), "arming, not shown");
         assert_eq!(overlay_count(&view), 0);
         rest(&mut view);
         assert!(view.showing(), "the rest showed the tip");
         assert_eq!(overlay_count(&view), 1, "the tip is an overlay on the view");
 
-        drive(&mut view, hit(500.0, 300.0));
+        drive(&mut view, hit(Pt(500.0), Pt(300.0)));
         assert!(!view.showing(), "leaving hides");
         assert_eq!(overlay_count(&view), 0);
     }
@@ -336,7 +337,7 @@ mod tests {
     #[test]
     fn a_mouse_leaving_the_window_hides_the_tip() {
         let mut view = TooltipView::new(Body, |_: &Body, _: &Store| Some(Tip));
-        drive(&mut view, hit(50.0, 10.0));
+        drive(&mut view, hit(Pt(50.0), Pt(10.0)));
         rest(&mut view);
         assert!(view.showing());
         // The shells' cursor-left road: a HitTest beyond any
@@ -348,7 +349,7 @@ mod tests {
     #[test]
     fn a_view_with_nothing_to_say_never_arms() {
         let mut view = TooltipView::new(Body, |_: &Body, _: &Store| None);
-        drive(&mut view, hit(50.0, 10.0));
+        drive(&mut view, hit(Pt(50.0), Pt(10.0)));
         rest(&mut view);
         assert!(!view.showing());
         assert_eq!(overlay_count(&view), 0);

@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -21,11 +21,11 @@ use crate::diff::FragmentKind;
 use crate::editor_view::{EditorCommand, EditorView};
 use crate::theme::StyleId;
 
-const CENTER_GAP: f32 = 2.0;
+const CENTER_GAP: Pt = Pt(1.0);
 
 const MARK_FRAGMENT_CAP: usize = 512;
 
-const MARK_SLACK_PX: f32 = 2_000.0;
+const MARK_SLACK_PX: Pt = Pt(1_000.0);
 
 /// The diff VIEW's persistent state — one per face, stored in the
 /// registry's `DiffView` record. `SplitDiffView`/`UnifiedDiffView` are
@@ -507,7 +507,7 @@ impl SplitDiffView {
     fn viewport_bytes_left(&self) -> Option<Range<u32>> {
         let viewport = self.left.document.viewport(self.left.editor)?;
         let layout = &self.left.document.editors.get(&self.left.editor)?.layout;
-        let start = layout.byte_at_y((viewport.start - MARK_SLACK_PX).max(0.0));
+        let start = layout.byte_at_y((viewport.start - MARK_SLACK_PX).max(Pt::ZERO));
         let end = layout.byte_at_y(viewport.end + MARK_SLACK_PX);
 
         Some(start..end.saturating_add(4 * 1024))
@@ -516,7 +516,7 @@ impl SplitDiffView {
     fn viewport_bytes_right(&self) -> Option<Range<u32>> {
         let viewport = self.right.document.viewport(self.right.editor)?;
         let layout = &self.right.document.editors.get(&self.right.editor)?.layout;
-        let start = layout.byte_at_y((viewport.start - MARK_SLACK_PX).max(0.0));
+        let start = layout.byte_at_y((viewport.start - MARK_SLACK_PX).max(Pt::ZERO));
         let end = layout
             .byte_at_y(viewport.end + MARK_SLACK_PX)
             .saturating_add(4 * 1024);
@@ -570,7 +570,7 @@ impl SplitDiffView {
             let width = |view: &EditorView| {
                 view.document
                     .document_layout(view.editor)
-                    .map_or(0.0, |layout| layout.layout_width())
+                    .map_or(Pt::ZERO, |layout| layout.layout_width())
             };
             format!(
                 "capture widths={:.1}/{:.1} marks_dirty={} window={window:?} standing={:?}",
@@ -644,9 +644,9 @@ impl SplitDiffView {
         let width = |view: &EditorView| {
             view.document
                 .document_layout(view.editor)
-                .map_or(0.0, |layout| layout.layout_width())
+                .map_or(Pt::ZERO, |layout| layout.layout_width())
         };
-        (width(&self.left) - width(&self.right)).abs() <= 1.0
+        (width(&self.left) - width(&self.right)).abs() <= Pt(0.5)
     }
 
     fn sync_visible_owe_rest(&mut self, owed: Range<u32>) {
@@ -912,7 +912,7 @@ impl SplitDiffView {
             return;
         };
         let right_layout = &mut right_state.layout;
-        if (left_layout.layout_width() - right_layout.layout_width()).abs() > 1.0 {
+        if (left_layout.layout_width() - right_layout.layout_width()).abs() > Pt(0.5) {
             #[cfg(debug_assertions)]
             eprintln!(
                 "[diff] sync skipped: widths differ {} vs {}",
@@ -1329,10 +1329,10 @@ impl<'a> SplitDiffViewLayout<'a> {
     ) -> impl imba::Thunk<'a, <SplitDiffView as imba::View>::Command> + 'a {
         let SplitDiffViewLayout { this, store, ui } = *self;
         let width = constraints.max.width;
-        let half = ((width - CENTER_GAP) * 0.5).max(1.0);
+        let half = ((width - CENTER_GAP) * 0.5).max(Pt(0.5));
         let half_constraints = Constraints {
-            min: Size::new(half, 0.0),
-            max: Size::new(half, f32::MAX),
+            min: Size::new(half, Pt::ZERO),
+            max: Size::new(half, Pt::MAX),
         };
         let left = imba::layout::Layout::layout(
             this.left.display(arena, store, ui),
@@ -1352,21 +1352,21 @@ impl<'a> SplitDiffViewLayout<'a> {
             .divider
             .0;
         let mut pair = container(arena, Size::new(width, height));
-        pair.place(0.0, 0.0, left);
-        pair.place(half + CENTER_GAP, 0.0, right);
+        pair.place(Pt::ZERO, Pt::ZERO, left);
+        pair.place(half + CENTER_GAP, Pt::ZERO, right);
 
         let pair = pair.wrap_realized(move |pair| PairChain { pair });
 
-        pair.paint_above(move |_arena, canvas, rect| {
+        pair.paint_above(move |_arena, canvas, grid, rect| {
             let mut paint = gfx::Paint::default();
             paint.set_color(divider);
             canvas.draw_rect(
-                gfx::Rect::from_xywh(
-                    rect.left + half + CENTER_GAP * 0.5 - 0.5,
+                grid.rect(gfx::Rect::from_xywh(
+                    rect.left + half + CENTER_GAP * 0.5 - Pt(0.25),
                     rect.top,
-                    1.0,
+                    Pt(0.5),
                     rect.height(),
-                ),
+                )),
                 &paint,
             );
         })

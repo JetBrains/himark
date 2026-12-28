@@ -82,7 +82,7 @@ pub trait Navigator: Send + Sync + 'static {
 pub struct EditorPlace {
     pub location: editor::location::ResourceLocation,
     pub caret: u32,
-    pub scroll_y: f32,
+    pub scroll_y: gfx::Pt,
 }
 
 impl PartialEq for EditorPlace {

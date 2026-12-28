@@ -101,7 +101,7 @@ final class OverlayHostView: UIView {
     /// never reaches here: parking folds its layers and sleeps its
     /// link (BridgeView.setParked).
     func reconcile(for owner: HimarkBridgeView) {
-        let (epoch, pixelAnchors) = owner.engine.overlays(bridge: owner.bridgeId)
+        let (epoch, engineAnchors) = owner.engine.overlays(bridge: owner.bridgeId)
         let key = ObjectIdentifier(owner)
         let client = clients[key] ?? Client()
         if client.layers.isEmpty && epoch == client.epoch { return }
@@ -109,27 +109,24 @@ final class OverlayHostView: UIView {
         clients[key] = client
         let epochMoved = epoch != client.epoch
         if Self.traceOverlay, epochMoved {
-            let rects = pixelAnchors.map {
+            let rects = engineAnchors.map {
                 "\($0.host)(\(Int($0.rect.minX)),\(Int($0.rect.minY)) \(Int($0.rect.width))x\(Int($0.rect.height)) \($0.kind))"
             }.joined(separator: " ")
             NSLog("[overlay] bridge \(owner.bridgeId.raw): epoch \(epoch) (seen \(client.epoch)) anchors [\(rects)] layers \(client.layers.count)")
         }
-        let s = owner.pixelScale
         // The stable identity per index: the host name and which of
         // that host's overlays this is — the engine's mounts pick by
         // the same pair, so a layer keeps ITS overlay while the set
         // reorders around it.
         var seen: [String: Int] = [:]
-        let anchors = pixelAnchors.enumerated().map { index, anchor in
+        let anchors = engineAnchors.enumerated().map { index, anchor in
             let within = seen[anchor.host, default: 0]
             seen[anchor.host] = within + 1
             return (
                 identity: "\(anchor.host)#\(within)",
                 index: index,
                 kind: anchor.kind,
-                rect: CGRect(
-                    x: anchor.rect.minX / s, y: anchor.rect.minY / s,
-                    width: anchor.rect.width / s, height: anchor.rect.height / s)
+                rect: anchor.rect
             )
         }
         // PRESENCE moves with the epoch: absent identities close,
@@ -169,7 +166,7 @@ final class OverlayHostView: UIView {
             // coordinate space.
             if himark_bridge_layout(
                 owner.engine.raw, entry.bridge,
-                Float(owner.bounds.width * s), Float(owner.bounds.height * s))
+                Float(owner.bounds.width), Float(owner.bounds.height))
             {
                 himark_layout_release(owner.engine.raw, entry.bridge)
             }
@@ -194,8 +191,8 @@ final class OverlayHostView: UIView {
                 continue
             }
             let rect = CGRect(
-                x: CGFloat(cx) / s, y: CGFloat(cy) / s,
-                width: CGFloat(cw) / s, height: CGFloat(ch) / s)
+                x: CGFloat(cx), y: CGFloat(cy),
+                width: CGFloat(cw), height: CGFloat(ch))
             entry.view.overlayOrigin = rect.origin
             var frame: CGRect
             switch anchor.kind {

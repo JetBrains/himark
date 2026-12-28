@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gfx::{Canvas, Rect, Size};
+use gfx::{Canvas, Pt, Rect, Size};
 
 use crate::{
     arena::Arena, constraints::Constraints, store::Store, thunk_ext::ThunkExt, ui::UiCtx, View,
@@ -70,20 +70,21 @@ impl SvgView {
         self.intrinsic
     }
 
-    pub fn scaled(&self, width: f32) -> Size {
+    pub fn scaled(&self, width: Pt) -> Size {
         let scale = self.scale(width);
         Size::new(self.intrinsic.width * scale, self.intrinsic.height * scale)
     }
 
-    fn scale(&self, width: f32) -> f32 {
-        (width.max(1.0) / self.intrinsic.width.max(1.0)).min(self.scale_limit)
+    fn scale(&self, width: Pt) -> f32 {
+        (width.max(Pt(0.5)) / self.intrinsic.width.max(Pt(0.5))).min(self.scale_limit)
     }
 
-    pub fn paint(&self, canvas: &Canvas<'_>, rect: Rect) {
+    pub fn paint(&self, canvas: &Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let device_scale = canvas.device_scale().max(0.5);
+        let target = grid.rect(rect);
 
-        let draw_scale = (rect.width() / self.intrinsic.width.max(1.0)).min(self.scale_limit);
-        let raster_scale = draw_scale * device_scale;
+        // Pixels of raster per point of the drawing.
+        let raster_scale = self.scale(rect.width()) * grid.density.0 * device_scale;
 
         let mut cell = self.raster.lock().expect("svg raster cell");
         let stale = match cell.as_ref() {
@@ -100,17 +101,7 @@ impl SvgView {
         };
 
         let paint = gfx::Paint::default();
-        canvas.save();
-        canvas.translate(rect.left, rect.top);
-        let inverse = draw_scale / raster_scale;
-        canvas.scale(inverse, inverse);
-        canvas.draw_image(
-            image,
-            gfx::Point::new(0.0, 0.0),
-            gfx::Sampling::Linear,
-            &paint,
-        );
-        canvas.restore();
+        canvas.draw_image_rect(image, target, gfx::Sampling::Linear, &paint);
     }
 
     fn rasterize(&self, scale: f32) -> Option<gfx::Image> {
@@ -119,8 +110,8 @@ impl SvgView {
             ..Default::default()
         };
         let tree = resvg::usvg::Tree::from_str(&self.svg, &options).ok()?;
-        let width = (self.intrinsic.width * scale).ceil().max(1.0) as u32;
-        let height = (self.intrinsic.height * scale).ceil().max(1.0) as u32;
+        let width = (self.intrinsic.width.0 * scale).ceil().max(1.0) as u32;
+        let height = (self.intrinsic.height.0 * scale).ceil().max(1.0) as u32;
         let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
 
         let size = tree.size();
@@ -145,13 +136,13 @@ impl SvgView {
         let absolute =
             |name: &str| -> Option<f32> { attr(name)?.trim_end_matches("px").parse().ok() };
         if let (Some(width), Some(height)) = (absolute("width"), absolute("height")) {
-            return Some(Size::new(width, height));
+            return Some(Size::new(Pt(width), Pt(height)));
         }
         let view_box = attr("viewBox")?;
         let mut parts = view_box.split_whitespace().skip(2);
         let width: f32 = parts.next()?.parse().ok()?;
         let height: f32 = parts.next()?.parse().ok()?;
-        Some(Size::new(width, height))
+        Some(Size::new(Pt(width), Pt(height)))
     }
 }
 
@@ -196,7 +187,7 @@ impl<'a> crate::layout::Layout<'a, SvgCommand> for Scaled<'a> {
         crate::ThunkBox::new(
             arena,
             crate::leaf::leaf(size.width, size.height)
-                .paint_instead(move |_, canvas, rect| view.paint(canvas, rect)),
+                .paint_instead(move |_, canvas, grid, rect| view.paint(canvas, grid, rect)),
         )
     }
 }
@@ -212,11 +203,16 @@ mod tests {
             <style>.box { fill: #ff0000; }</style>
             <rect class="box" x="0" y="0" width="40" height="20"/>
         </svg>"##;
-        let view = SvgView::new(svg, Size::new(40.0, 20.0));
+        let view = SvgView::new(svg, Size::new(Pt(40.0), Pt(20.0)));
         let mut surface = gfx_raster::raster_tuple((40, 20)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::WHITE);
-        view.paint(canvas, Rect::from_wh(40.0, 20.0));
+        // The 40x20 pixel surface at density 2 is 20x10 points.
+        let grid = gfx::Grid {
+            density: gfx::Density(2.0),
+            origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+        };
+        view.paint(canvas, grid, Rect::from_wh(Pt(20.0), Pt(10.0)));
         let (width, _, pixels) = surface.rgba();
         let at = ((10 * width + 20) * 4) as usize;
         let (r, g, b) = (pixels[at], pixels[at + 1], pixels[at + 2]);
@@ -230,12 +226,12 @@ mod tests {
     fn intrinsic_size_reads_absolute_and_viewbox_roots() {
         assert_eq!(
             SvgView::intrinsic_size(r#"<svg width="120" height="60">"#),
-            Some(Size::new(120.0, 60.0))
+            Some(Size::new(Pt(120.0), Pt(60.0)))
         );
 
         assert_eq!(
             SvgView::intrinsic_size(r#"<svg width="100%" viewBox="0 0 115.19 190">"#),
-            Some(Size::new(115.19, 190.0))
+            Some(Size::new(Pt(115.19), Pt(190.0)))
         );
         assert_eq!(SvgView::intrinsic_size(r#"<svg width="100%">"#), None);
     }
@@ -257,7 +253,7 @@ mod raster_tests {
             <path d="M20 10 L36 10" stroke="#333333" stroke-width="2"/>
         </svg>"##;
         let intrinsic = SvgView::intrinsic_size(svg).expect("the viewBox gives the size");
-        assert_eq!(intrinsic, Size::new(40.0, 20.0));
+        assert_eq!(intrinsic, Size::new(Pt(40.0), Pt(20.0)));
 
         let view = SvgView::new(svg, intrinsic);
         let image = view.rasterize(2.0).expect("the svg rasterizes");

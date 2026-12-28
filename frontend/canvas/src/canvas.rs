@@ -22,7 +22,7 @@ use crate::rows::{
 use changesview::hichanges::{CanvasId, CanvasSource, Changes};
 use editor::env;
 use editor::{location::ResourceLocation, unified_diff::UnifiedDiffCommand};
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::effect::{AnyEffect, Effects};
 use imba::event::Placement;
 use imba::list::{ListCommand, ListSlice, ListView, StickyStyle};
@@ -126,7 +126,7 @@ pub struct Canvas {
 
     /// The width the queued rows will build at (the arming row's — one
     /// column, every row shares it).
-    prefetch_width: f32,
+    prefetch_width: Pt,
 
     /// The one speculative open in flight. The pump launches nothing
     /// while this stands; the landing clears it.
@@ -143,7 +143,7 @@ pub struct Canvas {
     /// Collapsed files' diff rows, parked with their heights — the
     /// views stay alive (a built diff keeps its editors), the list
     /// just stops holding their rows.
-    stash: rpds::HashTrieMapSync<ResourceLocation, (CanvasRow, f32)>,
+    stash: rpds::HashTrieMapSync<ResourceLocation, (CanvasRow, Pt)>,
 
     /// Built rows by their diff view — the DRESSING sweep names the
     /// views it touched (crate::DressedViews) and the canvas resizes
@@ -163,7 +163,7 @@ pub struct Canvas {
 #[derive(Clone)]
 struct Succession {
     pane: crate::diff_pane::PairPane,
-    built_width: f32,
+    built_width: Pt,
 }
 
 /// A row's lifecycle, panel-tracked — the test oracle.
@@ -219,7 +219,7 @@ impl Canvas {
             phases: rpds::HashTrieMapSync::new_sync(),
             launched: rpds::HashTrieSetSync::new_sync(),
             prefetch_queue: std::collections::VecDeque::new(),
-            prefetch_width: 0.0,
+            prefetch_width: Pt(0.0),
             prefetching: None,
             reveal: None,
             refs: 0,
@@ -234,14 +234,14 @@ impl Canvas {
     }
 
     #[doc(hidden)]
-    pub fn probe_scroll_top(&self) -> f32 {
+    pub fn probe_scroll_top(&self) -> Pt {
         self.rows.probe_viewport_top()
     }
 
     /// (title, phase, current diff-row height), in list order;
     /// collapsed files report their parked row at height zero.
     #[doc(hidden)]
-    pub fn probe_rows(&self) -> Vec<(String, RowPhase, f32)> {
+    pub fn probe_rows(&self) -> Vec<(String, RowPhase, Pt)> {
         let rows = (&self.rows);
         (0..rows.len())
             .filter_map(|index| {
@@ -258,7 +258,7 @@ impl Canvas {
                 let height = rows
                     .row_range(&CanvasKey::Diff(location.clone()))
                     .and_then(|range| rows.height_at(range.start))
-                    .unwrap_or(0.0);
+                    .unwrap_or(Pt(0.0));
                 Some((title, phase, height))
             })
             .collect()
@@ -328,7 +328,7 @@ impl Canvas {
     /// inline content height, left width, right width) — the split
     /// alignment oracle.
     #[doc(hidden)]
-    pub fn probe_half_heights(&self, store: &Store) -> Vec<(f32, f32, f32, f32, f32)> {
+    pub fn probe_half_heights(&self, store: &Store) -> Vec<(Pt, Pt, Pt, Pt, Pt)> {
         self.diff_rows()
             .into_iter()
             .filter_map(|(_, diff)| {
@@ -347,7 +347,7 @@ impl Canvas {
                     right.document.content_height(right.editor),
                     view.inline_editor
                         .map(|editor| right.document.content_height(editor))
-                        .unwrap_or(-1.0),
+                        .unwrap_or(Pt(-1.0)),
                     left.document.layout_width(left.editor),
                     right.document.layout_width(right.editor),
                 ))
@@ -495,14 +495,18 @@ impl Canvas {
                 .rows
                 .row_range(&CanvasKey::Diff(key.clone()))
                 .and_then(|range| (&self.rows).height_at(range.start))
-                .unwrap_or(0.0);
+                .unwrap_or(Pt(0.0));
             slice.push_keyed_sized(CanvasKey::Diff(key.clone()), diff, height);
             slice.cover(CanvasKey::File(key.clone()), 0..2);
             self.rows.splice_slice(start..start + 2, slice);
             // The successor is dressed: settle to its honest height.
             self.resize_key(key, store, ui, fx);
         } else {
-            let height = self.stash.get(key).map(|(_, held)| *held).unwrap_or(0.0);
+            let height = self
+                .stash
+                .get(key)
+                .map(|(_, held)| *held)
+                .unwrap_or(Pt(0.0));
             slice.cover(CanvasKey::File(key.clone()), 0..1);
             self.stash.insert_mut(key.clone(), (diff, height));
             self.rows.splice_slice(start..start + 1, slice);
@@ -630,7 +634,7 @@ impl Canvas {
         // No card margin: the row is the body and the air under it;
         // the next band's hairline closes it.
         let want = body + body_air(&env::Themes::of(store));
-        if (want - (&self.rows).height_at(index).unwrap_or(0.0)).abs() > 0.5 {
+        if (want - (&self.rows).height_at(index).unwrap_or(Pt(0.0))).abs() > Pt(0.25) {
             let rows = ListCommand::SetHeight(index, want);
             fx.scope(CanvasCommand::Rows, |fx| {
                 self.rows.perform(store, ui, rows, fx)
@@ -910,7 +914,7 @@ impl Canvas {
     /// or the file loses its sticky header (the working-copy canvas
     /// reconciles on every host touch — the commit canvas never does,
     /// which is how this once shipped asymmetrically broken).
-    fn refresh_header(&mut self, key: &ResourceLocation, file: &CanvasFile, band: f32) {
+    fn refresh_header(&mut self, key: &ResourceLocation, file: &CanvasFile, band: Pt) {
         let _ = band;
         let built = matches!(
             self.phases.get(key),
@@ -932,13 +936,13 @@ impl Canvas {
             return;
         };
         update(&mut row);
-        let band = self.rows.height_at(header.start).unwrap_or(0.0);
+        let band = self.rows.height_at(header.start).unwrap_or(Pt(0.0));
         match (&self.rows).row_range(&CanvasKey::Diff(key.clone())) {
             Some(diff_range) => {
                 let Some(diff_row) = (&self.rows).view_at(diff_range.start) else {
                     return;
                 };
-                let diff_height = self.rows.height_at(diff_range.start).unwrap_or(0.0);
+                let diff_height = self.rows.height_at(diff_range.start).unwrap_or(Pt(0.0));
                 row.collapsed = false;
                 let mut slice: ListSlice<CanvasRow, CanvasKey> = ListSlice::new();
                 slice.push_keyed_sized(CanvasKey::File(key.clone()), CanvasRow::Header(row), band);
@@ -968,7 +972,7 @@ impl Canvas {
         changes: imba::store::Id<Changes>,
         key: ResourceLocation,
         file: &CanvasFile,
-        width: f32,
+        width: Pt,
         fx: &mut Effects<'_, CanvasCommand>,
     ) {
         let Some(documents) = Changes::of(store, changes).map(|held| held.documents()) else {
@@ -1005,7 +1009,7 @@ impl Canvas {
         Self::launch_pair(store, self.changes, key.clone(), file, width, fx);
     }
 
-    fn built_width(&self, key: &ResourceLocation) -> Option<f32> {
+    fn built_width(&self, key: &ResourceLocation) -> Option<Pt> {
         let row = match (&self.rows).row_range(&CanvasKey::Diff(key.clone())) {
             Some(range) => (&self.rows).view_at(range.start),
             None => self.stash.get(key).map(|(row, _)| row.clone()),
@@ -1065,7 +1069,7 @@ impl Canvas {
         &mut self,
         store: &Store,
         index: usize,
-        width: f32,
+        width: Pt,
         fx: &mut Effects<'_, CanvasCommand>,
     ) {
         let Some(CanvasKey::Diff(location)) = (&self.rows).key_at(index).cloned() else {
@@ -1083,7 +1087,7 @@ impl Canvas {
         store: &Store,
         key: ResourceLocation,
         file: &CanvasFile,
-        width: f32,
+        width: Pt,
         fx: &mut Effects<'_, CanvasCommand>,
     ) {
         if self.launched.contains(&key) {
@@ -1101,7 +1105,7 @@ impl Canvas {
     /// never holds more than one speculative open ahead of visible
     /// work and the landings arrive spread out instead of clumping
     /// into one UI batch.
-    fn prefetch(&mut self, index: usize, width: f32) {
+    fn prefetch(&mut self, index: usize, width: Pt) {
         let rows = (&self.rows);
         self.prefetch_queue = (index + 1..rows.len())
             .filter_map(|at| match rows.key_at(at) {
@@ -1313,7 +1317,7 @@ impl Canvas {
             self.phases.get(key),
             Some(RowPhase::Built) | Some(RowPhase::Failed)
         );
-        let band = (&self.rows).height_at(start).unwrap_or(64.0);
+        let band = (&self.rows).height_at(start).unwrap_or(Pt(32.0));
         let (ordinal, split) = self
             .header_at(key)
             .map(|header| (header.ordinal, header.split))
@@ -1323,7 +1327,7 @@ impl Canvas {
                 let Some(diff) = (&self.rows).view_at(diff_range.start) else {
                     return;
                 };
-                let height = self.rows.height_at(diff_range.start).unwrap_or(0.0);
+                let height = self.rows.height_at(diff_range.start).unwrap_or(Pt(0.0));
                 self.stash.insert_mut(key.clone(), (diff, height));
                 let mut slice: ListSlice<CanvasRow, CanvasKey> = ListSlice::new();
                 slice.push_keyed_sized(
@@ -1551,10 +1555,10 @@ fn mounted(
     ui: &UiCtx,
     prep: documents::diff_views::OpenedDiffPair,
     fx: &mut Effects<'_, RowCommand>,
-) -> Option<(crate::diff_pane::PairPane, f32)> {
+) -> Option<(crate::diff_pane::PairPane, Pt)> {
     let theme = env::Themes::of(store);
     let gutter = theme.part(::editor::theme::EditorGutterChrome::KEY).width;
-    let editor_width = (prep.width - gutter).max(120.0);
+    let editor_width = (prep.width - gutter).max(Pt(60.0));
 
     let documents = Changes::of(store, changes)?.documents();
     let id = documents::diff_views::install_opened_pair(store, documents, ui, prep, true)?;
@@ -1576,8 +1580,8 @@ fn mounted(
             pane.display(&frame, store, ui),
             &frame,
             Constraints {
-                min: Size::new(editor_width, 0.0),
-                max: Size::new(editor_width + gutter, f32::MAX),
+                min: Size::new(editor_width, Pt(0.0)),
+                max: Size::new(editor_width + gutter, Pt::MAX),
             },
         );
         thunk.size().height
@@ -1877,7 +1881,7 @@ impl DiffCanvasView {
     /// first paint would — returns how many builds the arm launched
     /// (the row itself plus the prefetch horizon behind it).
     #[doc(hidden)]
-    pub fn arm_for_tests(&self, store: &mut Store, key: &ResourceLocation, width: f32) -> usize {
+    pub fn arm_for_tests(&self, store: &mut Store, key: &ResourceLocation, width: Pt) -> usize {
         let mut launched = 0;
         if let Some(mut canvas) = Canvases::take(store, self.changes, self.id) {
             let mut batch = imba::effect::Batch::new();
@@ -1960,14 +1964,14 @@ impl DiffCanvasView {
     }
 
     #[doc(hidden)]
-    pub fn probe_scroll_top(&self, store: &Store) -> f32 {
+    pub fn probe_scroll_top(&self, store: &Store) -> Pt {
         self.canvas(store)
             .map(|canvas| canvas.probe_scroll_top())
-            .unwrap_or(0.0)
+            .unwrap_or(Pt(0.0))
     }
 
     #[doc(hidden)]
-    pub fn probe_rows(&self, store: &Store) -> Vec<(String, RowPhase, f32)> {
+    pub fn probe_rows(&self, store: &Store) -> Vec<(String, RowPhase, Pt)> {
         self.canvas(store)
             .map(|canvas| canvas.probe_rows())
             .unwrap_or_default()
@@ -1981,7 +1985,7 @@ impl DiffCanvasView {
     }
 
     #[doc(hidden)]
-    pub fn probe_half_heights(&self, store: &Store) -> Vec<(f32, f32, f32, f32, f32)> {
+    pub fn probe_half_heights(&self, store: &Store) -> Vec<(Pt, Pt, Pt, Pt, Pt)> {
         self.canvas(store)
             .map(|canvas| canvas.probe_half_heights(store))
             .unwrap_or_default()
@@ -2042,7 +2046,7 @@ impl View for DiffCanvasView {
                 }
                 None => imba::layout::LayoutBox::new(
                     arena,
-                    imba::layout::Fill::<CanvasCommand>::new().height(1.0),
+                    imba::layout::Fill::<CanvasCommand>::new().height(Pt(0.5)),
                 ),
             }
         }

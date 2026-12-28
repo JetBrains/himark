@@ -8,6 +8,7 @@
 //! expand all after. The canvas computes the numbers and the state;
 //! the line only lays them out.
 
+use gfx::Pt;
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -30,9 +31,9 @@ pub struct SummaryLine {
     added_color: gfx::Color,
     removed_color: gfx::Color,
     state_color: gfx::Color,
-    gap: f32,
-    pad: f32,
-    lead: f32,
+    gap: Pt,
+    pad: Pt,
+    lead: Pt,
 
     added: Option<String>,
     removed: Option<String>,
@@ -44,7 +45,7 @@ pub struct SummaryLine {
 /// above and below one brief line — the line as the brief FONT
 /// stands it, the same box `SummaryLine::strip_height` answers. The
 /// canvas pads its list down by this much; the click tests mirror it.
-pub fn strip_height(store: &Store, ui: &UiCtx) -> f32 {
+pub fn strip_height(store: &Store, ui: &UiCtx) -> Pt {
     let pad = env::Themes::of(store)
         .part(::hikit::chrome::DiffChrome::KEY)
         .summary_pad;
@@ -87,12 +88,12 @@ impl SummaryLine {
     }
 
     /// The strip's height — see `strip_height`.
-    pub fn strip_height(&self) -> f32 {
+    pub fn strip_height(&self) -> Pt {
         self.pad * 2.0 + self.brief.line_height()
     }
 
     /// Where the line starts: the code text edge.
-    pub fn lead(&self) -> f32 {
+    pub fn lead(&self) -> Pt {
         self.lead
     }
 
@@ -131,8 +132,8 @@ impl<'a, Command: 'a> Layout<'a, Command> for SummaryLayout<'a, Command> {
         let space = brief.shaper.advance(&brief.font, " ");
         let mut row = Row::new(arena);
         let mut first = true;
-        let pad = |gap: f32, first: &mut bool| {
-            let left = if *first { 0.0 } else { gap };
+        let pad = |gap: Pt, first: &mut bool| {
+            let left = if *first { Pt::ZERO } else { gap };
             *first = false;
             Insets {
                 left,

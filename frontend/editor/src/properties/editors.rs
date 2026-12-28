@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
 use imba::effect::{block_on, Batch, EffectHandler, Message};
 use operation::{op::Op, operation::Operation};
 use proptest::prelude::*;
@@ -139,8 +140,8 @@ fn snippet() -> impl Strategy<Value = String> {
     ]
 }
 
-fn widths() -> impl Strategy<Value = f32> {
-    prop::sample::select(vec![220.0f32, 360.0, 600.0])
+fn widths() -> impl Strategy<Value = Pt> {
+    prop::sample::select(vec![Pt(220.0), Pt(360.0), Pt(600.0)])
 }
 
 fn fx() -> Batch<EditorCommand> {
@@ -149,7 +150,7 @@ fn fx() -> Batch<EditorCommand> {
 
 fn add_editor(
     document: &mut Document,
-    width: f32,
+    width: Pt,
     bounds: Option<crate::document::FragmentKey>,
     build: EditorBuild,
     store: &imba::store::Store,
@@ -281,7 +282,7 @@ fn assert_layout_fresh(
         if outside && !range.is_empty() {
             prop_assert_eq!(
                 *height,
-                0.0,
+                Pt::ZERO,
                 "{}",
                 format!("element {range:?} outside the window {window:?} takes no height")
             );
@@ -784,7 +785,13 @@ fn typing_a_breakable_word_lets_the_previous_row_absorb_it() {
     let store = seeded_store();
     let ui = test_ui();
     let mut document = plain_document("aaaaaaaaaaaa aaaaaauaa");
-    let editor = add_editor(&mut document, 220.0, None, EditorBuild::Complete, &store);
+    let editor = add_editor(
+        &mut document,
+        Pt(220.0),
+        None,
+        EditorBuild::Complete,
+        &store,
+    );
     // The first insert is what makes the row start at byte 4 a
     // REPAIRED one; a fresh build of the same text passes.
     document.set_caret(editor, 0);
@@ -817,12 +824,18 @@ fn a_window_pulled_to_the_text_start_gains_the_trailing_empty_line() {
     let key = document.add_editing_window(set, 1..2);
     let bounded = add_editor(
         &mut document,
-        220.0,
+        Pt(220.0),
         Some(key),
         EditorBuild::Bounded,
         &store,
     );
-    let whole = add_editor(&mut document, 220.0, None, EditorBuild::Complete, &store);
+    let whole = add_editor(
+        &mut document,
+        Pt(220.0),
+        None,
+        EditorBuild::Complete,
+        &store,
+    );
     document.set_caret(whole, 2);
     document.insert(whole, "\n", &store, ui, &theme(), &mut fx().effects());
     assert_eq!(

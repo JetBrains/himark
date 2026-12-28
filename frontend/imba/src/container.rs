@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 use crate::{
     arena::{Arena, ArenaVec},
@@ -13,7 +13,7 @@ use crate::{
 pub struct Container<'a, Command> {
     arena: &'a Arena,
     size: Size,
-    children: ArenaVec<'a, (f32, f32, ThunkBox<'a, Command>)>,
+    children: ArenaVec<'a, (Pt, Pt, ThunkBox<'a, Command>)>,
 }
 
 pub fn container<'a, Command: 'a>(arena: &'a Arena, size: Size) -> Container<'a, Command> {
@@ -29,14 +29,14 @@ impl<'a, Command: 'a> Container<'a, Command> {
         }
     }
 
-    pub fn place<Child>(&mut self, x: f32, y: f32, child: Child)
+    pub fn place<Child>(&mut self, x: Pt, y: Pt, child: Child)
     where
         Child: Thunk<'a, Command> + 'a,
     {
         self.place_boxed(x, y, child.boxed(self.arena));
     }
 
-    pub fn place_boxed(&mut self, x: f32, y: f32, child: ThunkBox<'a, Command>) {
+    pub fn place_boxed(&mut self, x: Pt, y: Pt, child: ThunkBox<'a, Command>) {
         self.children.push((x, y, child));
     }
 
@@ -67,12 +67,12 @@ impl<'a, Command: 'a> Container<'a, Command> {
 }
 
 impl<'a, Command: 'a> Thunk<'a, Command> for Container<'a, Command> {
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         // Propagate the TOPMOST placed line (Compose merges
         // FirstBaseline with min), offset by the child's placement.
         self.children
             .iter()
-            .filter_map(|(_, y, child)| child.first_baseline().map(|line| line + y))
+            .filter_map(|(_, y, child)| child.first_baseline().map(|line| line + *y))
             .fold(None, |best, line| {
                 Some(match best {
                     Some(best) if best <= line => best,
@@ -104,7 +104,7 @@ where
         self.container.size
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.container.first_baseline()
     }
 
@@ -130,8 +130,8 @@ struct Child<'a, Command> {
 impl<'a, Command: 'a> RealizedContainer<'a, Command> {
     pub(crate) fn place_realized(
         &mut self,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         thunk: ThunkBox<'a, Command>,
         viewport: Rect,
     ) {
@@ -259,15 +259,30 @@ impl<Command> Child<'_, Command> {
                 let Some(child_viewport) = viewport_for_child(viewport, self.rect) else {
                     return EventResult::handled();
                 };
-                let canvas = match event {
-                    Event::Paint { canvas, .. } => *canvas,
+                let (canvas, grid, focused) = match event {
+                    Event::Paint {
+                        canvas,
+                        grid,
+                        focused,
+                    } => (*canvas, *grid, *focused),
                     _ => unreachable!(),
                 };
-
+                // The child paints from its own origin: the canvas
+                // moves by whole pixels, and the child's grid keeps
+                // the exact place in the window.
+                let child_grid = grid.translated(self.rect.left, self.rect.top);
                 canvas.save();
-                canvas.translate(self.rect.left, self.rect.top);
-                canvas.clip_rect(Rect::from_size(self.rect.size()), true);
-                let result = self.widget.handle_event(arena, event, child_viewport);
+                canvas.translate(grid.x(self.rect.left), grid.y(self.rect.top));
+                canvas.clip_rect(child_grid.rect(Rect::from_size(self.rect.size())), true);
+                let result = self.widget.handle_event(
+                    arena,
+                    &Event::Paint {
+                        canvas,
+                        grid: child_grid,
+                        focused,
+                    },
+                    child_viewport,
+                );
                 canvas.restore();
                 result.reveal_translated(self.rect.left, self.rect.top)
             }

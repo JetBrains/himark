@@ -90,7 +90,7 @@ final class StageScrollHost: UIView, UIScrollViewDelegate {
     private func contentMeasured(_ size: CGSize) {
         guard let content, size.height.isFinite else { return }
         let height = max(size.height, bounds.height)
-        // Sub-pixel tolerance: the measure arrives as pixels/scale
+        // Sub-pixel tolerance: the measure arrives as a Float
         // and NEVER equals the stored CGFloat exactly — an exact
         // compare re-set the frame on every paint, and each set ran
         // layoutSubviews into a SECOND render per scroll event.
@@ -293,18 +293,17 @@ final class ComposerHost: UIView {
     private func measure() {
         guard bridge.raw != 0, bounds.width > 0 else { return }
         let raw = host.engine.raw
-        let scale = UIScreen.main.scale
-        guard himark_bridge_layout(raw, bridge, Float(bounds.width * scale), .infinity)
+        guard himark_bridge_layout(raw, bridge, Float(bounds.width), .infinity)
         else { return }
         var cw: Float = 0
         var ch: Float = 0
         _ = himark_layout_size(raw, bridge, &cw, &ch)
         himark_layout_release(raw, bridge)
         if ProcessInfo.processInfo.environment["HIMARK_TRACE_COMPOSER"] != nil {
-            NSLog("[composer] measured %.1fx%.1f px at width %.0f pt (frame %.0f pt)", cw, ch, bounds.width, bounds.height)
+            NSLog("[composer] measured %.1fx%.1f pt at width %.0f pt (frame %.0f pt)", cw, ch, bounds.width, bounds.height)
         }
         guard ch.isFinite else { return }
-        let height = CGFloat(ch) / scale
+        let height = CGFloat(ch)
         if abs(height - measured) > 0.5 {
             measured = height
             onMeasured?(height)

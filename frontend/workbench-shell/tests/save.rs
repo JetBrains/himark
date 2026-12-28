@@ -59,7 +59,7 @@ fn setup(
         Arc::new(|| {}),
     );
     let mut surface = gfx_raster::raster_tuple((800, 600)).unwrap();
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     (app, runner, arriving, writes)
 }
 
@@ -85,7 +85,7 @@ fn open_file(app: &mut Himark) -> documents::DocumentId {
         },
     )]);
     let mut surface = gfx_raster::raster_tuple((800, 600)).unwrap();
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     OpenDocuments::by_location(app.store(), app.sole_documents(), &location()).unwrap()
 }
 
@@ -203,7 +203,7 @@ fn save_all_stores_every_modified_file_and_the_title_drops_its_mark() {
             },
         )]);
         let mut surface = gfx_raster::raster_tuple((800, 600)).unwrap();
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         OpenDocuments::by_location(app.store(), app.sole_documents(), &named(name)).unwrap()
     };
     let title = |app: &Himark| {

@@ -22,7 +22,7 @@ fn app() -> (Himark, ::workbench::window::WindowId) {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let window = app.sole_window();
     (app, window)
 }

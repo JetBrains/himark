@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
+use gfx::Pt;
 use gfx_gpui::{GpuiPainter, PainterCaches};
 use gpui::{
     canvas, div, prelude::*, ClipboardItem, Context, FocusHandle, KeyDownEvent,
@@ -21,7 +22,7 @@ use himark::bridge::ViewBridgeId;
 use himark::host::ScrollPhase;
 use imba::event::Event;
 use imba::ime::ImeClient;
-use imba_gpui::events::{cursor_style_of, device_point, key_of, modifiers_of};
+use imba_gpui::events::{cursor_style_of, key_of, modifiers_of, window_point};
 
 use crate::engine::Engine;
 
@@ -55,7 +56,7 @@ impl BridgeView {
             focus: cx.focus_handle(),
             started_at: Instant::now(),
             modifiers: gpui::Modifiers::default(),
-            pointer: Cell::new(gfx::Point::new(-1.0e6, -1.0e6)),
+            pointer: Cell::new(gfx::Point::new(Pt(-1.0e6), Pt(-1.0e6))),
             cursor: Rc::new(Cell::new(gpui::CursorStyle::Arrow)),
             origin: Rc::new(Cell::new(gpui::Point::default())),
         }
@@ -96,7 +97,7 @@ impl BridgeView {
     /// The pointer left the window. Hover state lets go: a tooltip
     /// closes and a later modifier change hits nothing.
     fn pointer_left(&self, cx: &mut Context<Self>) {
-        self.pointer.set(gfx::Point::new(-1.0e6, -1.0e6));
+        self.pointer.set(gfx::Point::new(Pt(-1.0e6), Pt(-1.0e6)));
         self.dispatch_pointed(Event::window_left(), cx);
     }
 
@@ -240,8 +241,8 @@ impl Render for BridgeView {
             ))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let point = device_point(event.position, window.scale_factor());
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    let point = window_point(event.position);
                     this.pointer.set(point);
                     let taken = this.dispatch(
                         Event::MouseDown {
@@ -262,8 +263,8 @@ impl Render for BridgeView {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let point = device_point(event.position, window.scale_factor());
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    let point = window_point(event.position);
                     this.pointer.set(point);
                     this.dispatch(
                         Event::MouseDown {
@@ -278,14 +279,14 @@ impl Render for BridgeView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                    let point = device_point(event.position, window.scale_factor());
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    let point = window_point(event.position);
                     this.pointer.set(point);
                     this.dispatch(Event::MouseUp { point }, cx);
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let point = device_point(event.position, window.scale_factor());
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                let point = window_point(event.position);
                 this.pointer.set(point);
                 let mods = modifiers_of(this.modifiers);
                 if event.pressed_button == Some(MouseButton::Left) {
@@ -294,9 +295,8 @@ impl Render for BridgeView {
                     this.dispatch_pointed(Event::MouseMove { point, mods }, cx);
                 }
             }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                let scale = window.scale_factor();
-                let point = device_point(event.position, scale);
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                let point = window_point(event.position);
                 this.pointer.set(point);
                 // The ENGINE's scroll road, not a direct dispatch:
                 // its coalescer folds a trackpad's event rate into
@@ -304,11 +304,11 @@ impl Render for BridgeView {
                 // NEGATED like every shell feeds it: the engine
                 // speaks scroll offsets, AppKit speaks content
                 // motion.
-                const LINE_SCROLL_PX: f32 = 48.0;
+                const LINE_SCROLL: Pt = Pt(48.0);
                 let (delta_x, delta_y, phase) = match event.delta {
                     ScrollDelta::Pixels(delta) => (
-                        -f32::from(delta.x) * scale,
-                        -f32::from(delta.y) * scale,
+                        Pt(-f32::from(delta.x)),
+                        Pt(-f32::from(delta.y)),
                         match event.touch_phase {
                             TouchPhase::Started => ScrollPhase::Began,
                             TouchPhase::Moved => ScrollPhase::Changed,
@@ -317,12 +317,12 @@ impl Render for BridgeView {
                         },
                     ),
                     ScrollDelta::Lines(lines) => (
-                        -lines.x * LINE_SCROLL_PX * scale,
-                        -lines.y * LINE_SCROLL_PX * scale,
+                        LINE_SCROLL * -lines.x,
+                        LINE_SCROLL * -lines.y,
                         ScrollPhase::None,
                     ),
                 };
-                if delta_x != 0.0 || delta_y != 0.0 || phase == ScrollPhase::Began {
+                if delta_x != Pt::ZERO || delta_y != Pt::ZERO || phase == ScrollPhase::Began {
                     let at = this.now();
                     let changed = this.engine.raw().borrow_mut().scroll_phased_at_time(
                         this.bridge,
@@ -365,8 +365,8 @@ impl Render for BridgeView {
                         let now_ms = started_at.elapsed().as_secs_f64() * 1000.0;
                         let animating = engine.tick(now_ms);
 
-                        let width = (f32::from(bounds.size.width) * scale).max(1.0);
-                        let height = (f32::from(bounds.size.height) * scale).max(1.0);
+                        let width = Pt(f32::from(bounds.size.width)).max(Pt(1.0));
+                        let height = Pt(f32::from(bounds.size.height)).max(Pt(1.0));
                         let painter =
                             GpuiPainter::new(window, cx, bounds.origin, scale, caches.clone());
                         let reconciling = {
@@ -379,6 +379,10 @@ impl Render for BridgeView {
                                 bridge,
                                 Event::Paint {
                                     canvas: &painter,
+                                    grid: gfx::Grid {
+                                        density: gfx::Density(scale),
+                                        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                                    },
                                     focused: true,
                                 },
                                 Some(gfx::Size::new(width, height)),
@@ -395,7 +399,8 @@ impl Render for BridgeView {
                         FIRST_FRAME.call_once(|| {
                             eprintln!(
                                 "[himark-gpui] first frame painted {}x{} at scale {scale}",
-                                width as u32, height as u32
+                                (width.0 * scale) as u32,
+                                (height.0 * scale) as u32
                             );
                         });
 
@@ -506,33 +511,31 @@ impl gpui::EntityInputHandler for BridgeView {
         &mut self,
         range_utf16: std::ops::Range<usize>,
         element_bounds: gpui::Bounds<gpui::Pixels>,
-        window: &mut Window,
+        _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let (start, length) = utf16_of(&range_utf16);
         let (x, y, width, height) = self.with_ime(|client| client.first_rect(start, length))??;
-        let scale = window.scale_factor();
         Some(gpui::Bounds {
             origin: gpui::point(
-                element_bounds.origin.x + gpui::px(x / scale),
-                element_bounds.origin.y + gpui::px(y / scale),
+                element_bounds.origin.x + gpui::px(x.0),
+                element_bounds.origin.y + gpui::px(y.0),
             ),
-            size: gpui::size(gpui::px(width / scale), gpui::px(height / scale)),
+            size: gpui::size(gpui::px(width.0), gpui::px(height.0)),
         })
     }
 
     fn character_index_for_point(
         &mut self,
         point: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
+        _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let scale = window.scale_factor();
         let origin = self.origin.get();
         let index = self.with_ime(|client| {
             client.char_index_at(
-                f32::from(point.x - origin.x) * scale,
-                f32::from(point.y - origin.y) * scale,
+                Pt(f32::from(point.x - origin.x)),
+                Pt(f32::from(point.y - origin.y)),
             )
         })??;
         Some(index as usize)

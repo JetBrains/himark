@@ -10,7 +10,7 @@ use crate::{
     store::Store,
     View, Widget,
 };
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 #[derive(Clone)]
 pub struct SplitView<First, Second> {
@@ -31,14 +31,14 @@ pub enum Sizing {
     Ratio(f32),
 
     /// The first pane takes this many pixels of the axis.
-    FirstAbsolute(f32),
+    FirstAbsolute(Pt),
 }
 
 impl Sizing {
-    pub(crate) fn first_extent(self, axis: f32) -> f32 {
+    pub(crate) fn first_extent(self, axis: Pt) -> Pt {
         match self {
             Sizing::Ratio(ratio) => (axis * ratio).floor(),
-            Sizing::FirstAbsolute(px) => px.clamp(0.0, axis).floor(),
+            Sizing::FirstAbsolute(px) => px.clamp(Pt(0.0), axis).floor(),
         }
     }
 }
@@ -145,11 +145,11 @@ impl<First, Second> SplitView<First, Second> {
         match self.arrangement {
             Arrangement::Row => {
                 let first_width = self.sizing.first_extent(size.width);
-                Rect::from_xywh(first_width, 0.0, 1.0, size.height)
+                Rect::from_xywh(first_width, Pt(0.0), Pt(0.5), size.height)
             }
             Arrangement::Column => {
                 let first_height = self.sizing.first_extent(size.height);
-                Rect::from_xywh(0.0, first_height, size.width, 1.0)
+                Rect::from_xywh(Pt(0.0), first_height, size.width, Pt(0.5))
             }
         }
     }
@@ -260,11 +260,14 @@ where
         let size = constraints.max;
         let divider = split.divider_rect(size);
         let (first_size, second_origin) = match split.arrangement {
-            Arrangement::Row => (Size::new(divider.left, size.height), (divider.left, 0.0)),
-            Arrangement::Column => (Size::new(size.width, divider.top), (0.0, divider.top)),
+            Arrangement::Row => (
+                Size::new(divider.left, size.height),
+                (divider.left, Pt::ZERO),
+            ),
+            Arrangement::Column => (Size::new(size.width, divider.top), (Pt::ZERO, divider.top)),
         };
         let second_size = Size::new(size.width - second_origin.0, size.height - second_origin.1);
-        let first_rect = Rect::from_xywh(0.0, 0.0, first_size.width, first_size.height);
+        let first_rect = Rect::from_xywh(Pt(0.0), Pt(0.0), first_size.width, first_size.height);
         let second_rect = Rect::from_xywh(
             second_origin.0,
             second_origin.1,

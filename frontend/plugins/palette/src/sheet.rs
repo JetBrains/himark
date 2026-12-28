@@ -7,7 +7,7 @@
 //! compose them, nothing places pixels by hand.
 
 use editor::theme::TypeRole;
-use gfx::{Paint, Rect};
+use gfx::{Paint, Pt, Rect};
 use hikit::modal::{ModalRequest, ModalView};
 use hikit::ui::TextStyle;
 use imba::{
@@ -128,11 +128,11 @@ pub(crate) fn styled(ui: &UiCtx, role: &TypeRole, color: gfx::Color) -> TextStyl
 }
 
 /// The mono face at `size`, in `color` — keys and shortcuts.
-pub(crate) fn mono(ui: &UiCtx, size: f32, color: gfx::Color) -> TextStyle {
+pub(crate) fn mono(ui: &UiCtx, size: Pt, color: gfx::Color) -> TextStyle {
     TextStyle {
         font: hikit::fonts::mono_font(ui, size),
         color,
-        tracking: 0.0,
+        tracking: Pt::ZERO,
         shaper: imba::layout::TextShaper::of(ui),
     }
 }
@@ -143,9 +143,9 @@ pub(crate) fn mono(ui: &UiCtx, size: f32, color: gfx::Color) -> TextStyle {
 pub(crate) struct MatchMark {
     pub(crate) style: TextStyle,
     pub(crate) underline: gfx::Color,
-    pub(crate) thickness: f32,
+    pub(crate) thickness: Pt,
     /// The underline's drop below the baseline.
-    pub(crate) offset: f32,
+    pub(crate) offset: Pt,
 }
 
 impl MatchMark {
@@ -156,8 +156,8 @@ impl MatchMark {
         weight: f32,
         color: gfx::Color,
         underline: gfx::Color,
-        thickness: f32,
-        offset: f32,
+        thickness: Pt,
+        offset: Pt,
     ) -> Self {
         Self {
             style: styled(ui, &TypeRole { weight, ..*role }, color),
@@ -177,23 +177,23 @@ impl MatchMark {
         let (color, thickness, offset) = (self.underline, self.thickness, self.offset);
         // The underline may hang below the text's own box, which
         // clips what it paints: the run grows a foot to hold it.
-        let foot = (offset + thickness - metrics.descent).max(0.0).ceil();
+        let foot = (offset + thickness - metrics.descent).max(Pt::ZERO).ceil();
         hikit::ui::text(&self.style, content)
             .pad_insets(Insets {
                 bottom: foot,
                 ..Default::default()
             })
             .backdrop(
-                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, rect: Rect| {
+                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect| {
                     let mut paint = Paint::default();
                     paint.set_color(color);
                     canvas.draw_rect(
-                        Rect::from_xywh(
+                        grid.rect(Rect::from_xywh(
                             rect.left,
                             rect.top + ascent + offset,
                             rect.width(),
                             thickness,
-                        ),
+                        )),
                         &paint,
                     );
                 },
@@ -257,12 +257,12 @@ pub(crate) fn key_hints<'a, Command: 'a>(
     hints: &[(&str, &str)],
     key: &TextStyle,
     word: &TextStyle,
-    gap: f32,
+    gap: Pt,
 ) -> imba::layout::Row<'a, Command> {
     let mut row = imba::layout::Row::new(arena);
     for (index, (keys, verb)) in hints.iter().enumerate() {
         let lead = match index {
-            0 => 0.0,
+            0 => Pt::ZERO,
             _ => gap,
         };
         row = row

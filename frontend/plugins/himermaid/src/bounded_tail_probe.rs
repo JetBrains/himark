@@ -29,7 +29,7 @@ fn bounded_open_converges_over_a_mermaid_fence() {
     let background_layout = workbench_shell::test_support::test_workshop(theme());
     let mut batch = imba::effect::Batch::new();
     let editor = document.add_editor(
-        900.0,
+        gfx::Pt(450.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -43,7 +43,7 @@ fn bounded_open_converges_over_a_mermaid_fence() {
         editor,
         reports_geometry: false,
         location: None,
-        gutter_width: 0.0,
+        gutter_width: gfx::Pt::ZERO,
         base: None,
     };
     let mut store = imba::store::Store::new();
@@ -78,19 +78,19 @@ fn bounded_open_converges_over_a_mermaid_fence() {
         ));
     }
     let live = view.document.element_heights(editor);
-    let laid: f32 = live.iter().map(|(_, height)| height).sum();
+    let laid: gfx::Pt = live.iter().map(|(_, height)| *height).sum();
     let fresh = editor::editor_view::EditorView::complete(
         view.document.clone(),
-        900.0,
+        gfx::Pt(450.0),
         &imba::store::Store::new(),
         ::editor::test_document::test_ui(),
         &theme(),
     )
     .element_heights();
-    let complete: f32 = fresh.iter().map(|(_, height)| height).sum();
+    let complete: gfx::Pt = fresh.iter().map(|(_, height)| *height).sum();
     eprintln!("[probe] converged in {rounds} rounds: laid={laid:.0} complete={complete:.0}");
     assert!(
-        (laid - complete).abs() < 2.0,
+        (laid - complete).abs() < gfx::Pt(1.0),
         "the tail covered the whole document: laid={laid:.0} complete={complete:.0}"
     );
 }

@@ -5,6 +5,15 @@
 //! the frame.
 
 use gfx::Painter as _;
+use gfx::Px;
+
+fn xywh(x: f32, y: f32, width: f32, height: f32) -> gfx::Rect<gfx::Px> {
+    gfx::Rect::from_xywh(Px(x), Px(y), Px(width), Px(height))
+}
+
+fn ltrb(left: f32, top: f32, right: f32, bottom: f32) -> gfx::Rect<gfx::Px> {
+    gfx::Rect::new(Px(left), Px(top), Px(right), Px(bottom))
+}
 
 fn paint_of(color: gfx::Color) -> gfx::Paint {
     let mut paint = gfx::Paint::default();
@@ -14,12 +23,12 @@ fn paint_of(color: gfx::Color) -> gfx::Paint {
 
 fn count(
     surface: &gfx_raster::Surface,
-    rect: gfx::Rect,
+    rect: gfx::Rect<gfx::Px>,
     hit: impl Fn(gfx::Color) -> bool,
 ) -> usize {
     let mut found = 0;
-    for y in rect.top as i32..rect.bottom as i32 {
-        for x in rect.left as i32..rect.right as i32 {
+    for y in rect.top.0 as i32..rect.bottom.0 as i32 {
+        for x in rect.left.0 as i32..rect.right.0 as i32 {
             if hit(surface.color_at(x, y)) {
                 found += 1;
             }
@@ -37,48 +46,48 @@ fn quads_clips_shapes_and_text_land_where_painted() {
 
         // A red square under a translation.
         canvas.save();
-        canvas.translate(20.0, 20.0);
+        canvas.translate(Px(20.0), Px(20.0));
         canvas.draw_rect(
-            gfx::Rect::from_xywh(0.0, 0.0, 60.0, 60.0),
+            xywh(0.0, 0.0, 60.0, 60.0),
             &paint_of(gfx::Color::from_rgb(255, 0, 0)),
         );
         canvas.restore();
 
         // A blue square clipped to its left half.
         canvas.save();
-        canvas.clip_rect(gfx::Rect::from_xywh(100.0, 20.0, 30.0, 60.0), false);
+        canvas.clip_rect(xywh(100.0, 20.0, 30.0, 60.0), false);
         canvas.draw_rect(
-            gfx::Rect::from_xywh(100.0, 20.0, 60.0, 60.0),
+            xywh(100.0, 20.0, 60.0, 60.0),
             &paint_of(gfx::Color::from_rgb(0, 0, 255)),
         );
         canvas.restore();
 
         // A green rounded square straddling a clip: the mask road.
         canvas.save();
-        canvas.clip_rect(gfx::Rect::from_xywh(200.0, 20.0, 30.0, 60.0), false);
+        canvas.clip_rect(xywh(200.0, 20.0, 30.0, 60.0), false);
         canvas.draw_round_rect(
-            gfx::Rect::from_xywh(200.0, 20.0, 60.0, 60.0),
-            12.0,
-            12.0,
+            xywh(200.0, 20.0, 60.0, 60.0),
+            Px(12.0),
+            Px(12.0),
             &paint_of(gfx::Color::from_rgb(0, 160, 0)),
         );
         canvas.restore();
 
         // A shadow, and black text on a baseline.
         canvas.draw_blurred_round_rect(
-            gfx::Rect::from_xywh(300.0, 30.0, 60.0, 40.0),
-            8.0,
-            8.0,
-            6.0,
+            xywh(300.0, 30.0, 60.0, 40.0),
+            Px(8.0),
+            Px(8.0),
+            Px(6.0),
             gfx::Color::from_argb(160, 0, 0, 0),
         );
         let typeface = gfx::font::default_typeface(gfx::FontStyle::normal())
             .or_else(|| gfx::font::match_family_style("Menlo", gfx::FontStyle::normal()))
             .expect("a system face");
-        let font = gfx::Font::new(typeface, 40.0);
+        let font = gfx::Font::new(typeface, Px(40.0));
         canvas.draw_str(
             "himark",
-            gfx::Point::new(20.0, 160.0),
+            gfx::Point::new(Px(20.0), Px(160.0)),
             &font,
             &paint_of(gfx::Color::from_rgb(0, 0, 0)),
         );
@@ -87,35 +96,19 @@ fn quads_clips_shapes_and_text_land_where_painted() {
         std::fs::write(path, surface.encode_png()).expect("the frame saved");
     }
 
-    let whole = gfx::Rect::from_wh(400.0, 200.0);
+    let whole = gfx::Rect::from_wh(Px(400.0), Px(200.0));
     let red = |c: gfx::Color| c.r() > 200 && c.g() < 50 && c.b() < 50;
     let blue = |c: gfx::Color| c.b() > 200 && c.r() < 50 && c.g() < 50;
     let green = |c: gfx::Color| c.g() > 120 && c.r() < 50 && c.b() < 50;
     let dark = |c: gfx::Color| c.r() < 80 && c.g() < 80 && c.b() < 80;
 
     assert_eq!(count(&surface, whole, red), 60 * 60);
-    assert_eq!(
-        count(&surface, gfx::Rect::from_xywh(20.0, 20.0, 60.0, 60.0), red),
-        60 * 60
-    );
+    assert_eq!(count(&surface, xywh(20.0, 20.0, 60.0, 60.0), red), 60 * 60);
     assert_eq!(count(&surface, whole, blue), 30 * 60);
     // The rounded square: ink inside the clip, none past it, and
     // its clipped-away corner stays white.
-    assert!(
-        count(
-            &surface,
-            gfx::Rect::from_xywh(200.0, 20.0, 30.0, 60.0),
-            green
-        ) > 1500
-    );
-    assert_eq!(
-        count(
-            &surface,
-            gfx::Rect::from_xywh(230.0, 0.0, 60.0, 100.0),
-            green
-        ),
-        0
-    );
+    assert!(count(&surface, xywh(200.0, 20.0, 30.0, 60.0), green) > 1500);
+    assert_eq!(count(&surface, xywh(230.0, 0.0, 60.0, 100.0), green), 0);
     assert_eq!(
         surface.color_at(201, 21),
         gfx::Color::from_rgb(255, 255, 255)
@@ -127,21 +120,8 @@ fn quads_clips_shapes_and_text_land_where_painted() {
         gfx::Color::from_rgb(255, 255, 255)
     );
     // Ink sits on the baseline band, and none below it.
-    assert!(
-        count(
-            &surface,
-            gfx::Rect::from_xywh(20.0, 120.0, 200.0, 40.0),
-            dark
-        ) > 300
-    );
-    assert_eq!(
-        count(
-            &surface,
-            gfx::Rect::from_xywh(0.0, 175.0, 290.0, 25.0),
-            dark
-        ),
-        0
-    );
+    assert!(count(&surface, xywh(20.0, 120.0, 200.0, 40.0), dark) > 300);
+    assert_eq!(count(&surface, xywh(0.0, 175.0, 290.0, 25.0), dark), 0);
 }
 
 #[test]
@@ -153,9 +133,9 @@ fn a_translucent_rounded_rect_is_seamless_and_round() {
         // Fractional edges and a half-transparent ink: a piece laid
         // twice, or a gap between pieces, shows as a line.
         canvas.draw_round_rect(
-            gfx::Rect::new(20.3, 20.6, 270.7, 90.4),
-            12.5,
-            12.5,
+            ltrb(20.3, 20.6, 270.7, 90.4),
+            Px(12.5),
+            Px(12.5),
             &paint_of(gfx::Color::from_argb(128, 0, 0, 255)),
         );
     }
@@ -197,9 +177,9 @@ fn a_translucent_pill_is_seamless() {
         canvas.clear(gfx::Color::from_rgb(255, 255, 255));
         // The radius is half the height: no straight side at all.
         canvas.draw_round_rect(
-            gfx::Rect::new(20.3, 20.0, 270.7, 46.75),
-            13.375,
-            13.375,
+            ltrb(20.3, 20.0, 270.7, 46.75),
+            Px(13.375),
+            Px(13.375),
             &paint_of(gfx::Color::from_argb(128, 0, 0, 255)),
         );
     }

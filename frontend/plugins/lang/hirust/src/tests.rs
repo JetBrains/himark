@@ -44,7 +44,7 @@ fn rust_blocks_highlight_for_real() {
     let content_end = content_start + "fn main() { let x = 1; }\n".len() as u32;
     let mut document = himarkdown::document_from_markdown(source, store, ui, &test_theme());
     let _editor = document.add_editor(
-        400.0,
+        gfx::Pt(400.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -92,7 +92,7 @@ fn identifiers_carry_reference_spans() {
     let content_start = source.find("fn main").unwrap() as u32;
     let mut document = himarkdown::document_from_markdown(source, store, ui, &test_theme());
     let _editor = document.add_editor(
-        400.0,
+        gfx::Pt(400.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],

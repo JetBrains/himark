@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gfx::{Canvas, Rect, Size};
+use gfx::{Canvas, Pt, Rect, Size};
 
 use crate::{
     arena::Arena, constraints::Constraints, store::Store, thunk_ext::ThunkExt, ui::UiCtx, View,
@@ -48,8 +48,10 @@ impl ImageView {
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Option<Self> {
         let bytes = bytes.into();
         let image = decode(&bytes)?;
-        let intrinsic = Size::new(image.width() as f32, image.height() as f32);
-        if intrinsic.width < 1.0 || intrinsic.height < 1.0 {
+        // One pixel of the image is laid out as one point, as on the
+        // web.
+        let intrinsic = Size::new(Pt(image.width() as f32), Pt(image.height() as f32));
+        if image.width() < 1 || image.height() < 1 {
             return None;
         }
         Some(Self {
@@ -67,15 +69,15 @@ impl ImageView {
         &self.bytes
     }
 
-    pub fn scaled(&self, width: f32) -> Size {
-        let scale = (width.max(1.0) / self.intrinsic.width.max(1.0)).min(1.0);
+    pub fn scaled(&self, width: Pt) -> Size {
+        let scale = (width.max(Pt(0.5)) / self.intrinsic.width.max(Pt(0.5))).min(1.0);
         Size::new(
-            (self.intrinsic.width * scale).max(1.0),
-            (self.intrinsic.height * scale).max(1.0),
+            (self.intrinsic.width * scale).max(Pt(0.5)),
+            (self.intrinsic.height * scale).max(Pt(0.5)),
         )
     }
 
-    pub fn paint(&self, canvas: &Canvas<'_>, rect: Rect) {
+    pub fn paint(&self, canvas: &Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         let mut cell = self.decoded.lock().expect("image decode cell");
         if cell.is_none() {
             *cell = decode(&self.bytes);
@@ -84,7 +86,7 @@ impl ImageView {
             return;
         };
         let paint = gfx::Paint::default();
-        canvas.draw_image_rect(image, rect, gfx::Sampling::Linear, &paint);
+        canvas.draw_image_rect(image, grid.rect(rect), gfx::Sampling::Linear, &paint);
     }
 }
 
@@ -135,7 +137,7 @@ impl<'a> crate::layout::Layout<'a, ImageCommand> for Scaled<'a> {
         crate::ThunkBox::new(
             arena,
             crate::leaf::leaf(size.width, size.height)
-                .paint_instead(move |_, canvas, rect| view.paint(canvas, rect)),
+                .paint_instead(move |_, canvas, grid, rect| view.paint(canvas, grid, rect)),
         )
     }
 }
@@ -158,7 +160,7 @@ mod tests {
     #[test]
     fn encoded_bytes_decode_to_their_intrinsic_size() {
         let view = ImageView::new(png()).expect("decodes");
-        assert_eq!(view.intrinsic(), Size::new(2.0, 1.0));
+        assert_eq!(view.intrinsic(), Size::new(Pt(2.0), Pt(1.0)));
     }
 
     #[test]
@@ -169,8 +171,12 @@ mod tests {
     #[test]
     fn a_wide_image_scales_down_and_a_narrow_one_does_not() {
         let view = ImageView::new(png()).expect("decodes");
-        assert_eq!(view.scaled(1.0), Size::new(1.0, 1.0), "halved");
-        assert_eq!(view.scaled(100.0), Size::new(2.0, 1.0), "never upscaled");
+        assert_eq!(view.scaled(Pt(1.0)), Size::new(Pt(1.0), Pt(0.5)), "halved");
+        assert_eq!(
+            view.scaled(Pt(100.0)),
+            Size::new(Pt(2.0), Pt(1.0)),
+            "never upscaled"
+        );
     }
 
     #[test]
@@ -179,7 +185,16 @@ mod tests {
         let mut surface = gfx_raster::raster_tuple((2, 1)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::WHITE);
-        view.paint(canvas, Rect::from_xywh(0.0, 0.0, 2.0, 1.0));
+        // A 2x1 pixel surface at density 2 is 1 x 0.5 points.
+        let grid = gfx::Grid {
+            density: gfx::Density(2.0),
+            origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+        };
+        view.paint(
+            canvas,
+            grid,
+            Rect::from_xywh(Pt(0.0), Pt(0.0), Pt(1.0), Pt(0.5)),
+        );
         let (_, _, pixels) = surface.rgba();
         assert_eq!(&pixels[..3], &[255, 0, 0], "the red pixel painted");
     }

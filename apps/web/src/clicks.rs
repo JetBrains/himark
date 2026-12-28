@@ -16,8 +16,8 @@ impl ClickCounter {
         }
         let run = self.last_ms.is_some_and(|last| {
             (0.0..500.0).contains(&(timestamp_ms - last))
-                && (x - self.point.0).abs() <= 6.0
-                && (y - self.point.1).abs() <= 6.0
+                && (x - self.point.0).abs() <= 3.0
+                && (y - self.point.1).abs() <= 3.0
         });
         self.count = if run { (self.count + 1).min(3) } else { 1 };
         self.last_ms = Some(timestamp_ms);
@@ -43,11 +43,11 @@ mod tests {
     fn time_or_distance_starts_a_new_run() {
         let mut clicks = ClickCounter::default();
         assert_eq!(clicks.count(0.0, 10.0, 20.0, 0), Some(1));
-        assert_eq!(clicks.count(499.0, 16.0, 26.0, 0), Some(2));
-        assert_eq!(clicks.count(999.0, 16.0, 26.0, 0), Some(1));
-        assert_eq!(clicks.count(1000.0, 23.0, 26.0, 0), Some(1));
-        assert_eq!(clicks.count(1001.0, 23.0, 33.0, 0), Some(1));
-        assert_eq!(clicks.count(900.0, 23.0, 33.0, 0), Some(1));
+        assert_eq!(clicks.count(499.0, 13.0, 23.0, 0), Some(2));
+        assert_eq!(clicks.count(999.0, 13.0, 23.0, 0), Some(1));
+        assert_eq!(clicks.count(1000.0, 17.0, 23.0, 0), Some(1));
+        assert_eq!(clicks.count(1001.0, 17.0, 27.0, 0), Some(1));
+        assert_eq!(clicks.count(900.0, 17.0, 27.0, 0), Some(1));
     }
 
     #[test]

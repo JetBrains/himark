@@ -16,6 +16,7 @@ hitailnet = { path = "../../frontend/hitailnet" }
 desktop = { path = "../../frontend/desktop" }
 editor = { path = "../../frontend/editor" }
 hikit = { path = "../../frontend/hikit" }
+gfx = { path = "../../frontend/gfx" }
 myersdiff = { path = "../../frontend/myersdiff" }
 ahp-wire = { path = "../../frontend/ahp-wire" }
 documents = { path = "../../frontend/documents" }

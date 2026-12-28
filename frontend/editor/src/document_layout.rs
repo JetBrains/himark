@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
 use operation::{op::Op, operation::Operation};
 use rope::{
     cursor::Cursor, cursor::SeekMode, metrics::Measure, metrics::MetricId, metrics::Metrics,
@@ -34,11 +35,11 @@ pub(crate) struct LayoutElement {
     /// shade differently, even under the line's base direction.
     pub(crate) bidi: bool,
     pub(crate) byte_size: u32,
-    pub(crate) height: f32,
+    pub(crate) height: Pt,
 
-    pub(crate) width: f32,
+    pub(crate) width: Pt,
 
-    pub(crate) spacer_above: f32,
+    pub(crate) spacer_above: Pt,
 }
 
 #[derive(Clone)]
@@ -134,7 +135,7 @@ pub struct DocumentLayout {
 
     widths: crate::width_tree::WidthTree,
     damage: Damage,
-    layout_width: f32,
+    layout_width: Pt,
 
     window: Option<Range<u32>>,
 
@@ -147,7 +148,33 @@ pub struct DocumentLayout {
     shaped_theme: std::sync::Arc<str>,
 }
 
-pub(crate) const SYNC_LAYOUT_HEIGHT: f32 = 4_000.0;
+pub(crate) const SYNC_LAYOUT_HEIGHT: Pt = Pt(2_000.0);
+
+/// The vertical metric counts in half points, so a row of 16.5pt
+/// keeps its height and no gap opens under it.
+const VERTICAL_UNITS_PER_POINT: f32 = 2.0;
+
+/// A row's extent in the vertical metric.
+fn vertical_metric(extent: Pt) -> u32 {
+    (extent.0 * VERTICAL_UNITS_PER_POINT)
+        .ceil()
+        .min(u32::MAX as f32) as u32
+}
+
+/// Where `y` falls in the vertical metric.
+fn vertical_offset(y: Pt) -> u32 {
+    (y.max(Pt::ZERO).0 * VERTICAL_UNITS_PER_POINT) as u32
+}
+
+fn vertical_extent(metric: u32) -> Pt {
+    Pt(metric as f32 / VERTICAL_UNITS_PER_POINT)
+}
+
+/// The height a row of `extent` takes in the layout: the extent
+/// rounded up to the vertical metric's half point.
+pub(crate) fn occupied_height(extent: Pt) -> Pt {
+    vertical_extent(vertical_metric(extent))
+}
 
 impl DocumentLayout {
     pub fn build(
@@ -180,9 +207,9 @@ impl DocumentLayout {
                 line_start: true,
                 bidi: false,
                 byte_size: byte_count - covered,
-                height: 0.0,
-                width: 0.0,
-                spacer_above: 0.0,
+                height: Pt::ZERO,
+                width: Pt::ZERO,
+                spacer_above: Pt::ZERO,
             });
             layout.rope = Rope::from_iter(elements);
             layout.resync_widths(covered..byte_count);
@@ -197,7 +224,7 @@ impl DocumentLayout {
     pub(crate) fn build_slow(
         text: &Text,
         markup: crate::markup::OverlaidMarkup<'_, '_>,
-        width: f32,
+        width: Pt,
         theme: &crate::theme::Theme,
         window: Option<Range<u32>>,
     ) -> Self {
@@ -218,7 +245,7 @@ impl DocumentLayout {
     pub(crate) fn build_complete_slow(
         text: &Text,
         markup: crate::markup::OverlaidMarkup<'_, '_>,
-        width: f32,
+        width: Pt,
         theme: &crate::theme::Theme,
         window: Option<Range<u32>>,
     ) -> Self {
@@ -240,10 +267,10 @@ impl DocumentLayout {
         &mut self,
         text: &Text,
         markup: crate::markup::OverlaidMarkup<'_, '_>,
-        width: f32,
+        width: Pt,
         theme: &crate::theme::Theme,
         byte_start: u32,
-        height_budget: f32,
+        height_budget: Pt,
     ) {
         {
             let mut seeded = imba::store::Store::new();
@@ -263,7 +290,7 @@ impl DocumentLayout {
         &mut self,
         text: &Text,
         markup: crate::markup::OverlaidMarkup<'_, '_>,
-        width: f32,
+        width: Pt,
         theme: &crate::theme::Theme,
         byte_start: u32,
     ) {
@@ -299,7 +326,7 @@ impl DocumentLayout {
             rope: Rope::new(),
             widths: crate::width_tree::WidthTree::new(),
             damage: Damage::new(),
-            layout_width: 0.0,
+            layout_width: Pt::ZERO,
             window: None,
             healed: None,
             spacer_writes: None,
@@ -314,8 +341,8 @@ impl DocumentLayout {
         &self.shaped_theme
     }
 
-    pub fn height(&self) -> f32 {
-        LayoutMeasure::metric_at(&self.metrics(), VERTICAL_PX) as f32
+    pub fn height(&self) -> Pt {
+        vertical_extent(LayoutMeasure::metric_at(&self.metrics(), VERTICAL_PX))
     }
 
     pub(crate) fn bounded(&self) -> bool {
@@ -347,7 +374,7 @@ impl DocumentLayout {
         Some(from)
     }
 
-    pub fn layout_width(&self) -> f32 {
+    pub fn layout_width(&self) -> Pt {
         self.layout_width
     }
 
@@ -628,9 +655,9 @@ impl DocumentLayout {
         byte_start: u32,
     ) {
         let started = crate::startup_profile::start();
-        self.repair_region(text, markup, measure, theme, byte_start, f32::MAX);
+        self.repair_region(text, markup, measure, theme, byte_start, Pt::MAX);
         while let Some(pending) = self.repair_pending() {
-            self.repair_region(text, markup, measure, theme, pending, f32::MAX);
+            self.repair_region(text, markup, measure, theme, pending, Pt::MAX);
             debug_assert!(
                 self.repair_pending().is_none_or(|next| next > pending),
                 "layout repair must make progress: pending {pending} -> {:?} (byte_size {})",
@@ -649,7 +676,7 @@ impl DocumentLayout {
         measure: crate::markup::InlayMeasure<'_>,
         theme: &crate::theme::Theme,
         byte_start: u32,
-        height_budget: f32,
+        height_budget: Pt,
     ) {
         self.repair_region(text, markup, measure, theme, byte_start, height_budget);
     }
@@ -709,7 +736,7 @@ impl DocumentLayout {
         measure: crate::markup::InlayMeasure<'_>,
         theme: &crate::theme::Theme,
         byte_start: u32,
-        height_budget: f32,
+        height_budget: Pt,
     ) {
         let width = measure.width;
         self.layout_width = width;
@@ -865,18 +892,18 @@ impl DocumentLayout {
         );
     }
 
-    pub fn max_width(&self) -> f32 {
+    pub fn max_width(&self) -> Pt {
         self.widths.max()
     }
 
-    pub(crate) fn max_width_in(&self, range: Range<u32>) -> f32 {
+    pub(crate) fn max_width_in(&self, range: Range<u32>) -> Pt {
         self.widths.max_in(range)
     }
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn element_heights(&self) -> Vec<(u32, f32)> {
+    pub fn element_heights(&self) -> Vec<(u32, Pt)> {
         let mut out = Vec::new();
         if self.rope.is_empty() {
             return out;
@@ -961,7 +988,7 @@ impl DocumentLayout {
         self.rope.is_empty()
     }
 
-    pub(crate) fn set_spacer(&mut self, byte: u32, spacer: f32) {
+    pub(crate) fn set_spacer(&mut self, byte: u32, spacer: Pt) {
         let mut cursor = self.rope.cursor();
         if !cursor.seek(BYTES, byte, SeekMode::After) {
             return;
@@ -974,25 +1001,25 @@ impl DocumentLayout {
         self.rope = cursor.rope();
     }
 
-    pub fn height_before(&self, byte: u32) -> f32 {
+    pub fn height_before(&self, byte: u32) -> Pt {
         if self.rope.is_empty() {
-            return 0.0;
+            return Pt::ZERO;
         }
         let mut cursor = self.rope.cursor();
         let target = byte.min(self.byte_size().saturating_sub(1));
         if !cursor.seek(BYTES, target, SeekMode::After) {
-            return 0.0;
+            return Pt::ZERO;
         }
-        LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX) as f32
+        vertical_extent(LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX))
     }
 
-    pub fn byte_at_y(&self, y: f32) -> u32 {
+    pub fn byte_at_y(&self, y: Pt) -> u32 {
         let (_, _, byte) = self.cursor_at_y(y);
         byte
     }
 
     #[doc(hidden)]
-    pub fn element_spacers(&self) -> Vec<f32> {
+    pub fn element_spacers(&self) -> Vec<Pt> {
         let mut out = Vec::new();
         if self.is_empty() {
             return out;
@@ -1014,7 +1041,7 @@ impl DocumentLayout {
         if self.is_empty() {
             return ranges;
         }
-        let (mut cursor, _, mut byte_start) = self.cursor_at_y(0.0);
+        let (mut cursor, _, mut byte_start) = self.cursor_at_y(Pt::ZERO);
         loop {
             let byte_end = byte_start.saturating_add(cursor.element().byte_size);
             ranges.push(byte_start..byte_end);
@@ -1028,24 +1055,25 @@ impl DocumentLayout {
 
     pub(crate) fn cursor_at_y(
         &self,
-        scroll_y: f32,
-    ) -> (rope::cursor::Cursor<LayoutElement, LayoutMeasure>, f32, u32) {
+        scroll_y: Pt,
+    ) -> (rope::cursor::Cursor<LayoutElement, LayoutMeasure>, Pt, u32) {
         let mut cursor = self.rope.cursor();
-        let document_y = match cursor.seek(VERTICAL_PX, scroll_y.max(0.0) as u32, SeekMode::After) {
-            true => LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX) as f32,
-            false => 0.0,
+        let document_y = match cursor.seek(VERTICAL_PX, vertical_offset(scroll_y), SeekMode::After)
+        {
+            true => vertical_extent(LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX)),
+            false => Pt::ZERO,
         };
         let byte_start = LayoutMeasure::metric_at(&cursor.position(), BYTES);
         (cursor, document_y, byte_start)
     }
 
-    pub(crate) fn byte_band(&self, top: f32, bottom: f32) -> std::ops::Range<u32> {
-        let (_, _, first) = self.cursor_at_y(top.max(0.0));
+    pub(crate) fn byte_band(&self, top: Pt, bottom: Pt) -> std::ops::Range<u32> {
+        let (_, _, first) = self.cursor_at_y(top.max(Pt::ZERO));
         if bottom >= self.height() {
             let total = LayoutMeasure::metric_at(&self.metrics(), BYTES);
             return first..total.max(first);
         }
-        let (cursor, _, last_start) = self.cursor_at_y(bottom.max(0.0));
+        let (cursor, _, last_start) = self.cursor_at_y(bottom.max(Pt::ZERO));
         let last_end = last_start + cursor.element().byte_size;
         first..last_end.max(first)
     }
@@ -1053,14 +1081,14 @@ impl DocumentLayout {
     pub(crate) fn cursor_at_byte(
         &self,
         byte: u32,
-    ) -> Option<(rope::cursor::Cursor<LayoutElement, LayoutMeasure>, f32, u32)> {
+    ) -> Option<(rope::cursor::Cursor<LayoutElement, LayoutMeasure>, Pt, u32)> {
         if self.rope.is_empty() {
             return None;
         }
 
         let mut cursor = self.rope.cursor();
         cursor.seek(BYTES, byte.min(self.byte_size()), SeekMode::After);
-        let document_y = LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX) as f32;
+        let document_y = vertical_extent(LayoutMeasure::metric_at(&cursor.position(), VERTICAL_PX));
         let byte_start = LayoutMeasure::metric_at(&cursor.position(), BYTES);
         Some((cursor, document_y, byte_start))
     }
@@ -1068,7 +1096,7 @@ impl DocumentLayout {
     pub(crate) fn cursor_at_caret(
         &self,
         byte: u32,
-    ) -> Option<(rope::cursor::Cursor<LayoutElement, LayoutMeasure>, f32, u32)> {
+    ) -> Option<(rope::cursor::Cursor<LayoutElement, LayoutMeasure>, Pt, u32)> {
         let (mut cursor, mut document_y, mut byte_start) = self.cursor_at_byte(byte)?;
         loop {
             let item = cursor.element();
@@ -1135,9 +1163,9 @@ impl DocumentLayout {
                 line_start: true,
                 bidi: false,
                 byte_size: len,
-                height: 0.0,
-                width: 0.0,
-                spacer_above: 0.0,
+                height: Pt::ZERO,
+                width: Pt::ZERO,
+                spacer_above: Pt::ZERO,
             }]));
             return 0;
         }
@@ -1221,15 +1249,15 @@ impl DocumentLayout {
 }
 
 impl LayoutElement {
-    fn new(byte_size: usize, height: f32) -> Self {
+    fn new(byte_size: usize, height: Pt) -> Self {
         Self {
             safepoint: true,
             line_start: true,
             bidi: false,
             byte_size: byte_size.min(u32::MAX as usize) as u32,
             height,
-            width: 0.0,
-            spacer_above: 0.0,
+            width: Pt::ZERO,
+            spacer_above: Pt::ZERO,
         }
     }
 }
@@ -1255,9 +1283,7 @@ impl Measure<LayoutElement> for LayoutMeasure {
 
     fn measure(item: &LayoutElement) -> Self::Metrics {
         Metrics([
-            (item.height + item.spacer_above)
-                .ceil()
-                .min(u32::MAX as f32) as u32,
+            vertical_metric(item.height + item.spacer_above),
             u32::from(item.line_start),
             item.byte_size,
         ])
@@ -1341,9 +1367,9 @@ impl<'a> WindowedItems<'a> {
             line_start: true,
             bidi: false,
             byte_size,
-            height: 0.0,
-            width: 0.0,
-            spacer_above: 0.0,
+            height: Pt::ZERO,
+            width: Pt::ZERO,
+            spacer_above: Pt::ZERO,
         }
     }
 }
@@ -1474,7 +1500,7 @@ impl<'a> LayoutItems<'a> {
 
 struct BudgetedItems<'a> {
     inner: std::iter::Peekable<WindowedItems<'a>>,
-    remaining: f32,
+    remaining: Pt,
 
     remaining_items: u32,
     /// The last row handed out was of a bidi line, which is laid
@@ -1486,7 +1512,7 @@ impl Iterator for BudgetedItems<'_> {
     type Item = LayoutElement;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining <= 0.0 || self.remaining_items == 0 {
+        if self.remaining <= Pt::ZERO || self.remaining_items == 0 {
             let next = self.inner.peek()?;
             if next.byte_size != 0 && !(self.in_bidi_line && !next.line_start) {
                 return None;
@@ -1544,7 +1570,7 @@ impl Iterator for LayoutItems<'_> {
                             eprintln!("[skip] {pos}..{stop} nested={nested:?}");
                         }
                         self.run.consumed = stop;
-                        return Some(LayoutElement::new((stop - pos) as usize, 0.0));
+                        return Some(LayoutElement::new((stop - pos) as usize, Pt::ZERO));
                     }
                 }
             }
@@ -1721,7 +1747,7 @@ fn append_paragraph(
 ) {
     let byte_size = unit_end.saturating_sub(absolute_start) as usize;
     let resolved = marks.resolved(theme);
-    let item = LayoutElement::new(byte_size, resolved.block_height.unwrap_or(0.0));
+    let item = LayoutElement::new(byte_size, resolved.block_height.unwrap_or(Pt::ZERO));
     // Every row resumes a repair: a row boundary is a break
     // opportunity, and the rows after one come out the same whether
     // the line was laid from its start or from there. The one
@@ -1785,19 +1811,19 @@ fn visual_lines<'a>(
     });
     if covered_by_instead {
         let mut item = item;
-        item.height = height_from_hits(0.0, paragraph_range, &inlay_hits, measure);
+        item.height = height_from_hits(Pt::ZERO, paragraph_range, &inlay_hits, measure);
         return VisualLines::Single(Some(item));
     }
     let resolved = marks.resolved(theme);
 
     let end_gap = if marks.continues_past() {
-        0.0
+        Pt::ZERO
     } else {
         block_gap(&resolved)
     };
     if resolved.rule.is_some() {
         item.height = height_from_hits(
-            resolved.block_height.unwrap_or(0.0),
+            resolved.block_height.unwrap_or(Pt::ZERO),
             paragraph_range.clone(),
             &inlay_hits,
             measure,
@@ -1840,10 +1866,10 @@ fn visual_lines<'a>(
     inputs.base_direction = base_direction;
     let line = inputs.shape(
         measure.ui,
-        Some((width - resolved.inset.unwrap_or(0.0) * 2.0).max(60.0)),
+        Some((width - resolved.inset.unwrap_or(Pt::ZERO) * 2.0).max(Pt(30.0))),
     );
 
-    let inset = resolved.inset.unwrap_or(0.0);
+    let inset = resolved.inset.unwrap_or(Pt::ZERO);
     item.width = line.width() + inset * 2.0;
     let rows = line.rows();
     let excisions = inputs.excisions;
@@ -1880,11 +1906,11 @@ fn visual_lines<'a>(
 }
 
 fn height_from_hits(
-    text_height: f32,
+    text_height: Pt,
     range: std::ops::Range<u32>,
     hits: &[crate::markup::InlayInterval<'_>],
     measure: crate::markup::InlayMeasure<'_>,
-) -> f32 {
+) -> Pt {
     crate::markup::OverlaidMarkup::metrics_from(hits, &range, measure).total_height(text_height)
 }
 
@@ -1911,8 +1937,8 @@ struct LineSplit<'a> {
     rows: Vec<imba::shape::ShapedRow>,
     excisions: Vec<Excision>,
 
-    end_gap: f32,
-    inset: f32,
+    end_gap: Pt,
+    inset: Pt,
 
     gap_before_trailing_empty: bool,
     line_index: usize,
@@ -1926,16 +1952,16 @@ struct LineSplit<'a> {
 
     rows_share_metrics: bool,
 
-    shared_text_height: Option<f32>,
+    shared_text_height: Option<Pt>,
 }
 
 impl LineSplit<'_> {
-    fn text_height(&mut self, line_index: usize) -> Option<f32> {
+    fn text_height(&mut self, line_index: usize) -> Option<Pt> {
         if let Some(height) = self.shared_text_height {
             return Some(height);
         }
         let row = self.rows.get(line_index)?;
-        let height = (row.bottom - row.top).ceil().max(1.0);
+        let height = (row.bottom - row.top).ceil().max(Pt(0.5));
         if self.rows_share_metrics {
             self.shared_text_height = Some(height);
         }
@@ -1998,15 +2024,15 @@ impl Iterator for LineSplit<'_> {
 mod delete_accounting_tests {
     use super::*;
 
-    fn element(byte_size: u32, height: f32) -> LayoutElement {
+    fn element(byte_size: u32, height: Pt) -> LayoutElement {
         LayoutElement {
             safepoint: true,
             line_start: true,
             bidi: false,
             byte_size,
             height,
-            width: 0.0,
-            spacer_above: 0.0,
+            width: Pt(0.0),
+            spacer_above: Pt(0.0),
         }
     }
 
@@ -2018,7 +2044,11 @@ mod delete_accounting_tests {
 
     #[test]
     fn deleting_across_a_zero_byte_element_keeps_byte_accounting() {
-        let mut layout = layout_of(vec![element(10, 20.0), element(0, 0.0), element(10, 20.0)]);
+        let mut layout = layout_of(vec![
+            element(10, Pt(20.0)),
+            element(0, Pt(0.0)),
+            element(10, Pt(20.0)),
+        ]);
         layout.edit(&Operation::from_ops([
             Op::Retain(8),
             Op::Delete("abcd".to_owned()),
@@ -2029,7 +2059,11 @@ mod delete_accounting_tests {
 
     #[test]
     fn deleting_at_a_zero_byte_element_keeps_byte_accounting() {
-        let mut layout = layout_of(vec![element(10, 20.0), element(0, 0.0), element(10, 20.0)]);
+        let mut layout = layout_of(vec![
+            element(10, Pt(20.0)),
+            element(0, Pt(0.0)),
+            element(10, Pt(20.0)),
+        ]);
         layout.edit(&Operation::from_ops([
             Op::Retain(10),
             Op::Delete("ab".to_owned()),
@@ -2049,9 +2083,9 @@ mod tail_replacement_tests {
             line_start: true,
             bidi: false,
             byte_size,
-            height: 20.0,
-            width: 0.0,
-            spacer_above: 0.0,
+            height: Pt(20.0),
+            width: Pt(0.0),
+            spacer_above: Pt(0.0),
         }
     }
 

@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::anim::{Animation, AnimationClock, Easing, Motion};
 use imba::constraints::Constraints;
 use imba::View as _;
@@ -142,7 +142,7 @@ impl Document {
             .editors
             .get(&editor)
             .map(|state| state.layout.layout_width())
-            .unwrap_or(400.0);
+            .unwrap_or(Pt(200.0));
         built_card(base, base_span, width, animate, store, ui, theme)
     }
 }
@@ -154,7 +154,7 @@ impl Document {
 pub(crate) fn built_card(
     base: &Document,
     base_span: Range<u32>,
-    width: f32,
+    width: Pt,
     animate: bool,
     store: &imba::store::Store,
     ui: &imba::ui::UiCtx,
@@ -434,7 +434,7 @@ fn hard_lines(view: &mut text::text_view::TextView, range: Range<u32>) -> Range<
 pub enum BeforeCommand {
     Editor(crate::editor_view::EditorCommand),
 
-    Rewrap(f32),
+    Rewrap(Pt),
 
     Tick(AnimationClock),
 }
@@ -531,7 +531,7 @@ impl BeforeInlay {
     }
 
     #[doc(hidden)]
-    pub fn card_width(&self) -> f32 {
+    pub fn card_width(&self) -> Pt {
         self.view.layout_width()
     }
 
@@ -541,11 +541,11 @@ impl BeforeInlay {
     }
 
     fn card_size(&self, constraints: Constraints) -> Size {
-        let width = constraints.max.width.max(120.0);
+        let width = constraints.max.width.max(Pt(60.0));
         let natural = self.view.content_height();
         Size::new(
             width,
-            (natural * self.grow.value().clamp(0.0, 1.0)).max(1.0),
+            (natural * self.grow.value().clamp(0.0, 1.0)).max(Pt(0.5)),
         )
     }
 }
@@ -626,20 +626,20 @@ impl<'a> BeforeInlayLayout<'a> {
         // own gutter carries the base document's numbers and
         // its columns line up with the host editor's. The
         // animated height clips the reveal.
-        let want = (size.width - this.view.gutter_width).max(120.0);
+        let want = (size.width - this.view.gutter_width).max(Pt(60.0));
         let mut container = imba::container::container(arena, size);
         let editor = imba::layout::Layout::layout(
             this.view.display(arena, store, ui),
             arena,
             Constraints {
-                min: Size::new(size.width, 0.0),
-                max: Size::new(size.width, f32::MAX),
+                min: Size::new(size.width, Pt::ZERO),
+                max: Size::new(size.width, Pt::MAX),
             },
         )
         .map(BeforeCommand::Editor);
-        container.place(0.0, 0.0, editor);
+        container.place(Pt::ZERO, Pt::ZERO, editor);
 
-        let stale = !appearing && (this.view.layout_width() - want).abs() > 1.0;
+        let stale = !appearing && (this.view.layout_width() - want).abs() > Pt(0.5);
         container.wrap(move |inner| CardWidget {
             stale,
             want,
@@ -663,7 +663,7 @@ impl<'a> imba::layout::Layout<'a, <BeforeInlay as imba::View>::Command> for Befo
 
 struct CardWidget<Inner> {
     stale: bool,
-    want: f32,
+    want: Pt,
     animating: bool,
     inner: Inner,
 }
@@ -732,7 +732,7 @@ pub struct BuildBeforeCardsEffect {
     pub(crate) right_text: Text,
     pub(crate) base: Document,
     pub(crate) operation: Operation,
-    pub(crate) width: f32,
+    pub(crate) width: Pt,
     pub(crate) seq: u64,
     pub(crate) right_revision: u64,
 }

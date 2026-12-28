@@ -18,7 +18,7 @@ pub struct Caret {
     start: u32,
     end: u32,
     offset: u32,
-    goal_x: Option<f32>,
+    goal_x: Option<gfx::Pt>,
 }
 
 impl Caret {
@@ -44,11 +44,11 @@ impl Caret {
         self.offset
     }
 
-    pub(crate) fn goal_x(&self) -> Option<f32> {
+    pub(crate) fn goal_x(&self) -> Option<gfx::Pt> {
         self.goal_x
     }
 
-    pub(crate) fn with_goal(mut self, x: f32) -> Self {
+    pub(crate) fn with_goal(mut self, x: gfx::Pt) -> Self {
         self.goal_x = Some(x);
         self
     }

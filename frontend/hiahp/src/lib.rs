@@ -118,7 +118,10 @@ impl EffectHandler<himark::opening::OpenDiffByLocationsEffect> for OpenDiffByLoc
     async fn handle(&self, effect: himark::opening::OpenDiffByLocationsEffect) -> AppCommand {
         // The pane's editor width is resolved by `install_opened_pair`
         // (non-embedded → OPEN_HALF_WIDTH); the carried width is unused.
-        let pair = self.0.open_pair(effect.old, effect.new, 0.0).await;
+        let pair = self
+            .0
+            .open_pair(effect.old, effect.new, gfx::Pt::ZERO)
+            .await;
         if pair.failed {
             // Both sides absent → both were fetched, so a built side
             // carries its location for the notice.

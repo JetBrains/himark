@@ -107,7 +107,7 @@ impl BackgroundLayout {
     /// Run `f` with this handler's measure ctx.
     pub fn measure<R>(
         &self,
-        width: f32,
+        width: gfx::Pt,
         f: impl FnOnce(crate::markup::InlayMeasure<'_>) -> R,
     ) -> R {
         let kept = self.measure.lock().expect("background_layout measure");

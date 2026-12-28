@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use editor::location::ResourceLocation;
-use gfx::Size;
+use gfx::{Pt, Size};
 use hikit::forest::TreeRow;
 use hikit::tree_item::{TreeItemCommand, TreeItemView, TreeLabelCommand};
 use imba::{
@@ -107,7 +107,7 @@ impl View for CommentsRow {
             .part(::editor::theme::WindowChrome::KEY)
             .side_text_edge
             - theme.part(::hikit::chrome::TreeChrome::KEY).text_x)
-            .max(0.0);
+            .max(Pt(0.0));
         row.pad_insets(imba::layout::Insets {
             left: lead,
             ..Default::default()
@@ -191,7 +191,7 @@ impl View for CommentLine {
 struct QuoteLine<'a, Command> {
     quote: imba::layout::Text,
     trail: imba::layout::Row<'a, Command>,
-    gap: f32,
+    gap: Pt,
 }
 
 impl<Command> LayoutValue for QuoteLine<'_, Command> {}
@@ -212,7 +212,7 @@ impl<'a, Command: 'a> Layout<'a, Command> for QuoteLine<'a, Command> {
         };
         let trail = trail.measure(arena, loose);
         let reserved = trail.size().width + gap;
-        let bounded = constraints.max.width < f32::MAX / 2.0;
+        let bounded = constraints.max.width < Pt::MAX / 2.0;
         let quote = Layout::<Command>::measure(
             quote,
             arena,
@@ -220,8 +220,8 @@ impl<'a, Command: 'a> Layout<'a, Command> for QuoteLine<'a, Command> {
                 min: Size::default(),
                 max: Size::new(
                     match bounded {
-                        true => (constraints.max.width - reserved).max(0.0),
-                        false => f32::MAX,
+                        true => (constraints.max.width - reserved).max(Pt(0.0)),
+                        false => Pt::MAX,
                     },
                     constraints.max.height,
                 ),
@@ -229,7 +229,7 @@ impl<'a, Command: 'a> Layout<'a, Command> for QuoteLine<'a, Command> {
         );
         imba::layout::Row::new(arena)
             .child_by_baseline(imba::layout::fixed(quote))
-            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .child_by_baseline(imba::layout::fixed(trail).pad_insets(imba::layout::Insets {
                 left: gap,
                 ..Default::default()

@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use gfx::{Color, Painter as _, Rect};
+use gfx::{Color, Painter as _, Pt, Px, Rect};
 use proptest::prelude::*;
 
 use super::{
@@ -35,25 +35,47 @@ struct Raster {
     png: Option<Vec<u8>>,
 }
 
+/// The surfaces are pixels on a monitor of this density; the editor
+/// lays out in points.
+fn grid() -> gfx::Grid {
+    gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+    }
+}
+
+/// The pixel rows that the band `band` of the document covers in a
+/// paint of the whole document.
+fn pixel_rows(band: Range<Pt>) -> Range<usize> {
+    let grid = grid();
+    grid.y(band.start).0 as usize..grid.y(band.end).0 as usize
+}
+
 /// Paint the band `top..bottom` of the editor into a surface exactly
 /// that tall, the canvas translated so the band's top is the
-/// surface's first row — the way a scrolled pane paints.
+/// surface's first row — the way a scrolled pane paints. `width` and
+/// the band are in points.
 fn paint(
     document: &Document,
     editor: EditorId,
     width: i32,
-    band: Range<f32>,
+    band: Range<Pt>,
     store: &imba::store::Store,
     ui: &imba::ui::UiCtx,
 ) -> Raster {
-    let height = ((band.end - band.start).ceil() as i32).max(1);
+    let grid = grid();
+    let layout_width = Pt(width as f32);
+    let top = grid.y(band.start);
+    let height = ((grid.y(band.end) - top).0 as i32).max(1);
+    let width = grid.x(layout_width).0 as i32;
     let mut surface = gfx_raster::raster_tuple((width, height)).expect("a raster surface");
     surface.canvas().clear(CLEAR);
-    surface.canvas().translate(0.0, -band.start);
+    surface.canvas().translate(Px::ZERO, -top);
     document.paint(
         editor,
         &surface.canvas(),
-        Rect::from_xywh(0.0, band.start, width as f32, band.end - band.start),
+        grid,
+        Rect::from_xywh(Pt::ZERO, band.start, layout_width, band.end - band.start),
         false,
         store,
         ui,
@@ -109,9 +131,9 @@ fn assert_same_pixels(
     // page colour by a level, which is still the edge, not a plateau
     // (the 2026-10-27 finding at a code box's bottom-right corner).
     const CHOP: u8 = NOISE + 2;
-    let radius = theme()
-        .part(crate::theme::CodePanelChrome::KEY)
-        .radius
+    let radius = grid()
+        .length(theme().part(crate::theme::CodePanelChrome::KEY).radius)
+        .0
         .ceil() as usize;
     let height = a_bytes.len() / row.max(1);
     let same = |x: &[u8], y: &[u8]| x.iter().zip(y).all(|(x, y)| x.abs_diff(*y) <= NOISE);
@@ -188,7 +210,7 @@ fn assert_same_pixels(
 
 fn complete_editor(
     document: &mut Document,
-    width: f32,
+    width: Pt,
     store: &imba::store::Store,
     ui: &imba::ui::UiCtx,
 ) -> EditorId {
@@ -216,27 +238,30 @@ fn live_matches_fresh(spec: &Spec, width: i32, edits: &[EditSpec]) -> Result<(),
     let store = imba::store::Store::new();
     let ui = test_ui();
     let mut document = gen::build(spec);
-    let editor = complete_editor(&mut document, width as f32, &store, ui);
+    let editor = complete_editor(&mut document, Pt(width as f32), &store, ui);
     for edit in edits {
         if let Some(operation) = gen::resolve(document.text(), edit) {
             document.edit(&operation, &store, ui, &theme(), fx!());
         }
     }
     settle(&mut document);
-    let height = document.content_height(editor).ceil().clamp(1.0, 800.0);
-    let live = paint(&document, editor, width, 0.0..height, &store, ui);
+    let height = document
+        .content_height(editor)
+        .ceil()
+        .clamp(Pt(1.0), Pt(800.0));
+    let live = paint(&document, editor, width, Pt::ZERO..height, &store, ui);
 
     let mut fresh_document = document.substance();
-    let fresh_editor = complete_editor(&mut fresh_document, width as f32, &store, ui);
+    let fresh_editor = complete_editor(&mut fresh_document, Pt(width as f32), &store, ui);
     let fresh = paint(
         &fresh_document,
         fresh_editor,
         width,
-        0.0..height,
+        Pt::ZERO..height,
         &store,
         ui,
     );
-    assert_same_pixels(&live, &fresh, 0..height as usize, "live vs fresh")
+    assert_same_pixels(&live, &fresh, pixel_rows(Pt::ZERO..height), "live vs fresh")
 }
 
 /// A scrolled pane paints a band of the document; the band must be
@@ -247,9 +272,20 @@ fn band_matches_whole(spec: &Spec, width: i32, top: f32, band: i32) -> Result<()
     let store = imba::store::Store::new();
     let ui = test_ui();
     let mut document = gen::build(spec);
-    let editor = complete_editor(&mut document, width as f32, &store, ui);
-    let total = document.content_height(editor).ceil().clamp(1.0, 1200.0) as i32;
-    let whole = paint(&document, editor, width, 0.0..total as f32, &store, ui);
+    let editor = complete_editor(&mut document, Pt(width as f32), &store, ui);
+    let total = document
+        .content_height(editor)
+        .ceil()
+        .clamp(Pt(1.0), Pt(1200.0))
+        .0 as i32;
+    let whole = paint(
+        &document,
+        editor,
+        width,
+        Pt::ZERO..Pt(total as f32),
+        &store,
+        ui,
+    );
     let top = (((total - 1) as f32) * top).floor() as i32;
     let bottom = (top + band).min(total);
     prop_assume!(bottom > top);
@@ -257,14 +293,14 @@ fn band_matches_whole(spec: &Spec, width: i32, top: f32, band: i32) -> Result<()
         &document,
         editor,
         width,
-        top as f32..bottom as f32,
+        Pt(top as f32)..Pt(bottom as f32),
         &store,
         ui,
     );
     assert_same_pixels(
         &whole,
         &slice,
-        top as usize..bottom as usize,
+        pixel_rows(Pt(top as f32)..Pt(bottom as f32)),
         &format!("rows {top}..{bottom} of {total}"),
     )
 }
@@ -292,11 +328,14 @@ proptest! {
         let store = imba::store::Store::new();
         let ui = test_ui();
         let mut document = gen::build(&spec);
-        let editor = complete_editor(&mut document, width as f32, &store, ui);
-        let height = document.content_height(editor).ceil().clamp(1.0, 800.0);
-        let first = paint(&document, editor, width, 0.0..height, &store, ui);
-        let second = paint(&document, editor, width, 0.0..height, &store, ui);
-        assert_same_pixels(&first, &second, 0..height as usize, "first vs second paint")?;
+        let editor = complete_editor(&mut document, Pt(width as f32), &store, ui);
+        let height = document
+        .content_height(editor)
+        .ceil()
+        .clamp(Pt(1.0), Pt(800.0));
+        let first = paint(&document, editor, width, Pt::ZERO..height, &store, ui);
+        let second = paint(&document, editor, width, Pt::ZERO..height, &store, ui);
+        assert_same_pixels(&first, &second, pixel_rows(Pt::ZERO..height), "first vs second paint")?;
     }
 
     #[test]

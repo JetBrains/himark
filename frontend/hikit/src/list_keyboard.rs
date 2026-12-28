@@ -12,7 +12,7 @@
 use std::any::Any;
 use std::hash::Hash;
 
-use gfx::{Paint, Rect, Size};
+use gfx::{Paint, Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -450,7 +450,7 @@ where
     }
 }
 
-const PILL_INPUT_WIDTH: f32 = 220.0;
+const PILL_INPUT_WIDTH: Pt = Pt(110.0);
 
 /// One more wrapper layer, one more line each: the controller
 /// forwards the ops and peels its own `Inner` on inspection, so a
@@ -649,7 +649,7 @@ where
         // sizing law (ThunkBox) guarantees that is a real size.
         let size = imba::Thunk::size(&inner);
         let mut root = imba::container::container(arena, size);
-        root.place(0.0, 0.0, inner);
+        root.place(Pt(0.0), Pt(0.0), inner);
 
         let searching = this.searching();
 
@@ -657,8 +657,8 @@ where
             let chrome = editor::env::Themes::of(store).part(crate::chrome::PeekerChrome::KEY);
             // The pill wraps the input editor's TRUE line height —
             // the chrome never clips the text it hosts.
-            let input_height = lane.input.content_height().max(1.0);
-            let pill_height = (input_height + 6.0).max(chrome.row_height * 0.75);
+            let input_height = lane.input.content_height().max(Pt(0.5));
+            let pill_height = (input_height + Pt(3.0)).max(chrome.row_height * 0.75);
 
             let input = imba::layout::Layout::layout(
                 lane.input.display(arena, store, ui),
@@ -670,7 +670,7 @@ where
                 inner,
                 open: searching,
             });
-            let pill_width = PILL_INPUT_WIDTH + 16.0;
+            let pill_width = PILL_INPUT_WIDTH + Pt(8.0);
             let mut pill = imba::container::container(arena, Size::new(pill_width, pill_height));
             if searching {
                 let fill = chrome.background.0;
@@ -678,31 +678,38 @@ where
                 let backdrop = imba::leaf::leaf::<
                     <ListKeyboardController<T, S> as imba::View>::Command,
                 >(pill_width, pill_height)
-                .paint_instead(move |_arena, canvas, rect| {
+                .paint_instead(move |_arena, canvas, grid, rect| {
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
                     paint.set_color(fill);
-                    canvas.draw_round_rect(rect, 6.0, 6.0, &paint);
+                    let rect = grid.rect(rect);
+                    let radius = grid.length(Pt(3.0));
+                    canvas.draw_round_rect(rect, radius, radius, &paint);
                     let mut edge = Paint::default();
                     edge.set_anti_alias(true);
                     edge.set_color(rule);
                     edge.set_style(gfx::paint::Style::Stroke);
+                    let stroke = grid.length(Pt(0.5));
+                    edge.set_stroke_width(stroke);
                     canvas.draw_round_rect(
-                        Rect::from_xywh(
-                            rect.left + 0.5,
-                            rect.top + 0.5,
-                            rect.width() - 1.0,
-                            rect.height() - 1.0,
-                        ),
-                        6.0,
-                        6.0,
+                        rect.with_inset((stroke * 0.5, stroke * 0.5)),
+                        radius,
+                        radius,
                         &edge,
                     );
                 });
-                pill.place(0.0, 0.0, backdrop);
+                pill.place(Pt(0.0), Pt(0.0), backdrop);
             }
-            pill.place(8.0, ((pill_height - input_height) * 0.5).max(0.0), input);
-            root.place((size.width - pill_width - 8.0).max(0.0), 4.0, pill);
+            pill.place(
+                Pt(4.0),
+                ((pill_height - input_height) * 0.5).max(Pt(0.0)),
+                input,
+            );
+            root.place(
+                (size.width - pill_width - Pt(4.0)).max(Pt(0.0)),
+                Pt(2.0),
+                pill,
+            );
         }
 
         let stale = searching
@@ -723,7 +730,7 @@ where
             Event::KeyDown { key, .. } => this.table_key(*key),
             _ => EventResult::Ignored,
         });
-        root.place(0.0, 0.0, keymap);
+        root.place(Pt(0.0), Pt(0.0), keymap);
         root
     }
 }
@@ -770,10 +777,15 @@ where
         viewport: Rect,
     ) -> EventResult<Command> {
         match event {
-            Event::Paint { canvas, focused } => self.inner.handle_event(
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => self.inner.handle_event(
                 arena,
                 &Event::Paint {
                     canvas: *canvas,
+                    grid: *grid,
                     focused: *focused && self.open,
                 },
                 viewport,
@@ -834,9 +846,13 @@ mod tests {
             &arena,
             &Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: true,
             },
-            Rect::from_wh(1.0, 1.0),
+            Rect::from_wh(Pt(1.0), Pt(1.0)),
         );
 
         assert_eq!(observed.get(), Some(false));
@@ -851,9 +867,13 @@ mod tests {
             &arena,
             &Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: true,
             },
-            Rect::from_wh(1.0, 1.0),
+            Rect::from_wh(Pt(1.0), Pt(1.0)),
         );
 
         assert_eq!(observed.get(), Some(true));

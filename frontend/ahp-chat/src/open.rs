@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use std::sync::Arc;
 
 use documents::FetchDocumentEffect;
@@ -170,7 +171,7 @@ impl DiffOpenShop {
         &self,
         old: documents::diff_views::DiffSideInput,
         new: documents::diff_views::DiffSideInput,
-        width: f32,
+        width: Pt,
     ) -> documents::diff_views::OpenedDiffPair {
         let (old_side, old_present) = self.resolve(old).await;
         let (new_side, new_present) = self.resolve(new).await;

@@ -36,6 +36,17 @@ pub fn test_ui() -> &'static imba::ui::UiCtx {
     UI.with(|ui| *ui)
 }
 
+/// TEST SUPPORT: the grid of a test paint. The surfaces are pixels on
+/// a monitor of this density; the editor lays out in points, so a
+/// test lays out at half its surface's size.
+#[cfg(test)]
+pub(crate) fn test_grid() -> gfx::Grid {
+    gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: gfx::Point::new(gfx::Pt::ZERO, gfx::Pt::ZERO),
+    }
+}
+
 pub fn test_workshop(theme: crate::theme::Theme) -> std::sync::Arc<crate::env::BackgroundLayout> {
     // The test thread's world, so a background_layout built here shapes with
     // the same faces the test ctx does.

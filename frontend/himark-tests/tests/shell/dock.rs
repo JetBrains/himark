@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 #[allow(unused_imports)]
+use gfx::Pt;
 use workbench_shell::app::WorkbenchShell as _;
 #[allow(unused_imports)]
 use workbench_shell::app_ext::AppExt as _;
@@ -169,7 +170,7 @@ fn the_dock_opens_as_a_split_and_narrows_the_workbench() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((1600, 900)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let before = ::workbench::workbench::panel_width(
         app.store(),
         entity(&app).workbench().root.focused_pane(),
@@ -202,7 +203,7 @@ fn escape_closes_the_dock_after_the_slide_settles() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
@@ -225,27 +226,39 @@ fn the_dock_resizes_by_dragging_its_edge() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
-    let edge = 800.0 - ::workbench::dock::DOCK_WIDTH;
-    assert!(test_driver::click(&mut app, edge, 300.0, 800.0, 600.0));
-    app.draw_window(app.sole_window(), &surface.canvas());
-    assert!(test_driver::drag(&mut app, 100.0, 300.0));
-    assert!(test_driver::mouse_up(&mut app, 100.0, 300.0));
+    let edge = Pt(400.0) - ::workbench::dock::DOCK_WIDTH;
+    assert!(test_driver::click(
+        &mut app,
+        edge,
+        Pt(150.0),
+        Pt(400.0),
+        Pt(300.0)
+    ));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    assert!(test_driver::drag(&mut app, Pt(50.0), Pt(150.0)));
+    assert!(test_driver::mouse_up(&mut app, Pt(50.0), Pt(150.0)));
     assert_eq!(
         entity(&app).dock_target_width(),
-        800.0 * 0.6,
+        Pt(400.0) * 0.6,
         "the drag clamps at the wide cap"
     );
 
-    app.draw_window(app.sole_window(), &surface.canvas());
-    let edge = 800.0 - 800.0 * 0.6;
-    assert!(test_driver::click(&mut app, edge, 300.0, 800.0, 600.0));
-    app.draw_window(app.sole_window(), &surface.canvas());
-    assert!(test_driver::drag(&mut app, 780.0, 300.0));
-    assert!(test_driver::mouse_up(&mut app, 780.0, 300.0));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    let edge = Pt(400.0) - Pt(400.0) * 0.6;
+    assert!(test_driver::click(
+        &mut app,
+        edge,
+        Pt(150.0),
+        Pt(400.0),
+        Pt(300.0)
+    ));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    assert!(test_driver::drag(&mut app, Pt(390.0), Pt(150.0)));
+    assert!(test_driver::mouse_up(&mut app, Pt(390.0), Pt(150.0)));
     assert_eq!(
         entity(&app).dock_target_width(),
         ::workbench::dock::DOCK_MIN_WIDTH,
@@ -258,7 +271,7 @@ fn an_editor_drag_still_selects_while_the_dock_is_up() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((1600, 900)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(test_driver::type_text(
         &mut app,
         "alpha beta gamma delta epsilon zeta"
@@ -273,13 +286,13 @@ fn an_editor_drag_still_selects_while_the_dock_is_up() {
     let window = theme.part(::editor::theme::WindowChrome::KEY);
     let toolbar = theme.part(::hikit::chrome::ToolbarChrome::KEY);
     let (x, y) = (
-        gutter.width + window.content_pad + 8.0,
-        toolbar.height + 30.0,
+        gutter.width + window.content_pad + Pt(4.0),
+        toolbar.height + Pt(15.0),
     );
-    assert!(test_driver::click(&mut app, x, y, 1600.0, 900.0));
-    app.draw_window(app.sole_window(), &surface.canvas());
-    test_driver::drag(&mut app, x + 220.0, y + 6.0);
-    test_driver::mouse_up(&mut app, x + 220.0, y + 6.0);
+    assert!(test_driver::click(&mut app, x, y, Pt(800.0), Pt(450.0)));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    test_driver::drag(&mut app, x + Pt(110.0), y + Pt(3.0));
+    test_driver::mouse_up(&mut app, x + Pt(110.0), y + Pt(3.0));
     let (_, held) = documents::OpenDocuments::list(app.store(), app.sole_documents())
         .into_iter()
         .next()
@@ -298,7 +311,7 @@ fn dock_picks_keep_the_panel_up() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
@@ -347,10 +360,10 @@ fn dock_header_buttons_dispatch_their_commands() {
         label: "Test",
         order: 10.0,
         side: ::workbench::toolbar::ToolbarSide::Right,
-        glyph: Arc::new(|_canvas, _rect, _color| {}),
+        glyph: Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
@@ -360,7 +373,7 @@ fn dock_header_buttons_dispatch_their_commands() {
     let theme = ::editor::env::Themes::of(app.store());
     let chrome = theme.part(::hikit::chrome::ToolbarChrome::KEY);
     let dock_width = entity(&app).dock_target_width();
-    let edge = 800.0 - dock_width;
+    let edge = Pt(400.0) - dock_width;
     let styles = hikit::header::HeaderStyles::of(app.store(), &app.ui_ctx());
     let mut x = edge
         + theme
@@ -383,7 +396,7 @@ fn dock_header_buttons_dispatch_their_commands() {
     }
     let y = chrome.title_baseline - chrome.title_size * 0.4;
     assert!(
-        test_driver::click(&mut app, x, y, 800.0, 600.0),
+        test_driver::click(&mut app, x, y, Pt(400.0), Pt(300.0)),
         "the dock header tab answers the click"
     );
     settle(&mut app, &mut surface);
@@ -399,7 +412,7 @@ fn the_dock_swaps_content_in_place() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
@@ -437,7 +450,7 @@ fn the_dock_and_the_floating_drawer_coexist() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     show_dock(&mut app, "files", "test.files");
     settle(&mut app, &mut surface);
 
@@ -464,7 +477,7 @@ fn the_dock_and_the_families_ride_their_session_across_switches() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let window = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     show_dock(&mut app, "changes", "test.owner");
     settle(&mut app, &mut surface);
@@ -548,7 +561,7 @@ fn the_dock_and_the_families_ride_their_session_across_switches() {
     let restored = entity(&app);
     assert!(restored.dock_panel().is_some(), "the dock rode its session");
     assert!(
-        restored.dock_target_width() > 0.0,
+        restored.dock_target_width() > Pt(0.0),
         "and reads open, not closing"
     );
     assert!(
@@ -558,7 +571,7 @@ fn the_dock_and_the_families_ride_their_session_across_switches() {
 
     settle(&mut app, &mut surface);
     assert!(
-        !app.draw_window(app.sole_window(), &surface.canvas()),
+        !app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0)),
         "the restored dock mounts settled — no slide, no reconcile"
     );
 }
@@ -581,7 +594,7 @@ pub(super) fn show_dock(app: &mut Himark, label: &'static str, owner: &'static s
 
 pub(super) fn settle(app: &mut Himark, surface: &mut gfx_raster::Surface) {
     for tick in 0..60 {
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         let busy = test_driver::animate(app, AnimationClock::from_millis(tick as f64 * 32.0));
         if !busy && tick > 1 {
             break;
@@ -623,7 +636,7 @@ fn the_search_focus_command_takes_the_selection_as_the_query() {
         },
     )]));
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     let query = |app: &Himark| -> Option<String> {
         entity(app)
             .dock_panel()?
@@ -644,7 +657,7 @@ fn the_search_focus_command_takes_the_selection_as_the_query() {
     );
 
     assert!(app.perform_registered(window, "search.view"));
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     assert!(test_driver::key(&mut app, Key::Char('a'), command));
     assert!(app.perform_registered(window, "search.focus"));
     assert_eq!(

@@ -8,7 +8,7 @@ use editor::{editor::EditorId, editor_view::EditorCommand, editor_view::EditorVi
 use crate::DocumentId;
 
 impl EditorIdView {
-    pub fn editor_width(pane_width: f32, window: &::editor::theme::WindowChrome) -> f32 {
+    pub fn editor_width(pane_width: gfx::Pt, window: &::editor::theme::WindowChrome) -> gfx::Pt {
         (pane_width - window.content_pad * 2.0).max(window.min_editor_width)
     }
 }
@@ -78,7 +78,7 @@ impl EditorIdView {
                         .part(::editor::theme::EditorGutterChrome::KEY)
                         .width
                 }
-                false => 0.0,
+                false => gfx::Pt::ZERO,
             },
 
             base: match self.gutter {
@@ -308,7 +308,7 @@ struct GatheredPane<'a> {
     arena: &'a Arena,
     constraints: Constraints,
 
-    content_pad: f32,
+    content_pad: gfx::Pt,
 }
 
 impl<'a> imba::Thunk<'a, EditorCommand> for GatheredPane<'a> {
@@ -345,12 +345,12 @@ impl<'a> imba::Thunk<'a, EditorCommand> for GatheredPane<'a> {
             let view: &'a EditorView = frame.alloc(view);
             pane.place(
                 content_pad,
-                0.0,
+                gfx::Pt::ZERO,
                 imba::layout::Layout::layout(view.display(frame, store, ui), frame, constraints),
             );
             stripes = view.scroll_stripe_overlays(frame, store, viewport);
             for overlay in &mut stripes {
-                overlay.translate(content_pad, 0.0);
+                overlay.translate(content_pad, gfx::Pt::ZERO);
             }
         }
         let inner = pane.realize_into(viewport);

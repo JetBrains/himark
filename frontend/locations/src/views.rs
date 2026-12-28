@@ -9,6 +9,8 @@
 
 use std::collections::BTreeMap;
 
+use gfx::Pt;
+
 use imba::store::Store;
 
 use crate::{FeedId, FoundLocation, LocationKey, LocationLists, LocationsFeedRow};
@@ -334,15 +336,15 @@ impl imba::View for ResultLabel {
         let find = theme.part(crate::chrome::FindChrome::KEY);
         let window = theme.part(::editor::theme::WindowChrome::KEY);
         let tree = theme.part(::hikit::chrome::TreeChrome::KEY);
-        let lead = (window.side_text_edge - tree.text_x).max(0.0);
+        let lead = (window.side_text_edge - tree.text_x).max(Pt(0.0));
         let insets = imba::layout::Insets {
             left: lead,
             top: match self.group {
                 true => find.group_gap,
-                false => 0.0,
+                false => Pt(0.0),
             },
             right: window.side_trailing,
-            bottom: 0.0,
+            bottom: Pt(0.0),
         };
         ResultLabelLayout {
             this: self,
@@ -388,7 +390,7 @@ impl<'a> ResultLabelLayout<'a> {
                 let style = role_style(ui, &find.file, ink.ink.0);
                 imba::layout::Row::new(arena)
                     .child_by_baseline(hikit::ui::text(&style, this.label.text()))
-                    .weighted(1.0, imba::layout::Fill::new().height(0.0))
+                    .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
                     .align(imba::layout::Alignment::CenterStart)
                     .height(height)
                     .layout(arena, constraints)
@@ -398,7 +400,7 @@ impl<'a> ResultLabelLayout<'a> {
                 let plain = hikit::ui::TextStyle {
                     font: hikit::fonts::mono_font(ui, find.hit_size),
                     color: find.hit.0,
-                    tracking: 0.0,
+                    tracking: Pt(0.0),
                     shaper: imba::layout::TextShaper::of(ui),
                 };
                 let mut strong = plain.clone().colored(ink.ink_bright.0);
@@ -478,8 +480,8 @@ impl<'a> imba::layout::Layout<'a, <ResultLabel as imba::View>::Command> for Resu
 struct MatchUnderline<'a, Command> {
     text: imba::layout::LayoutBox<'a, Command>,
     color: gfx::Color,
-    thickness: f32,
-    offset: f32,
+    thickness: Pt,
+    offset: Pt,
 }
 
 impl<Command> imba::layout::LayoutValue for MatchUnderline<'_, Command> {}
@@ -508,20 +510,20 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for MatchUnderline<'a, C
             arena,
             constraints,
         );
-        let baseline = words.first_baseline().unwrap_or(0.0);
+        let baseline = words.first_baseline().unwrap_or(Pt(0.0));
         imba::ThunkBox::new(
             arena,
-            words.paint_above(move |_arena, canvas, rect| {
+            words.paint_above(move |_arena, canvas, grid, rect| {
                 let mut paint = gfx::Paint::default();
                 paint.set_anti_alias(true);
                 paint.set_color(color);
                 canvas.draw_rect(
-                    gfx::Rect::from_xywh(
+                    grid.rect(gfx::Rect::from_xywh(
                         rect.left,
                         rect.top + baseline + offset,
                         rect.width(),
                         thickness,
-                    ),
+                    )),
                     &paint,
                 );
             }),

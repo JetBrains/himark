@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RangeEnd {
@@ -43,8 +43,8 @@ pub fn resolve(
     match position {
         PreferredPosition::Cover => {
             let height = desired.height.max(min.height).min(host.height);
-            let x = anchor.left.min(host.width - width).max(0.0);
-            let y = anchor.top.min(host.height - height).max(0.0);
+            let x = anchor.left.min(host.width - width).max(Pt(0.0));
+            let y = anchor.top.min(host.height - height).max(Pt(0.0));
             Rect::from_xywh(x, y, width, height)
         }
         PreferredPosition::At { x, side, align } => {
@@ -57,10 +57,10 @@ pub fn resolve(
                 Align::Right => at - width,
             }
             .min(host.width - width)
-            .max(0.0);
+            .max(Pt(0.0));
 
-            let above = anchor.top.max(0.0);
-            let below = (host.height - anchor.bottom).max(0.0);
+            let above = anchor.top.max(Pt(0.0));
+            let below = (host.height - anchor.bottom).max(Pt(0.0));
             let desired_height = desired.height.max(min.height);
 
             let (room, top) = match side {
@@ -81,9 +81,9 @@ pub fn resolve(
                 }
             };
             let y = if top {
-                (anchor.top - room).max(0.0)
+                (anchor.top - room).max(Pt(0.0))
             } else {
-                anchor.bottom.min(host.height - room).max(0.0)
+                anchor.bottom.min(host.height - room).max(Pt(0.0))
             };
             Rect::from_xywh(x, y, width, room)
         }
@@ -94,16 +94,16 @@ pub fn resolve(
 mod tests {
     use super::*;
 
-    const HOST: Size = Size::new(800.0, 600.0);
+    const HOST: Size = Size::new(Pt(800.0), Pt(600.0));
 
     fn anchor() -> Rect {
-        Rect::from_xywh(300.0, 280.0, 60.0, 20.0)
+        Rect::from_xywh(Pt(300.0), Pt(280.0), Pt(60.0), Pt(20.0))
     }
 
     #[test]
     fn the_preferred_corner_holds_with_room() {
-        let desired = Size::new(200.0, 150.0);
-        let min = Size::new(50.0, 30.0);
+        let desired = Size::new(Pt(200.0), Pt(150.0));
+        let min = Size::new(Pt(50.0), Pt(30.0));
 
         let below = resolve(
             HOST,
@@ -116,8 +116,8 @@ mod tests {
                 align: Align::Left,
             },
         );
-        assert_eq!((below.left, below.top), (300.0, 300.0));
-        assert_eq!((below.width(), below.height()), (200.0, 150.0));
+        assert_eq!((below.left, below.top), (Pt(300.0), Pt(300.0)));
+        assert_eq!((below.width(), below.height()), (Pt(200.0), Pt(150.0)));
 
         let above_right = resolve(
             HOST,
@@ -132,66 +132,66 @@ mod tests {
         );
         assert_eq!(
             (above_right.left, above_right.top),
-            (360.0 - 200.0, 280.0 - 150.0)
+            (Pt(360.0) - Pt(200.0), Pt(280.0) - Pt(150.0))
         );
     }
 
     #[test]
     fn a_short_side_flips() {
-        let low = Rect::from_xywh(300.0, 560.0, 60.0, 20.0);
+        let low = Rect::from_xywh(Pt(300.0), Pt(560.0), Pt(60.0), Pt(20.0));
         let resolved = resolve(
             HOST,
             low,
-            Size::new(200.0, 150.0),
-            Size::new(50.0, 30.0),
+            Size::new(Pt(200.0), Pt(150.0)),
+            Size::new(Pt(50.0), Pt(30.0)),
             PreferredPosition::At {
                 x: RangeEnd::Begin,
                 side: Side::Bottom,
                 align: Align::Left,
             },
         );
-        assert_eq!(resolved.bottom, 560.0, "flipped above the anchor");
-        assert_eq!(resolved.height(), 150.0);
+        assert_eq!(resolved.bottom, Pt(560.0), "flipped above the anchor");
+        assert_eq!(resolved.height(), Pt(150.0));
     }
 
     #[test]
     fn shrinks_to_the_roomier_side_never_below_min() {
-        let host = Size::new(800.0, 100.0);
-        let mid = Rect::from_xywh(300.0, 40.0, 60.0, 20.0);
+        let host = Size::new(Pt(800.0), Pt(100.0));
+        let mid = Rect::from_xywh(Pt(300.0), Pt(40.0), Pt(60.0), Pt(20.0));
         let resolved = resolve(
             host,
             mid,
-            Size::new(200.0, 400.0),
-            Size::new(50.0, 30.0),
+            Size::new(Pt(200.0), Pt(400.0)),
+            Size::new(Pt(50.0), Pt(30.0)),
             PreferredPosition::At {
                 x: RangeEnd::Begin,
                 side: Side::Bottom,
                 align: Align::Left,
             },
         );
-        assert_eq!(resolved.top, 60.0, "below — the roomier side");
-        assert_eq!(resolved.height(), 40.0, "shrunk to the room");
+        assert_eq!(resolved.top, Pt(60.0), "below — the roomier side");
+        assert_eq!(resolved.height(), Pt(40.0), "shrunk to the room");
 
-        let sliver = Rect::from_xywh(300.0, 10.0, 60.0, 80.0);
+        let sliver = Rect::from_xywh(Pt(300.0), Pt(10.0), Pt(60.0), Pt(80.0));
         let floored = resolve(
             host,
             sliver,
-            Size::new(200.0, 400.0),
-            Size::new(50.0, 30.0),
+            Size::new(Pt(200.0), Pt(400.0)),
+            Size::new(Pt(50.0), Pt(30.0)),
             PreferredPosition::At {
                 x: RangeEnd::Begin,
                 side: Side::Bottom,
                 align: Align::Left,
             },
         );
-        assert_eq!(floored.height(), 30.0, "the floor holds");
+        assert_eq!(floored.height(), Pt(30.0), "the floor holds");
     }
 
     #[test]
     fn x_clamps_into_the_host() {
-        let desired = Size::new(300.0, 100.0);
-        let min = Size::new(50.0, 30.0);
-        let right_edge = Rect::from_xywh(700.0, 280.0, 60.0, 20.0);
+        let desired = Size::new(Pt(300.0), Pt(100.0));
+        let min = Size::new(Pt(50.0), Pt(30.0));
+        let right_edge = Rect::from_xywh(Pt(700.0), Pt(280.0), Pt(60.0), Pt(20.0));
         let resolved = resolve(
             HOST,
             right_edge,
@@ -203,9 +203,9 @@ mod tests {
                 align: Align::Left,
             },
         );
-        assert_eq!(resolved.right, 800.0, "pushed back inside");
+        assert_eq!(resolved.right, Pt(800.0), "pushed back inside");
 
-        let left_edge = Rect::from_xywh(10.0, 280.0, 60.0, 20.0);
+        let left_edge = Rect::from_xywh(Pt(10.0), Pt(280.0), Pt(60.0), Pt(20.0));
         let resolved = resolve(
             HOST,
             left_edge,
@@ -217,7 +217,7 @@ mod tests {
                 align: Align::Right,
             },
         );
-        assert_eq!(resolved.left, 0.0, "pinned at the left edge");
+        assert_eq!(resolved.left, Pt(0.0), "pinned at the left edge");
     }
 
     #[test]
@@ -225,21 +225,21 @@ mod tests {
         let resolved = resolve(
             HOST,
             anchor(),
-            Size::new(200.0, 100.0),
-            Size::new(50.0, 30.0),
+            Size::new(Pt(200.0), Pt(100.0)),
+            Size::new(Pt(50.0), Pt(30.0)),
             PreferredPosition::Cover,
         );
-        assert_eq!((resolved.left, resolved.top), (300.0, 280.0));
+        assert_eq!((resolved.left, resolved.top), (Pt(300.0), Pt(280.0)));
 
-        let corner = Rect::from_xywh(750.0, 580.0, 60.0, 20.0);
+        let corner = Rect::from_xywh(Pt(750.0), Pt(580.0), Pt(60.0), Pt(20.0));
         let clamped = resolve(
             HOST,
             corner,
-            Size::new(200.0, 100.0),
-            Size::new(50.0, 30.0),
+            Size::new(Pt(200.0), Pt(100.0)),
+            Size::new(Pt(50.0), Pt(30.0)),
             PreferredPosition::Cover,
         );
-        assert_eq!(clamped.right, 800.0);
-        assert_eq!(clamped.bottom, 600.0);
+        assert_eq!(clamped.right, Pt(800.0));
+        assert_eq!(clamped.bottom, Pt(600.0));
     }
 }

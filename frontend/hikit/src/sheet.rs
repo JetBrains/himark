@@ -8,7 +8,7 @@
 //! peeker's sheet module kept locally before).
 
 use editor::theme::TypeRole;
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     arena::Arena,
     layout::{Insets, LayoutExt as _},
@@ -27,19 +27,22 @@ pub struct Sheet(pub SheetChrome);
 impl Sheet {
     /// The sheet's width in a window `room` wide: its own width, or
     /// the window less a gutter each side.
-    pub fn width_in(&self, room: Size) -> f32 {
-        self.0.width.min(room.width - 2.0 * self.0.gutter).max(1.0)
+    pub fn width_in(&self, room: Size) -> Pt {
+        self.0
+            .width
+            .min(room.width - 2.0 * self.0.gutter)
+            .max(Pt(0.5))
     }
 
     /// The tallest the sheet may grow in `room`.
-    pub fn max_height_in(&self, room: Size) -> f32 {
-        (room.height - self.0.top - self.0.bottom).max(1.0)
+    pub fn max_height_in(&self, room: Size) -> Pt {
+        (room.height - self.0.top - self.0.bottom).max(Pt(0.5))
     }
 
     /// The sheet's rect for content `size`, centered under the top.
     pub fn rect_in(&self, room: Size, size: Size) -> Rect {
         Rect::from_xywh(
-            ((room.width - size.width) * 0.5).max(0.0),
+            ((room.width - size.width) * 0.5).max(Pt(0.0)),
             self.0.top,
             size.width,
             size.height,
@@ -58,18 +61,21 @@ impl Sheet {
 
     /// The soft drop shadow, painted by whatever stands BEHIND the
     /// sheet — the sheet's own box clips what it paints.
-    pub fn shadow_painter(&self, sheet: Rect) -> impl Fn(&Arena, &gfx::Canvas<'_>, Rect) {
+    pub fn shadow_painter(
+        &self,
+        sheet: Rect,
+    ) -> impl Fn(&Arena, &gfx::Canvas<'_>, gfx::Grid, Rect) {
         let chrome = self.0.clone();
-        move |_arena, canvas, _rect| {
-            if chrome.shadow_blur <= 0.0 {
+        move |_arena, canvas, grid, _rect| {
+            if chrome.shadow_blur <= Pt::ZERO {
                 return;
             }
             // A CSS blur radius is twice the gaussian's sigma.
             canvas.draw_blurred_round_rect(
-                sheet.with_offset((0.0, chrome.shadow_dy)),
-                chrome.radius,
-                chrome.radius,
-                chrome.shadow_blur * 0.5,
+                grid.rect(sheet.with_offset((Pt::ZERO, chrome.shadow_dy))),
+                grid.length(chrome.radius),
+                grid.length(chrome.radius),
+                grid.length(chrome.shadow_blur * 0.5),
                 chrome.shadow.0,
             );
         }
@@ -84,7 +90,7 @@ impl Sheet {
             sheet: self,
             content,
             close,
-            max_width: f32::MAX,
+            max_width: Pt::MAX,
             full_height: false,
         }
     }
@@ -100,13 +106,13 @@ pub struct Standing<L, F> {
     sheet: Sheet,
     content: L,
     close: F,
-    max_width: f32,
+    max_width: Pt,
     full_height: bool,
 }
 
 impl<L, F> Standing<L, F> {
     /// The sheet is at most `width` wide.
-    pub fn max_width(mut self, width: f32) -> Self {
+    pub fn max_width(mut self, width: Pt) -> Self {
         self.max_width = width;
         self
     }
@@ -134,7 +140,7 @@ where
         constraints: imba::constraints::Constraints,
     ) -> Stood<'a, L, F, L::Thunk> {
         let room = constraints.max;
-        let width = self.sheet.width_in(room).min(self.max_width).max(1.0);
+        let width = self.sheet.width_in(room).min(self.max_width).max(Pt(0.5));
         let tallest = self.sheet.max_height_in(room);
         let content = self.content.measure(
             arena,
@@ -143,7 +149,7 @@ where
                     width,
                     match self.full_height {
                         true => tallest,
-                        false => 0.0,
+                        false => Pt::ZERO,
                     },
                 ),
                 max: Size::new(width, tallest),
@@ -187,8 +193,8 @@ where
         } = self;
         let mut window = imba::container::container(arena, room);
         window.place(
-            0.0,
-            0.0,
+            Pt(0.0),
+            Pt(0.0),
             imba::leaf::leaf::<Command>(room.width, room.height)
                 .event(move |_arena, event, _size| match event {
                     Event::MouseDown { .. } => EventResult::command(close()),
@@ -221,11 +227,11 @@ pub fn styled(ui: &UiCtx, role: &TypeRole, color: gfx::Color) -> TextStyle {
 }
 
 /// The mono face at `size`, in `color` — keys and shortcuts.
-pub fn mono(ui: &UiCtx, size: f32, color: gfx::Color) -> TextStyle {
+pub fn mono(ui: &UiCtx, size: Pt, color: gfx::Color) -> TextStyle {
     TextStyle {
         font: crate::fonts::mono_font(ui, size),
         color,
-        tracking: 0.0,
+        tracking: Pt::ZERO,
         shaper: imba::layout::TextShaper::of(ui),
     }
 }
@@ -238,12 +244,12 @@ pub fn key_hints<'a, Command: 'a>(
     hints: &[(&str, &str)],
     key: &TextStyle,
     word: &TextStyle,
-    gap: f32,
+    gap: Pt,
 ) -> imba::layout::Row<'a, Command> {
     let mut row = imba::layout::Row::new(arena);
     for (index, (keys, verb)) in hints.iter().enumerate() {
         let lead = match index {
-            0 => 0.0,
+            0 => Pt::ZERO,
             _ => gap,
         };
         row = row

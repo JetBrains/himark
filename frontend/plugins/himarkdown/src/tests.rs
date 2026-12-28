@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use gfx::Pt;
 
 #[test]
 fn headers_align_right_center_left_by_level() {
@@ -23,7 +24,7 @@ fn headers_align_right_center_left_by_level() {
     let h3 = resolved("### Three");
     assert_eq!(h3.alignment, None, "deeper levels read left");
     assert!(
-        h1.font_size.unwrap_or(0.0) > 1.5 * h3.font_size.unwrap_or(f32::MAX),
+        h1.font_size.unwrap_or(Pt(0.0)) > 1.5 * h3.font_size.unwrap_or(Pt::MAX),
         "the H1 face is VERY large: h1={:?} h3={:?}",
         h1.font_size,
         h3.font_size
@@ -62,7 +63,7 @@ fn seed_complete(
     store: &mut Store,
     ui: &imba::ui::UiCtx,
     mut document: Document,
-    width: f32,
+    width: Pt,
 ) -> (documents::DocumentId, EditorIdView, EditorId) {
     store.put(::editor::env::Enrichers(std::sync::Arc::new(
         markdown_enrichers(editor::enrich::Enrichers::new()),
@@ -96,7 +97,7 @@ fn resize_entity(
     store: &mut Store,
     ui: &imba::ui::UiCtx,
     entity: EditorIdView,
-    width: f32,
+    width: Pt,
     anchor: u32,
 ) -> imba::effect::Batch<EditorCommand> {
     let mut document =
@@ -177,16 +178,16 @@ fn worker_repairs_are_quantized_and_heal_the_viewport_first() {
     let document = document_from_markdown(&source, store, ui, &test_theme());
 
     let mut store = Store::new();
-    let (document_id, entity_id, editor) = seed_complete(&mut store, &ui, document, 900.0);
+    let (document_id, entity_id, editor) = seed_complete(&mut store, &ui, document, Pt(450.0));
 
-    let effects = resize_entity(&mut store, &ui, entity_id, 620.0, 0);
+    let effects = resize_entity(&mut store, &ui, entity_id, Pt(310.0), 0);
     assert_eq!(effects.len(), 1, "the tail rides one repair effect");
 
     let height = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .content_height(editor);
     let top = height * 0.7;
-    let bottom = top + 800.0;
+    let bottom = top + Pt(400.0);
     let mut node = entity_id;
     let ui = ::editor::test_document::test_ui();
     let anchor = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
@@ -197,7 +198,7 @@ fn worker_repairs_are_quantized_and_heal_the_viewport_first() {
         &mut store,
         &ui,
         EditorCommand::Viewport {
-            width: 620.0,
+            width: Pt(310.0),
             top,
             bottom,
             anchor,
@@ -237,14 +238,14 @@ fn a_scroll_into_a_resize_tail_heals_synchronously() {
     let document = document_from_markdown(&source, store, ui, &test_theme());
 
     let mut store = Store::new();
-    let (document_id, entity_id, editor) = seed_complete(&mut store, &ui, document, 900.0);
-    let _ = resize_entity(&mut store, &ui, entity_id, 620.0, 0);
+    let (document_id, entity_id, editor) = seed_complete(&mut store, &ui, document, Pt(450.0));
+    let _ = resize_entity(&mut store, &ui, entity_id, Pt(310.0), 0);
 
     let height = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .content_height(editor);
     let top = height * 0.6;
-    let bottom = top + 800.0;
+    let bottom = top + Pt(400.0);
     assert!(
         documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
             .expect("document")
@@ -262,7 +263,7 @@ fn a_scroll_into_a_resize_tail_heals_synchronously() {
         &mut store,
         &ui,
         EditorCommand::Viewport {
-            width: 620.0,
+            width: Pt(310.0),
             top,
             bottom,
             anchor,
@@ -290,11 +291,11 @@ fn resize_repair_timing_probe() {
 
     let mut store = Store::new();
     let started = std::time::Instant::now();
-    let (_, editor_id, _) = seed_complete(&mut store, &ui, document, 900.0);
+    let (_, editor_id, _) = seed_complete(&mut store, &ui, document, Pt(450.0));
     eprintln!("seed_complete(900): {:?}", started.elapsed());
 
     let started = std::time::Instant::now();
-    let effects = resize_entity(&mut store, &ui, editor_id, 609.0, 2_000_000);
+    let effects = resize_entity(&mut store, &ui, editor_id, Pt(304.5), 2_000_000);
     eprintln!("Editor::resize sync part: {:?}", started.elapsed());
     imba::perf::record(
         "monster-resize",
@@ -323,7 +324,7 @@ fn resize_repair_timing_probe() {
     }
 
     let started = std::time::Instant::now();
-    let effects = resize_entity(&mut store, &ui, editor_id, 500.0, 0);
+    let effects = resize_entity(&mut store, &ui, editor_id, Pt(250.0), 0);
     eprintln!(
         "Editor::resize(anchor 0) sync part: {:?}",
         started.elapsed()
@@ -340,7 +341,7 @@ fn content_only_edits_rebuild_inline_markup() {
     let ui = ::editor::test_document::test_ui();
     let mut store = Store::new();
     let document = document_from_markdown("some **bold** words\n", &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 400.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(200.0));
 
     let strong_spans = |store: &Store| {
         let document = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
@@ -471,7 +472,7 @@ fn a_focused_table_cell_presents_structural_commands() {
     let source = "| a | b |\n|---|---|\n| 1 | 2 |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, entity, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, entity, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -500,7 +501,7 @@ fn a_focused_table_cell_presents_structural_commands() {
                 col: 0,
                 command: EditorCommand::Click {
                     kind: editor::editor_view::ClickKind::Set,
-                    point: gfx::Point::new(2.0, 2.0),
+                    point: gfx::Point::new(Pt(1.0), Pt(1.0)),
                 },
             }),
         },
@@ -576,7 +577,7 @@ fn inlay_commands_route_by_layer() {
         0..1,
         editor::markup::Inlay::new(
             editor::markup::InlayMode::Above,
-            editor::editor_view::EditorView::input(100.0, store, ui),
+            editor::editor_view::EditorView::input(Pt(50.0), store, ui),
         ),
         store,
         ui,
@@ -602,7 +603,7 @@ fn adding_a_table_row_keeps_the_inlay_covering_the_block() {
     let block_len = source.find("\n\n").expect("blank line") as u32 + 1;
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
 
     let inlay_range = |store: &Store| {
         documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
@@ -697,7 +698,7 @@ fn adding_a_table_row_keeps_the_blocks_below_it() {
     let source = "| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n## Tail Heading\n\n| x | y |\n|---|---|\n| 3 | 4 |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -768,7 +769,7 @@ fn multibyte_typing_in_a_cell_stays_utf8() {
     let source = "| Unicode | emoji and combining marks |\n|---|---|\n| a | b |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
 
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
@@ -799,7 +800,7 @@ fn multibyte_typing_in_a_cell_stays_utf8() {
         &mut store,
         EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(0.5), Pt(0.5)),
         },
     );
     for _ in 0..15 {
@@ -861,7 +862,7 @@ fn a_stale_reparse_landing_mid_burst_must_not_revert_cell_state() {
     let source = "| head | combining |\n|---|---|\n| a | b |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
 
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
@@ -892,7 +893,7 @@ fn a_stale_reparse_landing_mid_burst_must_not_revert_cell_state() {
         &mut store,
         EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(0.5), Pt(0.5)),
         },
     );
     for _ in 0..5 {
@@ -947,7 +948,7 @@ fn click_placed_carets_in_multibyte_cells_stay_on_boundaries() {
     let source = "| head | фывафыва прол джлол |\n|---|---|\n| a | b |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
 
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
@@ -974,12 +975,12 @@ fn click_placed_carets_in_multibyte_cells_stay_on_boundaries() {
         );
     };
 
-    for x in [0.0f32, 7.0, 13.0, 26.0, 41.0, 55.0, 90.0, 160.0, 400.0] {
+    for x in [0.0f32, 3.5, 6.5, 13.0, 20.5, 27.5, 45.0, 80.0, 200.0].map(Pt) {
         send(
             &mut store,
             EditorCommand::Click {
                 kind: editor::editor_view::ClickKind::Set,
-                point: gfx::Point::new(x, 8.0),
+                point: gfx::Point::new(x, Pt(4.0)),
             },
         );
         send(
@@ -1005,7 +1006,7 @@ fn typing_in_a_cell_writes_through_and_survives_the_reparse() {
     let source = "| a | b |\n|---|---|\n| left | right |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 700.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(350.0));
 
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
@@ -1036,7 +1037,7 @@ fn typing_in_a_cell_writes_through_and_survives_the_reparse() {
         &mut store,
         EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(0.5), Pt(0.5)),
         },
     );
     let _ = cell_command(
@@ -1114,7 +1115,7 @@ fn insert_table_pads_blank_lines_and_becomes_an_inlay() {
 
     let mut store = Store::new();
     let document = document_from_markdown("alpha\n\nbeta", &store, ui, &test_theme());
-    let (document_id, _, editor) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, _, editor) = seed_complete(&mut store, &ui, document, Pt(350.0));
     {
         let mut document =
             documents::OpenDocuments::document(&store, test_docs(), document_id).expect("document");
@@ -1141,7 +1142,7 @@ fn insert_table_pads_blank_lines_and_becomes_an_inlay() {
 
     let mut store = Store::new();
     let document = document_from_markdown("gamma\n\n", &store, ui, &test_theme());
-    let (document_id, view, editor) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, editor) = seed_complete(&mut store, &ui, document, Pt(350.0));
     {
         let mut document =
             documents::OpenDocuments::document(&store, test_docs(), document_id).expect("document");
@@ -1190,7 +1191,7 @@ fn insert_table_pads_blank_lines_and_becomes_an_inlay() {
         text::text::Text::from_string_exact("plain"),
         editor::markup::Markup::builder().finish(),
     );
-    let (document_id, _, editor) = seed_complete(&mut store, &ui, plain, 700.0);
+    let (document_id, _, editor) = seed_complete(&mut store, &ui, plain, Pt(350.0));
     {
         let mut document =
             documents::OpenDocuments::document(&store, test_docs(), document_id).expect("document");
@@ -1221,7 +1222,7 @@ fn enter_in_a_cell_becomes_a_br_and_survives_the_next_letter() {
     let source = "| a | b |\n|---|---|\n| one | two |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -1250,7 +1251,7 @@ fn enter_in_a_cell_becomes_a_br_and_survives_the_next_letter() {
         &mut store,
         EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(0.5), Pt(0.5)),
         },
     );
     cell(&mut store, EditorCommand::Enter { soft: false });
@@ -1310,7 +1311,7 @@ fn unmapped_cell_mutations_are_swallowed_not_diverged() {
     let source = "| a | b |\n|---|---|\n| one | two |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -1339,7 +1340,7 @@ fn unmapped_cell_mutations_are_swallowed_not_diverged() {
         &mut store,
         EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(0.5), Pt(0.5)),
         },
     );
     cell(&mut store, EditorCommand::DeleteForward);
@@ -1370,7 +1371,7 @@ fn breaking_the_delimiter_dissolves_the_widget() {
     let source = "| a | b |\n|---|---|\n| 1 | 2 |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     assert_eq!(
         documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
             .expect("document")
@@ -1425,7 +1426,7 @@ fn an_external_edit_inside_a_table_reaches_the_cells_after_the_reparse() {
     let source = "| a | b |\n|---|---|\n| left | right |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -1487,7 +1488,7 @@ fn undoing_a_cell_edit_rebuilds_the_table_at_the_next_reparse() {
     let source = "| a | b |\n|---|---|\n| one | two |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -1515,7 +1516,7 @@ fn undoing_a_cell_edit_rebuilds_the_table_at_the_next_reparse() {
                 col: 0,
                 command: EditorCommand::Click {
                     kind: editor::editor_view::ClickKind::Set,
-                    point: gfx::Point::new(1.0, 1.0),
+                    point: gfx::Point::new(Pt(0.5), Pt(0.5)),
                 },
             }),
         },
@@ -1581,7 +1582,7 @@ fn a_faithful_reparse_still_carries_the_live_table() {
     let source = "| a | b |\n|---|---|\n| one | two |\n";
     let mut store = Store::new();
     let document = document_from_markdown(source, &store, ui, &test_theme());
-    let (document_id, view, _) = seed_complete(&mut store, &ui, document, 700.0);
+    let (document_id, view, _) = seed_complete(&mut store, &ui, document, Pt(350.0));
     let key = documents::OpenDocuments::document_ref(&store, test_docs(), document_id)
         .expect("document")
         .all_inlays_in(0..source.len() as u32)
@@ -1608,7 +1609,7 @@ fn a_faithful_reparse_still_carries_the_live_table() {
                 col: 0,
                 command: EditorCommand::Click {
                     kind: editor::editor_view::ClickKind::Set,
-                    point: gfx::Point::new(1.0, 1.0),
+                    point: gfx::Point::new(Pt(0.5), Pt(0.5)),
                 },
             }),
         },
@@ -1660,7 +1661,7 @@ fn a_table_replaces_all_of_its_source_lines() {
     let height = |source: &str| {
         editor::editor_view::EditorView::complete(
             document_from_markdown(source, store, ui, &test_theme()),
-            700.0,
+            Pt(350.0),
             store,
             ui,
             &test_theme(),
@@ -1671,9 +1672,12 @@ fn a_table_replaces_all_of_its_source_lines() {
     let grown = height(six_rows);
 
     let per_row = (grown - base) / 4.0;
-    assert!(per_row > 20.0, "rows must occupy space (got {per_row}/row)");
     assert!(
-        per_row < 100.0,
+        per_row > Pt(10.0),
+        "rows must occupy space (got {per_row}/row)"
+    );
+    assert!(
+        per_row < Pt(50.0),
         "continuation lines leak under the table ({per_row}/row)"
     );
 }
@@ -1707,7 +1711,7 @@ fn late_reparse_outcomes_rebase_over_typing() {
     let ui = ::editor::test_document::test_ui();
     let mut store = Store::new();
     let document = document_from_markdown("plain words here\n", &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 400.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(200.0));
 
     let mut view = editor;
     let _ = view.perform(
@@ -1771,7 +1775,7 @@ fn demo_open_pipeline_applies_markup_and_layout() {
         &store,
         &ui,
         &mut document,
-        600.0,
+        Pt(300.0),
         None,
         &[],
         &mut batch.effects(),
@@ -1787,7 +1791,7 @@ fn demo_open_pipeline_applies_markup_and_layout() {
     let capped = entity_id.gathered(&store).expect("entity").content_height();
     let reference = editor::editor_view::EditorView::complete(
         document.clone(),
-        600.0,
+        Pt(300.0),
         &store,
         ui,
         &test_theme(),
@@ -1871,8 +1875,13 @@ fn demo_open_pipeline_applies_markup_and_layout() {
         "install_parse must apply the syntax markup"
     );
 
-    let styled_reference =
-        editor::editor_view::EditorView::complete(styled.clone(), 600.0, &store, ui, &test_theme());
+    let styled_reference = editor::editor_view::EditorView::complete(
+        styled.clone(),
+        Pt(300.0),
+        &store,
+        ui,
+        &test_theme(),
+    );
     let cx = test_cx();
     let mut pending: Vec<EditorCommand> =
         workbench_shell::test_support::surviving_launches(parse_batch)
@@ -1909,7 +1918,7 @@ fn late_results_do_not_disturb_typing_at_a_soft_line_end() {
     let source = format!("# heading\n\n{}\n", "words ".repeat(40_000));
     let mut store = Store::new();
     let document = document_from_markdown(&source, &store, ui, &test_theme());
-    let (_, editor, _) = seed_complete(&mut store, &ui, document.clone(), 200.0);
+    let (_, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(100.0));
 
     let mut view = editor;
     let boundary = {
@@ -2014,7 +2023,7 @@ fn interleaved_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
     let mut store = Store::new();
     let mut document = document_from_markdown(&source, &store, ui, &test_theme());
     let narrow_editor = document.add_editor(
-        160.0,
+        Pt(80.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -2024,7 +2033,7 @@ fn interleaved_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
         &mut imba::effect::Batch::new().effects(),
     );
     let wide_editor = document.add_editor(
-        420.0,
+        Pt(210.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -2076,13 +2085,13 @@ fn interleaved_edits_reparses_and_repairs_keep_boundaries_char_aligned() {
             }
             5 => {
                 let mut view = editor;
-                let y = (rand() % 4000) as f32;
+                let y = Pt((rand() % 4000) as f32 * 0.5);
                 view.perform(
                     &mut store,
                     ::editor::test_document::test_ui(),
                     EditorCommand::Click {
                         kind: editor::editor_view::ClickKind::Set,
-                        point: gfx::Point::new((rand() % 300) as f32, y),
+                        point: gfx::Point::new(Pt((rand() % 300) as f32 * 0.5), y),
                     },
                     &mut batch.effects(),
                 );
@@ -2161,7 +2170,7 @@ fn typing_a_hash_becomes_a_header_after_the_reparse_lands() {
     let ui = ::editor::test_document::test_ui();
     let mut store = Store::new();
     let document = document_from_markdown("hello\n\nworld", &store, ui, &test_theme());
-    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), 400.0);
+    let (document_id, editor, _) = seed_complete(&mut store, &ui, document.clone(), Pt(200.0));
 
     let mut view = editor;
     let _ = view.perform(
@@ -2246,7 +2255,7 @@ fn enter_and_tab_assist_through_the_command_path() {
         &test_theme(),
     );
     let editor = document.add_editor(
-        600.0,
+        Pt(300.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -2320,7 +2329,7 @@ fn multi_caret_enter_continues_every_item() {
         &test_theme(),
     );
     let editor = document.add_editor(
-        600.0,
+        Pt(300.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],

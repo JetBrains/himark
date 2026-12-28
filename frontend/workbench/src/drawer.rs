@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
@@ -40,12 +41,12 @@ pub(crate) struct Drawer {
     content: Box<dyn ModalView>,
 
     /// The panel's width — how far it rolls.
-    width: f32,
+    width: Pt,
 
     /// The edge it rolls in from.
     side: DrawerSide,
 
-    offset: Animation<f32>,
+    offset: Animation<Pt>,
 
     closing: bool,
 
@@ -67,7 +68,7 @@ impl Clone for Drawer {
 }
 
 impl Drawer {
-    pub fn new(content: Box<dyn ModalView>, width: f32, side: DrawerSide) -> Self {
+    pub fn new(content: Box<dyn ModalView>, width: Pt, side: DrawerSide) -> Self {
         let mut offset = Animation::done(
             Self::away(width, side),
             Motion::Ease {
@@ -75,7 +76,7 @@ impl Drawer {
                 easing: Easing::EaseOut,
             },
         );
-        offset.set(0.0);
+        offset.set(Pt::ZERO);
         Self {
             content,
             width,
@@ -87,7 +88,7 @@ impl Drawer {
     }
 
     /// Where the panel stands rolled AWAY: its width past its edge.
-    fn away(width: f32, side: DrawerSide) -> f32 {
+    fn away(width: Pt, side: DrawerSide) -> Pt {
         match side {
             DrawerSide::Left => -width,
             DrawerSide::Right => width,
@@ -192,7 +193,7 @@ impl<'a> DrawerLayout<'a> {
             .as_ref()
             .layout_dyn(arena, store, ui, constraints)
             .map(DrawerCommand::Content);
-        surface.place(this.offset.value(), 0.0, content);
+        surface.place(this.offset.value(), Pt(0.0), content);
 
         let animating = this.offset.running();
         let clock =
@@ -204,7 +205,7 @@ impl<'a> DrawerLayout<'a> {
                     _ => EventResult::Ignored,
                 }
             });
-        surface.place(0.0, 0.0, clock);
+        surface.place(Pt(0.0), Pt(0.0), clock);
         surface
     }
 }

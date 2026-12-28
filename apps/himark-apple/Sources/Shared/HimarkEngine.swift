@@ -82,7 +82,7 @@ final class HimarkEngine {
     /// Reveal handlers by bridge — ANY road may drain the engine's
     /// parked reveal (an animation tick is engine-wide), so the
     /// drain routes to the owning view instead of guessing that
-    /// the drainer is the owner. Rect in device pixels.
+    /// the drainer is the owner. Rect in points.
     /// HOW a reveal places: minimally into view, or the rect's
     /// origin pinned to the viewport corner (a canvas row reveal).
     enum RevealPlacement {
@@ -447,9 +447,9 @@ final class HimarkEngine {
     /// The engine paints into the surface's scene and the surface
     /// presents — no canvas crosses over.
     func renderBridge(bridge: HimarkBridge, into surface: MetalSurface,
-                      pixelWidth w: Int32, pixelHeight h: Int32, scale: Float) -> RenderPass {
+                      width: Float, height: Float, scale: Float) -> RenderPass {
         let reconciling = himark_surface_bridge_draw(
-            engine, bridge, surface.raw, Float(w), Float(h), scale)
+            engine, bridge, surface.raw, width, height, scale)
         return reconciling ? .reconciling : .painted
     }
 

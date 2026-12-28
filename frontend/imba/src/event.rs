@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Canvas, Point, Rect};
+use gfx::{Canvas, Point, Pt, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
@@ -101,6 +101,10 @@ pub enum Event<'a> {
     Paint {
         canvas: &'a Canvas<'a>,
 
+        /// The monitor's density and the receiver's origin in the
+        /// window: what it converts its points to pixels with.
+        grid: gfx::Grid,
+
         focused: bool,
     },
     MouseDown {
@@ -133,8 +137,8 @@ pub enum Event<'a> {
     },
     Scroll {
         point: Point,
-        delta_x: f32,
-        delta_y: f32,
+        delta_x: Pt,
+        delta_y: Pt,
 
         gesture: &'a ScrollGesture,
     },
@@ -168,13 +172,13 @@ impl Event<'_> {
     /// nothing else ever arrives from outside the window.
     pub fn window_left() -> Event<'static> {
         Event::HitTest {
-            point: Point::new(-1.0e6, -1.0e6),
+            point: Point::new(Pt(-1.0e6), Pt(-1.0e6)),
             miss: true,
             mods: Modifiers::default(),
         }
     }
 
-    pub fn translated(self, dx: f32, dy: f32) -> Self {
+    pub fn translated(self, dx: Pt, dy: Pt) -> Self {
         match self {
             Event::MouseDown {
                 mut point,
@@ -333,7 +337,7 @@ impl<Command> EventResult<Command> {
         }
     }
 
-    pub fn reveal_translated(self, dx: f32, dy: f32) -> EventResult<Command> {
+    pub fn reveal_translated(self, dx: Pt, dy: Pt) -> EventResult<Command> {
         match self {
             EventResult::Handled(mut handled) => {
                 handled.reveal = handled.reveal.map(|reveal| reveal.translated(dx, dy));
@@ -467,7 +471,7 @@ impl Reveal {
         }
     }
 
-    pub fn translated(mut self, dx: f32, dy: f32) -> Self {
+    pub fn translated(mut self, dx: Pt, dy: Pt) -> Self {
         self.rect = self.rect.with_offset((dx, dy));
         self
     }
@@ -485,7 +489,7 @@ pub fn reveal_satisfied(viewport: Rect, rect: Rect) -> bool {
     vertically && horizontally
 }
 
-pub fn reveal_scroll_target(current: f32, height: f32, top: f32, bottom: f32) -> f32 {
+pub fn reveal_scroll_target(current: Pt, height: Pt, top: Pt, bottom: Pt) -> Pt {
     let oversized = bottom - top > height;
     let visible = match oversized {
         false => top >= current && bottom <= current + height,

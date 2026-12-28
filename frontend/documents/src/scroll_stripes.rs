@@ -113,7 +113,7 @@ mod tests {
 
         let mut document = OpenDocuments::document(&store, documents, id).expect("registered");
         let editor_id = document.add_editor(
-            400.0,
+            gfx::Pt(400.0),
             None,
             editor::document::EditorBuild::Complete,
             &[],

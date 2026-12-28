@@ -857,7 +857,7 @@ fn hints_markup(document: &editor::document::Document, hints: &[HintItem]) -> (M
 }
 
 /// The hint chip's size against the code it sits beside: the theme's
-/// sizes are device pixels (the base text is 32), so the chip is a
+/// sizes are points (the base text is 16), so the chip is a
 /// RATIO of the source-code size, never a size of its own.
 const HINT_SCALE: f32 = 0.8;
 
@@ -902,7 +902,7 @@ impl imba::View for HintView {
         let size = look
             .font_size
             .or(theme.styles().base().font_size)
-            .unwrap_or(32.0)
+            .unwrap_or(gfx::Pt(16.0))
             * HINT_SCALE;
         // The code face, resolved ONCE per ui context: a font-collection
         // search per chip per measure was the retheme stall (every

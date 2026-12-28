@@ -146,9 +146,9 @@ canvas keeps its own rendering and model. The protocol needed answers
   the caret back through the standing scroll-to-caret road).
 
 The FFI mirrors the house conventions: UTF-16 ranges in,
-physical-pixel rects out, the two-pass array convention for the rect
+rects out in points, the two-pass array convention for the rect
 list. The Swift side is a transcription: positions clamp against
-`document_length`, geometry divides by the layer's scale with **no
+`document_length`, geometry passes through unscaled with **no
 y-flip** (UIKit is top-left like the engine, unlike AppKit), and
 every rect answered to UIKit is checked FINITE — a `.null`/infinite
 caret rect handed to the interaction machinery is a crash, so absence

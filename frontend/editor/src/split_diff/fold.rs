@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
+
 use operation::operation::Operation;
 use text::text::Text;
 
@@ -493,7 +495,7 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
         constraints: imba::constraints::Constraints,
     ) -> imba::ThunkBox<'a, FoldCommand> {
         use imba::layout::{Alignment, Column, Fill, Insets, LayoutExt as _, Row, ZBox};
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let height = strip_height(&self.chrome);
         if self.silent {
             // The spacer face: same reserved height, nothing painted,
@@ -527,7 +529,7 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
             };
             Row::new(arena)
                 .align_items(imba::layout::CrossAlign::Center)
-                .weighted(1.0, Fill::new().height(0.0))
+                .weighted(1.0, Fill::new().height(Pt::ZERO))
                 .child(imba::layout::text(
                     ui,
                     number,
@@ -538,7 +540,7 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
                     left: chrome.fold_number_gap,
                     ..Default::default()
                 }))
-                .sized(gutter_right.max(1.0), edge_h)
+                .sized(gutter_right.max(Pt(0.5)), edge_h)
                 .on_click(move || command)
         };
         let last = match place.last_line {
@@ -587,10 +589,13 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
             )
             .sized(width, height)
             .backdrop(
-                move |_arena: &imba::arena::Arena, canvas: &gfx::Canvas<'_>, rect| {
+                move |_arena: &imba::arena::Arena,
+                      canvas: &gfx::Canvas<'_>,
+                      grid: gfx::Grid,
+                      rect| {
                     let mut paint = gfx::Paint::default();
                     paint.set_color(background);
-                    canvas.draw_rect(rect, &paint);
+                    canvas.draw_rect(grid.rect(rect), &paint);
                 },
             )
             // A press anywhere else on the band is swallowed so it
@@ -605,16 +610,16 @@ impl<'a> imba::layout::Layout<'a, FoldCommand> for FoldStripLayout<'a> {
 
 /// The strip's whole footprint — the silent spacer and the painted
 /// face MUST agree, or the split's sides drift apart at every fold.
-fn strip_height(chrome: &crate::theme::DiffFoldChrome) -> f32 {
+fn strip_height(chrome: &crate::theme::DiffFoldChrome) -> Pt {
     chrome.fold_edge_height * 2.0
 }
 
 /// The edge's glyph: a chevron pointing INTO the fold, in a square
 /// hit box — the one bespoke mark on the band.
 struct Chevron {
-    size: f32,
-    hit: f32,
-    stroke: f32,
+    size: Pt,
+    hit: Pt,
+    stroke: Pt,
     color: gfx::Color,
     down: bool,
 }
@@ -639,35 +644,37 @@ impl<'a, Command: 'a> imba::layout::Layout<'a, Command> for Chevron {
         } = *self;
         imba::ThunkBox::new(
             arena,
-            imba::leaf::leaf::<Command>(hit, hit).paint_instead(move |_arena, canvas, rect| {
-                let mut paint = gfx::Paint::default();
-                paint.set_anti_alias(true);
-                paint.set_color(color);
-                paint.set_style(gfx::paint::Style::Stroke);
-                paint.set_stroke_width(stroke);
-                paint.set_stroke_cap(gfx::paint::Cap::Round);
-                paint.set_stroke_join(gfx::paint::Join::Round);
-                let cx = rect.center_x();
-                let cy = rect.center_y();
-                let arm = size * 0.31;
-                let rise = size * 0.16;
-                let (near, far) = match down {
-                    true => (cy - rise, cy + rise),
-                    false => (cy + rise, cy - rise),
-                };
-                let mut path = gfx::PathBuilder::new();
-                path.move_to((cx - arm, near));
-                path.line_to((cx, far));
-                path.line_to((cx + arm, near));
-                canvas.draw_path(&path.detach(), &paint);
-            }),
+            imba::leaf::leaf::<Command>(hit, hit).paint_instead(
+                move |_arena, canvas, grid, rect| {
+                    let mut paint = gfx::Paint::default();
+                    paint.set_anti_alias(true);
+                    paint.set_color(color);
+                    paint.set_style(gfx::paint::Style::Stroke);
+                    paint.set_stroke_width(grid.length(stroke));
+                    paint.set_stroke_cap(gfx::paint::Cap::Round);
+                    paint.set_stroke_join(gfx::paint::Join::Round);
+                    let cx = rect.center_x();
+                    let cy = rect.center_y();
+                    let arm = size * 0.31;
+                    let rise = size * 0.16;
+                    let (near, far) = match down {
+                        true => (cy - rise, cy + rise),
+                        false => (cy + rise, cy - rise),
+                    };
+                    let mut path = gfx::PathBuilder::new();
+                    path.move_to(grid.point((cx - arm, near).into()));
+                    path.line_to(grid.point((cx, far).into()));
+                    path.line_to(grid.point((cx + arm, near).into()));
+                    canvas.draw_path(&path.detach(), &paint);
+                },
+            ),
         )
     }
 }
 
 /// The band's words wear the chrome face, like every label outside
 /// the code.
-fn chrome_font(size: f32) -> gfx::Font {
+fn chrome_font(size: Pt) -> gfx::Font {
     let mut font = gfx::Font::from_typeface(crate::embedded_fonts::chrome_typeface(), size);
     font.set_edging(gfx::font::Edging::AntiAlias);
     font

@@ -83,9 +83,9 @@ pub(crate) fn hit(
     memo: &Option<Vec<ViewportLine>>,
     byte_start: u32,
     byte_end: u32,
-    top: f32,
-    height: f32,
-    spacer: f32,
+    top: gfx::Pt,
+    height: gfx::Pt,
+    spacer: gfx::Pt,
 ) -> Option<ViewportLine> {
     let lines = memo.as_ref()?;
     let at = lines
@@ -93,8 +93,8 @@ pub(crate) fn hit(
         .ok()?;
     let line = &lines[at];
     (line.byte_end == byte_end
-        && line.top.to_bits() == top.to_bits()
-        && line.height.to_bits() == height.to_bits()
-        && line.spacer.to_bits() == spacer.to_bits())
+        && line.top.0.to_bits() == top.0.to_bits()
+        && line.height.0.to_bits() == height.0.to_bits()
+        && line.spacer.0.to_bits() == spacer.0.to_bits())
     .then(|| line.clone())
 }

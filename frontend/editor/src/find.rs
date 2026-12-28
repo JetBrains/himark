@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use gfx::{Paint, Rect, Size};
+use gfx::{Paint, Pt, Rect, Size};
 use imba::effect::{AnyEffect, Effects};
 use imba::{
     arena::Arena,
@@ -141,7 +141,7 @@ impl FindBar {
     }
 
     fn new(store: &Store, ui: &UiCtx) -> Self {
-        let mut input = EditorView::input(600.0, store, ui);
+        let mut input = EditorView::input(Pt(300.0), store, ui);
         input.focus_text();
         Self {
             input,
@@ -166,7 +166,7 @@ impl FindBar {
         );
         let document = Document::new(text::text::Text::from_string_exact(query), markup);
         let theme = crate::env::Themes::of(store);
-        let mut input = EditorView::of_document(document, 600.0, store, ui, &theme);
+        let mut input = EditorView::of_document(document, Pt(300.0), store, ui, &theme);
         input.focus_text();
         self.input = input;
         self.refocus();
@@ -339,37 +339,38 @@ impl FindBar {
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        width: f32,
+        width: Pt,
     ) -> impl Thunk<'a, FindCommand> + 'a {
         let chrome = crate::env::Themes::of(store).part(crate::theme::SearchChrome::KEY);
         let height = chrome.input_height + chrome.pad;
         let pad = chrome.pad;
-        let inner_height = (chrome.input_height - chrome.input_pad_y * 2.0).max(1.0);
+        let inner_height = (chrome.input_height - chrome.input_pad_y * 2.0).max(Pt(0.5));
 
-        let status_width = 150.0;
+        let status_width = Pt(75.0);
         let mut bar = imba::container::container(arena, Size::new(width, height));
 
         let input_fill = chrome.input_fill;
         let well = Rect::from_xywh(
             pad,
             pad * 0.5,
-            (width - pad * 2.0 - status_width).max(1.0),
+            (width - pad * 2.0 - status_width).max(Pt(0.5)),
             chrome.input_height,
         );
         let backdrop = imba::leaf::leaf::<FindCommand>(width, height)
-            .paint_instead(move |_arena, canvas, rect| {
+            .paint_instead(move |_arena, canvas, grid, rect| {
                 let mut paint = Paint::default();
                 paint.set_anti_alias(true);
                 paint.set_color(input_fill.0);
+                let radius = grid.length(Pt(4.0));
                 canvas.draw_round_rect(
-                    Rect::from_xywh(
+                    grid.rect(Rect::from_xywh(
                         rect.left + well.left,
                         rect.top + well.top,
                         well.width(),
                         well.height(),
-                    ),
-                    8.0,
-                    8.0,
+                    )),
+                    radius,
+                    radius,
                     &paint,
                 );
             })
@@ -377,7 +378,7 @@ impl FindBar {
                 Event::MouseDown { .. } => EventResult::handled(),
                 _ => EventResult::Ignored,
             });
-        bar.place(0.0, 0.0, backdrop);
+        bar.place(Pt::ZERO, Pt::ZERO, backdrop);
 
         bar.place(
             pad + chrome.input_pad_x,
@@ -386,9 +387,9 @@ impl FindBar {
                 self.input.display(arena, store, ui),
                 arena,
                 Constraints {
-                    min: Size::new(0.0, inner_height),
+                    min: Size::new(Pt::ZERO, inner_height),
                     max: Size::new(
-                        (well.width() - chrome.input_pad_x * 2.0).max(1.0),
+                        (well.width() - chrome.input_pad_x * 2.0).max(Pt(0.5)),
                         inner_height,
                     ),
                 },
@@ -401,7 +402,7 @@ impl FindBar {
         let font = status_font(ui);
         let label_x = width - pad - status_width;
         let label = imba::leaf::leaf::<FindCommand>(status_width, height).paint_instead(
-            move |_arena, canvas, rect| {
+            move |_arena, canvas, grid, rect| {
                 if status.is_empty() {
                     return;
                 }
@@ -410,13 +411,13 @@ impl FindBar {
                 paint.set_color(gfx::Color::from_argb(0xaa, 0x80, 0x86, 0x90));
                 canvas.draw_str(
                     status.as_str(),
-                    (rect.left, rect.top + rect.height() * 0.62).into(),
-                    &font,
+                    grid.point(gfx::Point::new(rect.left, rect.top + rect.height() * 0.62)),
+                    &font.px(grid.density),
                     &paint,
                 );
             },
         );
-        bar.place(label_x, 0.0, label);
+        bar.place(label_x, Pt::ZERO, label);
         bar
     }
 }
@@ -429,7 +430,7 @@ fn status_font(ui: &UiCtx) -> gfx::Font {
                 .expect("a ui typeface"),
         )
     });
-    let mut font = gfx::Font::from_typeface(typeface.0.clone(), 22.0);
+    let mut font = gfx::Font::from_typeface(typeface.0.clone(), Pt(11.0));
     font.set_edging(gfx::font::Edging::AntiAlias);
     font
 }

@@ -9,7 +9,7 @@
 //! RowCommand>`): the panel wraps.
 
 use editor::env;
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -52,13 +52,13 @@ impl TranscriptView {
         self.list.len()
     }
 
-    pub(crate) fn total_height(&self) -> f32 {
+    pub(crate) fn total_height(&self) -> Pt {
         self.list.total_height()
     }
 
     /// One row's STORED element height — the height accounting
     /// compares it against the cells' sum.
-    pub(crate) fn height_at(&self, index: usize) -> Option<f32> {
+    pub(crate) fn height_at(&self, index: usize) -> Option<Pt> {
         self.list.height_at(index)
     }
 
@@ -86,7 +86,7 @@ impl TranscriptView {
     pub(crate) fn splice(
         &mut self,
         range: std::ops::Range<usize>,
-        rows: impl IntoIterator<Item = (ChatRow, f32)>,
+        rows: impl IntoIterator<Item = (ChatRow, Pt)>,
     ) {
         self.list.splice(range, rows)
     }
@@ -103,11 +103,11 @@ impl TranscriptView {
         self.list.reveal_tail()
     }
 
-    pub(crate) fn probe_viewport_top(&self) -> f32 {
+    pub(crate) fn probe_viewport_top(&self) -> Pt {
         self.list.probe_viewport_top()
     }
 
-    pub(crate) fn probe_viewport_height(&self) -> f32 {
+    pub(crate) fn probe_viewport_height(&self) -> Pt {
         self.list.probe_viewport_height()
     }
 }
@@ -158,7 +158,7 @@ pub enum RowCommand {
     Place {
         key: crate::turn::CellKey,
         cell: Cell,
-        height: f32,
+        height: Pt,
     },
     Turn(TurnCommand),
 }
@@ -262,7 +262,7 @@ impl<'a> ChatRowLayout<'a> {
             ChatRow::Loader { armed } => {
                 use imba::layout::Layout as _;
                 let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
-                let width = constraints.max.width.max(1.0);
+                let width = constraints.max.width.max(Pt(0.5));
                 let text = if *armed {
                     "older turns above"
                 } else {
@@ -290,8 +290,8 @@ impl<'a> ChatRowLayout<'a> {
                 Either::Loader(band.wrap(move |inner| ArmedLoader { inner, armed }))
             }
             ChatRow::Sleeping(_) => {
-                let width = constraints.max.width.max(1.0);
-                let height = constraints.max.height.max(1.0);
+                let width = constraints.max.width.max(Pt(0.5));
+                let height = constraints.max.height.max(Pt(0.5));
                 let band =
                     imba::leaf::leaf::<RowCommand>(width, height).event(|_arena, event, _size| {
                         match event {
@@ -300,7 +300,7 @@ impl<'a> ChatRowLayout<'a> {
                         }
                     });
                 let mut row = container(arena, Size::new(width, height));
-                row.place(0.0, 0.0, band);
+                row.place(Pt(0.0), Pt(0.0), band);
                 Either::Sleeping(row.wrap(move |inner| ArmedLoader {
                     inner,
                     armed: false,

@@ -101,12 +101,13 @@ pub fn toolbar_button() -> ::workbench::toolbar::ToolbarButton {
         label: "Files",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Right,
-        glyph: Arc::new(|canvas, rect, color| {
+        glyph: Arc::new(|canvas, grid, rect, color| {
+            let rect = grid.rect(rect);
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(color);
             paint.set_style(gfx::paint::Style::Stroke);
-            paint.set_stroke_width((rect.width() * 0.09).max(1.0));
+            paint.set_stroke_width((rect.width() * 0.09).max(gfx::Px(1.0)));
             paint.set_stroke_cap(gfx::paint::Cap::Round);
             let (l, t, w, h) = (rect.left, rect.top, rect.width(), rect.height());
             let rows = [t + h * 0.14, t + h * 0.5, t + h * 0.86];

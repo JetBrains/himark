@@ -11,6 +11,8 @@
 
 use std::sync::Arc;
 
+use gfx::Pt;
+
 use imba::{store::Store, ui::UiCtx};
 
 use crate::bridge::ViewBridgeId;
@@ -76,7 +78,7 @@ impl Mounted {
             overlay_parent: None,
             frame: None,
             revision: 0,
-            size: gfx::Size::new(-1.0, -1.0),
+            size: gfx::Size::new(Pt(-1.0), Pt(-1.0)),
             realized_viewport: None,
             spare_arena: None,
             staged_layout: None,
@@ -609,7 +611,7 @@ impl Himark {
                 mount.pin_parent(parent, band);
             }
         }
-        let size = size.or_else(|| (slot.size.width > 0.0).then_some(slot.size))?;
+        let size = size.or_else(|| (slot.size.width > Pt::ZERO).then_some(slot.size))?;
         // STANDING tolerates a stale SIZE, never a stale REVISION. A
         // stage-hosted bridge paints through the stage road, which
         // never touches this slot's frame — reusing it across
@@ -704,9 +706,9 @@ impl Himark {
             }
             _ => (false, None),
         };
-        if let Event::Paint { canvas, .. } = &event {
+        if let Event::Paint { canvas, grid, .. } = &event {
             return (
-                self.paint(id, *canvas, size),
+                self.paint(id, *canvas, *grid, size),
                 imba::event::PointerShape::Default,
             );
         }
@@ -920,6 +922,7 @@ impl Himark {
         &mut self,
         id: ViewBridgeId,
         canvas: &gfx::Canvas<'_>,
+        grid: gfx::Grid,
         size: Option<gfx::Size>,
     ) -> bool {
         // TRANSPARENT floor, like the stage road: the HOST behind
@@ -940,6 +943,7 @@ impl Himark {
             frame.handle(
                 &imba::event::Event::Paint {
                     canvas,
+                    grid,
                     focused: true,
                 },
                 gfx::Rect::from_size(size),
@@ -1117,7 +1121,7 @@ impl Himark {
     fn overlay_host_size(&self, id: ViewBridgeId) -> Option<gfx::Size> {
         let parent = self.bridges.get(&id)?.overlay_parent?;
         let size = self.bridges.get(&parent)?.size;
-        (size.width > 0.0).then_some(size)
+        (size.width > Pt::ZERO).then_some(size)
     }
 
     /// Drain the parked reveal — the host scrolls it into view.
@@ -1425,9 +1429,9 @@ impl Himark {
         // measure: width pinned, height the content's own — the
         // sized stage's `.size()` becomes the scroller's content
         // size. A finite size stays the window-shaped tight fit.
-        let constraints = if size.height.is_infinite() {
+        let constraints = if size.height == Pt::INFINITY {
             imba::constraints::Constraints {
-                min: gfx::Size::new(size.width, 0.0),
+                min: gfx::Size::new(size.width, Pt::ZERO),
                 max: size,
             }
         } else {

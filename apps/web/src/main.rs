@@ -551,7 +551,11 @@ mod app {
 
         fn draw(&mut self) -> bool {
             self.resize_canvas();
-            let size = gfx::Size::new(self.width.max(1) as f32, self.height.max(1) as f32);
+            let size = gfx::Size::new(gfx::Pt(self.logical_width), gfx::Pt(self.logical_height));
+            let pixels = gfx::Size::new(
+                gfx::Px(self.width.max(1) as f32),
+                gfx::Px(self.height.max(1) as f32),
+            );
             let Graphics {
                 renderer,
                 scene,
@@ -560,8 +564,10 @@ mod app {
             } = &mut self.graphics;
             scene.clear();
             let atlas = renderer.sprite_atlas().clone();
-            let painter = ScenePainter::new(scene, &*atlas, text, size, self.scale);
-            let reconciling = self.state.draw_window_sized(self.window, &painter, size);
+            let painter = ScenePainter::new(scene, &*atlas, text, pixels, self.scale);
+            let reconciling =
+                self.state
+                    .draw_window_sized(self.window, &painter, size, gfx::Density(self.scale));
             drop(painter);
             scene.finish();
             renderer.draw(scene);
@@ -715,7 +721,7 @@ mod app {
             let size = app
                 .state
                 .window_viewport(app.window)
-                .unwrap_or(gfx::Size::new(1.0, 1.0));
+                .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
             let ticked = app.state.dispatch_timed(
                 app.window,
                 imba::event::Event::AnimationClock {
@@ -907,25 +913,24 @@ mod app {
                 app.scroll_gesture.begin();
             }
             app.last_scroll_ms = Some(now_ms);
-            let scale = app.scale as f64;
             let multiplier = match event.delta_mode {
                 DOM_DELTA_LINE => 48.0,
                 DOM_DELTA_PAGE => app.logical_height as f64,
                 _ => 1.0,
-            } * scale;
+            };
             let size = app
                 .state
                 .window_viewport(app.window)
-                .unwrap_or(gfx::Size::new(1.0, 1.0));
+                .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
             let changed = app.state.dispatch_timed(
                 app.window,
                 imba::event::Event::Scroll {
-                    delta_x: (event.delta_x * multiplier) as f32,
+                    delta_x: gfx::Pt((event.delta_x * multiplier) as f32),
                     point: gfx::Point::new(
-                        event.mouse.target_x as f32 * app.scale,
-                        event.mouse.target_y as f32 * app.scale,
+                        gfx::Pt(event.mouse.target_x as f32),
+                        gfx::Pt(event.mouse.target_y as f32),
                     ),
-                    delta_y: (event.delta_y * multiplier) as f32,
+                    delta_y: gfx::Pt((event.delta_y * multiplier) as f32),
                     gesture: &app.scroll_gesture,
                 },
                 size,
@@ -972,8 +977,8 @@ mod app {
 
     fn touch_point(app: &WebApp, touch: &EmscriptenTouchPoint) -> gfx::Point {
         gfx::Point::new(
-            touch.target_x as f32 * app.scale,
-            touch.target_y as f32 * app.scale,
+            gfx::Pt(touch.target_x as f32),
+            gfx::Pt(touch.target_y as f32),
         )
     }
 
@@ -1030,12 +1035,13 @@ mod app {
             let now = event.timestamp / 1000.0;
             let (anchor, delta) = {
                 let pan = app.pan.as_mut().expect("the pan just held");
-                let delta = (pan.last.x - point.x, pan.last.y - point.y);
+                let delta = ((pan.last.x - point.x).0, (pan.last.y - point.y).0);
                 pan.last = point;
                 if !pan.panning {
-                    let wobble =
-                        ((point.x - pan.start.x).powi(2) + (point.y - pan.start.y).powi(2)).sqrt();
-                    if wobble < PAN_SLOP * app.scale {
+                    let wobble = ((point.x - pan.start.x).0.powi(2)
+                        + (point.y - pan.start.y).0.powi(2))
+                    .sqrt();
+                    if wobble < PAN_SLOP {
                         return false;
                     }
                     pan.panning = true;
@@ -1055,13 +1061,13 @@ mod app {
                 let size = app
                     .state
                     .window_viewport(app.window)
-                    .unwrap_or(gfx::Size::new(1.0, 1.0));
+                    .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
                 let changed = app.state.dispatch_timed(
                     app.window,
                     imba::event::Event::Scroll {
                         point: anchor,
-                        delta_x: delta.0,
-                        delta_y: delta.1,
+                        delta_x: gfx::Pt(delta.0),
+                        delta_y: gfx::Pt(delta.1),
                         gesture: &app.scroll_gesture,
                     },
                     size,
@@ -1108,12 +1114,12 @@ mod app {
                 let sum = throw.iter().fold((0.0f32, 0.0f32), |sum, (_, dx, dy)| {
                     (sum.0 + dx, sum.1 + dy)
                 });
-                let cap = 6000.0 * app.scale;
+                let cap = 6000.0;
                 let velocity = (
                     (sum.0 / spread).clamp(-cap, cap),
                     (sum.1 / spread).clamp(-cap, cap),
                 );
-                if (velocity.0.powi(2) + velocity.1.powi(2)).sqrt() > 100.0 * app.scale {
+                if (velocity.0.powi(2) + velocity.1.powi(2)).sqrt() > 100.0 {
                     app.fling = Some(Fling {
                         point: pan.start,
                         velocity,
@@ -1160,20 +1166,20 @@ mod app {
         let size = app
             .state
             .window_viewport(app.window)
-            .unwrap_or(gfx::Size::new(1.0, 1.0));
+            .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
         let moved = app.state.dispatch_timed(
             app.window,
             imba::event::Event::Scroll {
                 point: fling.point,
-                delta_x: delta.0,
-                delta_y: delta.1,
+                delta_x: gfx::Pt(delta.0),
+                delta_y: gfx::Pt(delta.1),
                 gesture: &app.scroll_gesture,
             },
             size,
             now,
         );
         app.needs_redraw |= moved;
-        let live = (fling.velocity.0.powi(2) + fling.velocity.1.powi(2)).sqrt() > 30.0 * app.scale;
+        let live = (fling.velocity.0.powi(2) + fling.velocity.1.powi(2)).sqrt() > 30.0;
         if moved && live {
             app.fling = Some(fling);
         }
@@ -1188,8 +1194,8 @@ mod app {
             let app = &mut *user_data.cast::<WebApp>();
             let event = &*event;
             let point = gfx::Point::new(
-                event.target_x as f32 * app.scale,
-                event.target_y as f32 * app.scale,
+                gfx::Pt(event.target_x as f32),
+                gfx::Pt(event.target_y as f32),
             );
             let mods = imba::event::Modifiers {
                 shift: event.shift_key,
@@ -1208,7 +1214,7 @@ mod app {
                         button: imba::event::MouseButton::Right,
                         count: 1,
                     },
-                    gfx::Size::new(app.width.max(1) as f32, app.height.max(1) as f32),
+                    gfx::Size::new(gfx::Pt(app.logical_width), gfx::Pt(app.logical_height)),
                     event.timestamp / 1000.0,
                 );
                 app.needs_redraw |= changed;
@@ -1216,7 +1222,7 @@ mod app {
             }
             let Some(count) = app
                 .clicks
-                .count(event.timestamp, point.x, point.y, event.button)
+                .count(event.timestamp, point.x.0, point.y.0, event.button)
             else {
                 return false;
             };
@@ -1229,7 +1235,7 @@ mod app {
                     button: imba::event::MouseButton::Left,
                     count,
                 },
-                gfx::Size::new(app.width.max(1) as f32, app.height.max(1) as f32),
+                gfx::Size::new(gfx::Pt(app.logical_width), gfx::Pt(app.logical_height)),
                 event.timestamp / 1000.0,
             );
             app.needs_redraw |= changed;
@@ -1240,11 +1246,11 @@ mod app {
 
     /// The canvas fills the viewport at (0, 0), so client coordinates
     /// remain canvas-relative even when a window listener receives input
-    /// outside the canvas. Scale to the editor's physical pixels.
+    /// outside the canvas. CSS pixels are the editor's points.
     fn window_mouse_point(app: &WebApp, event: &EmscriptenMouseEvent) -> gfx::Point {
         gfx::Point::new(
-            event.client_x as f32 * app.scale,
-            event.client_y as f32 * app.scale,
+            gfx::Pt(event.client_x as f32),
+            gfx::Pt(event.client_y as f32),
         )
     }
 
@@ -1257,7 +1263,7 @@ mod app {
             imba::event::Event::MouseUp { point },
             app.state
                 .window_viewport(app.window)
-                .unwrap_or(gfx::Size::new(1.0, 1.0)),
+                .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0))),
             timestamp,
         );
         app.needs_redraw |= changed;
@@ -1324,7 +1330,7 @@ mod app {
                 },
                 app.state
                     .window_viewport(app.window)
-                    .unwrap_or(gfx::Size::new(1.0, 1.0)),
+                    .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0))),
                 timestamp,
             );
             app.needs_redraw |= changed;
@@ -1362,7 +1368,7 @@ mod app {
                 imba::event::Event::window_left(),
                 app.state
                     .window_viewport(app.window)
-                    .unwrap_or(gfx::Size::new(1.0, 1.0)),
+                    .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0))),
             );
             app.needs_redraw |= changed;
             changed
@@ -1476,7 +1482,7 @@ mod app {
         let size = app
             .state
             .window_viewport(app.window)
-            .unwrap_or(gfx::Size::new(1.0, 1.0));
+            .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
         let typed = app
             .state
             .dispatch(app.window, imba::event::Event::TextInput { text }, size);
@@ -1524,7 +1530,7 @@ mod app {
             let size = app
                 .state
                 .window_viewport(app.window)
-                .unwrap_or(gfx::Size::new(1.0, 1.0));
+                .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
             let typed =
                 app.state
                     .dispatch(app.window, imba::event::Event::TextInput { text }, size);
@@ -1550,7 +1556,7 @@ mod app {
             let size = app
                 .state
                 .window_viewport(app.window)
-                .unwrap_or(gfx::Size::new(1.0, 1.0));
+                .unwrap_or(gfx::Size::new(gfx::Pt(1.0), gfx::Pt(1.0)));
 
             // A composing input method owns the keyboard — the same
             // gate every shell keeps. 229 is the processing keyCode

@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::constraints::Constraints;
 use imba::store::Store;
 use imba::thunk_ext::ThunkExt;
@@ -164,7 +164,7 @@ impl UnifiedDiffView {
             .right
             .document
             .layout_width(self.split.right.editor)
-            .max(200.0);
+            .max(Pt(100.0));
         let shown = [
             self.split.state.hunk_markup(),
             self.split.state.right_marks(),
@@ -209,7 +209,7 @@ impl UnifiedDiffView {
             .right
             .document
             .layout_width(self.split.right.editor)
-            .max(200.0);
+            .max(Pt(100.0));
         let effect = crate::before_inlay::BuildBeforeCardsEffect {
             right_text: self.split.right.document.text().clone(),
             base: self.split.left.document.clone(),
@@ -553,7 +553,7 @@ impl<'a> UnifiedDiffViewLayout<'a> {
                 arena,
                 imba::leaf::leaf::<UnifiedDiffCommand>(
                     constraints.max.width,
-                    constraints.min.height.max(1.0),
+                    constraints.min.height.max(Pt(0.5)),
                 ),
             ),
 

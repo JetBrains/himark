@@ -40,7 +40,7 @@ pub mod with_overlay;
 
 use arena::Arena;
 use event::{Event, EventResult};
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 pub struct PresentableCommand<Command> {
     pub id: &'static str,
@@ -134,7 +134,7 @@ pub trait Thunk<'a, Command> {
     /// thunk's top to its first text baseline, when it has one.
     /// Wrappers forward it; containers propagate the topmost placed
     /// line; `Row` children can align by it.
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         None
     }
 
@@ -181,7 +181,7 @@ impl<'a, Command: 'a> ThunkBox<'a, Command> {
         self.0.size()
     }
 
-    pub fn first_baseline(&self) -> Option<f32> {
+    pub fn first_baseline(&self) -> Option<Pt> {
         self.0.first_baseline()
     }
 }
@@ -191,7 +191,7 @@ impl<'a, Command: 'a> Thunk<'a, Command> for ThunkBox<'a, Command> {
         self.0.size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.0.first_baseline()
     }
 
@@ -206,7 +206,7 @@ impl<'a, Command: 'a> Thunk<'a, Command> for ThunkBox<'a, Command> {
 
 trait DynThunk<'a, Command> {
     fn size(&self) -> Size;
-    fn first_baseline(&self) -> Option<f32>;
+    fn first_baseline(&self) -> Option<Pt>;
     fn realize_dyn(&mut self, arena: &'a Arena, viewport: Rect) -> WidgetBox<'a, Command>;
 }
 
@@ -217,7 +217,7 @@ impl<'a, Command: 'a, T: Thunk<'a, Command>> DynThunk<'a, Command> for Slot<T> {
         self.0.as_ref().expect("realized twice").size()
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         self.0.as_ref().expect("realized twice").first_baseline()
     }
 

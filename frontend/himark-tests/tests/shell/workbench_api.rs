@@ -3,6 +3,7 @@
 //! snapshots compare by, the three operations and the place codecs.
 
 use super::plain_document;
+use gfx::Pt;
 use workbench_shell::app::WorkbenchShell as _;
 use workbench_shell::test_support::TestSupport as _;
 
@@ -26,7 +27,7 @@ fn app() -> (Himark, WindowId) {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let window = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
     (app, window)
 }
 
@@ -106,7 +107,7 @@ fn capture(app: &Himark) -> workbench_shell::api::Snapshot {
 fn frame(app: &mut Himark, window: WindowId, tick: u32) {
     let _ = app.animation_tick(f64::from(tick) * 16.0);
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 }
 
 /// Frames until nothing a reader can tell moves any more: what a
@@ -153,7 +154,7 @@ fn the_snapshot_reads_a_window_a_split_and_a_document() {
             "focusedWindow": window.raw(),
             "windows": [{
                 "id": window.raw(),
-                "size": [800.0, 600.0],
+                "size": [400.0, 300.0],
                 "session": { "host": "Local", "uri": "hihost-fs:/local" },
                 "focus": "content",
                 "focusedPane": first,
@@ -194,10 +195,10 @@ fn two_snapshots_are_the_same_until_a_reader_could_tell() {
     let before = settled(&mut app, window);
     (8..16).for_each(|tick| frame(&mut app, window, tick));
     assert!(before.same(&capture(&app)), "paints and clock ticks");
-    let _ = workbench_shell::test_driver::scroll_at(&mut app, 200.0, 300.0, 200.0);
-    let _ = workbench_shell::test_driver::mouse_move(&mut app, 210.0, 310.0);
+    let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(100.0), Pt(150.0), Pt(100.0));
+    let _ = workbench_shell::test_driver::mouse_move(&mut app, Pt(105.0), Pt(155.0));
     (16..24).for_each(|tick| frame(&mut app, window, tick));
-    assert!(app.focused_pane_scroll_y() > 0.0, "the pane did scroll");
+    assert!(app.focused_pane_scroll_y() > Pt(0.0), "the pane did scroll");
     let after = capture(&app);
     assert!(before.same(&after), "a scroll and a pointer move");
     assert_eq!(before.json(), after.json());
@@ -225,7 +226,8 @@ fn two_snapshots_are_the_same_until_a_reader_could_tell() {
     step(&mut app, "focus moves to another pane", &mut |app| {
         let focused = |app: &Himark| capture(app).json()["windows"][0]["focusedPane"].clone();
         let was = focused(app);
-        let _ = workbench_shell::test_driver::click(app, 700.0, 300.0, 800.0, 600.0);
+        let _ =
+            workbench_shell::test_driver::click(app, Pt(350.0), Pt(150.0), Pt(400.0), Pt(300.0));
         assert_ne!(focused(app), was, "the click landed in another pane");
     });
 

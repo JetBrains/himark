@@ -17,7 +17,7 @@ use imba::store::Store;
 use imba::with_overlay::{Placement, WithOverlay, WithOverlayCommand};
 
 /// The size of the pill text against the code beside it. The sizes
-/// of the theme are device pixels, so the pill is a ratio of the
+/// of the theme are points, so the pill is a ratio of the
 /// source-code size.
 const PILL_SCALE: f32 = 0.8;
 
@@ -143,7 +143,7 @@ impl imba::View for Pill {
         let size = code
             .font_size
             .or(theme.styles().base().font_size)
-            .unwrap_or(32.0)
+            .unwrap_or(gfx::Pt(16.0))
             * PILL_SCALE;
         let style = hikit::ui::label(store, ui).sized(size);
         let color = theme

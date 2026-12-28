@@ -110,7 +110,7 @@ fn frame<R>(
         &mut surface.scene,
         &*atlas,
         &surface.context.text,
-        gfx::Size::new(width, height),
+        gfx::Size::new(gfx::Px(width * scale), gfx::Px(height * scale)),
         scale,
     );
     let result = paint(&painter);
@@ -121,7 +121,8 @@ fn frame<R>(
 }
 
 /// Paint the window bridge and present it. `width`/`height` are the
-/// layer's drawable size in pixels.
+/// layer's size in points; `scale` is the pixels per point of its
+/// drawable.
 #[no_mangle]
 pub unsafe extern "C" fn himark_surface_bridge_draw(
     engine: *mut HimarkEngine,
@@ -135,7 +136,7 @@ pub unsafe extern "C" fn himark_surface_bridge_draw(
         return false;
     };
     frame(surface, width, height, scale, |canvas| {
-        bridge_draw(engine, bridge, canvas, width, height)
+        bridge_draw(engine, bridge, canvas, width, height, scale)
     })
 }
 
@@ -155,6 +156,6 @@ pub unsafe extern "C" fn himark_surface_frame_paint(
         return false;
     };
     frame(surface, width, height, scale, |canvas| {
-        frame_paint(engine, bridge, canvas, x, y, width, height)
+        frame_paint(engine, bridge, canvas, x, y, width, height, scale)
     })
 }

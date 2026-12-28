@@ -7,6 +7,7 @@
 
 use super::*;
 use editor::enrich::Enricher as _;
+use gfx::Pt;
 use hiscript::fence::{
     HeaderCommand, RecordCommand, ScriptFenceEnricher, ScriptHeader, ScriptRecordView,
 };
@@ -17,7 +18,7 @@ use imba::event::{Event, Modifiers, MouseButton};
 use imba::Widget as _;
 use std::sync::Arc;
 
-const WIDTH: f32 = 600.0;
+const WIDTH: Pt = Pt(300.0);
 
 const SOURCE: &str = "export default async (himark) => {\n  himark.log(\"one\");\n};\n";
 
@@ -82,13 +83,13 @@ fn dispatch(pane: &TestPane, event: &Event<'_>) -> Vec<EditorCommand> {
     let arena = imba::arena::Arena::default();
     let ui = ::editor::test_document::test_ui();
     let view = pane.gathered();
-    let viewport = gfx::Rect::from_wh(WIDTH, 900.0);
+    let viewport = gfx::Rect::from_wh(WIDTH, Pt(450.0));
     let thunk = imba::layout::Layout::layout(
         View::display(&view, &arena, &pane.store, &ui),
         &arena,
         Constraints {
             min: gfx::Size::default(),
-            max: gfx::Size::new(WIDTH, f32::MAX),
+            max: gfx::Size::new(WIDTH, Pt::MAX),
         },
     );
     let widget = imba::Thunk::realize(thunk, &arena, viewport);
@@ -97,11 +98,15 @@ fn dispatch(pane: &TestPane, event: &Event<'_>) -> Vec<EditorCommand> {
 }
 
 fn paint(pane: &TestPane) -> Vec<EditorCommand> {
-    let mut surface = gfx_raster::raster_tuple((WIDTH as i32, 900)).expect("a surface");
+    let mut surface = gfx_raster::raster_tuple((600, 900)).expect("a surface");
     dispatch(
         pane,
         &Event::Paint {
             canvas: &surface.canvas(),
+            grid: gfx::Grid {
+                density: gfx::Density(2.0),
+                origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+            },
             focused: true,
         },
     )
@@ -129,8 +134,8 @@ fn refreshes(commands: &[EditorCommand]) -> usize {
 /// Press the header's button: the press that an inlay answers, found
 /// scanning the header's row from the right edge.
 fn press_button(pane: &mut TestPane) -> HeaderCommand {
-    let pressed = (1..(WIDTH / 8.0) as u32)
-        .map(|step| gfx::Point::new(WIDTH - step as f32 * 8.0, 24.0))
+    let pressed = (1..(WIDTH / Pt(4.0)) as u32)
+        .map(|step| gfx::Point::new(WIDTH - Pt(4.0) * step as f32, Pt(12.0)))
         .find_map(|point| {
             dispatch(
                 pane,
@@ -200,7 +205,7 @@ fn land(pane: &mut TestPane, effect: Run, outcome: hiscript::run::ScriptOutcome)
     landed.run(&mut pane.store, ui, &mut batch.effects());
 }
 
-fn height(pane: &TestPane) -> f32 {
+fn height(pane: &TestPane) -> Pt {
     pane.gathered().content_height()
 }
 
@@ -489,7 +494,7 @@ fn the_record_follows_script_runs_and_its_height_follows_the_log() {
         ::editor::test_document::test_ui(),
         &::editor::theme::embedded(),
     );
-    assert!((fresh.content_height() - three).abs() < 0.5);
+    assert!((fresh.content_height() - three).abs() < Pt(0.25));
 }
 
 #[test]
@@ -635,6 +640,7 @@ mod in_chat {
     type Arriving = std::sync::mpsc::Receiver<AppCommand>;
 
     const SIZE: (i32, i32) = (1600, 1600);
+    const WINDOW: (Pt, Pt) = (Pt(800.0), Pt(800.0));
 
     /// The app with a chat open whose only answer is `answer`, drawn.
     fn chat_answering(
@@ -680,7 +686,7 @@ mod in_chat {
         );
         let (width, height) = SIZE;
         let mut surface = gfx_raster::raster_tuple((width, height)).expect("surface");
-        app.draw_window(window, &surface.canvas());
+        app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
         assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
             window,
             Arc::new(EnterSession)
@@ -742,17 +748,17 @@ mod in_chat {
     /// caret. Hands back where the press that did it landed.
     fn press_until(
         app: &mut Himark,
-        top: f32,
+        top: Pt,
         mut done: impl FnMut(&Himark) -> bool,
-    ) -> Option<(f32, f32)> {
+    ) -> Option<(Pt, Pt)> {
         let (width, height) = SIZE;
         (15..height / 8 - 40)
             .flat_map(|row| {
-                (10..width / 16).map(move |column| (column as f32 * 16.0, row as f32 * 8.0))
+                (10..width / 16).map(move |column| (Pt(column as f32 * 8.0), Pt(row as f32 * 4.0)))
             })
             .filter(|(_, y)| *y >= top)
             .find(|(x, y)| {
-                test_driver::click(app, *x, *y, width as f32, height as f32);
+                test_driver::click(app, *x, *y, WINDOW.0, WINDOW.1);
                 test_driver::mouse_up(app, *x, *y);
                 done(app)
             })
@@ -765,7 +771,7 @@ mod in_chat {
         assert!(ScriptRuns::of(app.store(), "demo").is_none());
 
         // No other press in the transcript starts a run.
-        let pressed = press_until(&mut app, 0.0, |app| {
+        let pressed = press_until(&mut app, Pt::ZERO, |app| {
             ScriptRuns::of(app.store(), "demo").is_some()
         });
         assert!(pressed.is_some(), "a press on the header starts the run");
@@ -816,7 +822,7 @@ mod in_chat {
     fn a_script_shows_a_view_whose_button_calls_it_back() {
         let (mut app, _, mut surface, runner, arriving) = chat_answering(&counter_answer());
         shot(&mut surface, "script-view-idle");
-        let header = press_until(&mut app, 0.0, |app| {
+        let header = press_until(&mut app, Pt::ZERO, |app| {
             ScriptRuns::of(app.store(), "counter").is_some()
         })
         .expect("a press on the header starts the run");
@@ -844,13 +850,13 @@ mod in_chat {
             let (before, _) = shown_text(&app).expect("the view");
             let (x, y) = match at {
                 Some(at) => at,
-                None => press_until(&mut app, header.1 + 16.0, |app| {
+                None => press_until(&mut app, header.1 + Pt(8.0), |app| {
                     shown_text(app).is_some_and(|(revision, _)| revision != before)
                 })
                 .expect("a press on the view's button"),
             };
             if at.is_some() {
-                test_driver::click(&mut app, x, y, SIZE.0 as f32, SIZE.1 as f32);
+                test_driver::click(&mut app, x, y, WINDOW.0, WINDOW.1);
                 test_driver::mouse_up(&mut app, x, y);
             }
             at = Some((x, y));
@@ -893,7 +899,7 @@ export default async (himark) => {
     #[test]
     fn a_callback_reads_what_the_user_typed_into_a_shown_editor() {
         let (mut app, _, mut surface, runner, arriving) = chat_answering(NOTE);
-        let header = press_until(&mut app, 0.0, |app| {
+        let header = press_until(&mut app, Pt::ZERO, |app| {
             ScriptRuns::of(app.store(), "note").is_some()
         })
         .expect("a press on the header starts the run");
@@ -933,7 +939,7 @@ export default async (himark) => {
         };
         assert!(!focused(&app));
         let editor =
-            press_until(&mut app, header.1 + 16.0, focused).expect("a press in the editor");
+            press_until(&mut app, header.1 + Pt(8.0), focused).expect("a press in the editor");
         test_driver::type_text(&mut app, "xyz");
         for _ in 0..5 {
             pump(&mut app, &mut surface, &runner, &arriving);
@@ -947,8 +953,8 @@ export default async (himark) => {
                 .unwrap_or_else(Vec::new)
         };
         for step in 3..20 {
-            let (x, y) = (editor.0 + 48.0, editor.1 + step as f32 * 8.0);
-            test_driver::click(&mut app, x, y, SIZE.0 as f32, SIZE.1 as f32);
+            let (x, y) = (editor.0 + Pt(24.0), editor.1 + Pt(4.0) * step as f32);
+            test_driver::click(&mut app, x, y, WINDOW.0, WINDOW.1);
             test_driver::mouse_up(&mut app, x, y);
             for _ in 0..10 {
                 pump(&mut app, &mut surface, &runner, &arriving);

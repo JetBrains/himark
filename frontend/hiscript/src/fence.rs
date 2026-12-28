@@ -16,7 +16,7 @@ use editor::env::Themes;
 use editor::location::ResourceLocation;
 use editor::markup::{Inlay, InlayCommand, InlayEditing, InlayMode, Markup};
 use editor::theme::InkChrome;
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use himark::commands::AppRequests;
 use hisitter::TsTree;
 use imba::arena::Arena;
@@ -41,21 +41,21 @@ impl ScriptChrome {
 }
 
 /// The metrics of a script fence's header and run record, in
-/// physical pixels. The colors and the type come from the shared
+/// points. The colors and the type come from the shared
 /// `ink` and `type_ramp` parts.
 #[derive(Clone, serde::Deserialize)]
 #[serde(default)]
 pub struct ScriptChrome {
     /// The space left and right of the header row and of the record.
-    pub pad_x: f32,
+    pub pad_x: Pt,
     /// The space above and below the header row and the record.
-    pub pad_y: f32,
+    pub pad_y: Pt,
     /// The space between the name and the button in the header.
-    pub header_gap: f32,
+    pub header_gap: Pt,
     /// The space between two lines of the record.
-    pub gap: f32,
+    pub gap: Pt,
     /// The thickness of the rule under the fence.
-    pub rule: f32,
+    pub rule: Pt,
     /// How many of the last log lines the record shows.
     pub log_lines: usize,
     /// How many of the first lines of the result, and of the error,
@@ -68,11 +68,11 @@ pub struct ScriptChrome {
 impl Default for ScriptChrome {
     fn default() -> Self {
         Self {
-            pad_x: 16.0,
-            pad_y: 8.0,
-            header_gap: 24.0,
-            gap: 4.0,
-            rule: 2.0,
+            pad_x: Pt(8.0),
+            pad_y: Pt(4.0),
+            header_gap: Pt(12.0),
+            gap: Pt(2.0),
+            rule: Pt(1.0),
             log_lines: 12,
             result_lines: 24,
             line_chars: 240,

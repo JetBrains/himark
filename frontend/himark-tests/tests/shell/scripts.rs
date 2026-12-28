@@ -527,7 +527,8 @@ impl Bench {
         self.app.drain();
         self.clock += 16.0;
         for window in self.app.window_ids() {
-            self.app.draw_window(window, &self.surface.canvas());
+            self.app
+                .draw_window(window, &self.surface.canvas(), gfx::Density(2.0));
             let size = self.app.window_viewport(window).expect("a drawn window");
             self.app.dispatch(
                 window,

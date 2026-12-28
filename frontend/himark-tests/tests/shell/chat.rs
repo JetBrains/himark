@@ -135,7 +135,7 @@ fn the_composer_command_fronts_the_chat_panel() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -285,7 +285,7 @@ fn the_chat_docks_left_when_the_window_is_wide() {
     let window = app.sole_window();
     // House units are 2x pixels: 3200 here is a 1600pt window.
     let mut wide = gfx_raster::raster_tuple((3200, 1000)).expect("surface");
-    app.draw_window(window, &wide.canvas());
+    app.draw_window(window, &wide.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -430,7 +430,7 @@ fn a_focused_panel_keeps_the_keyboard_from_the_composer_beside_it() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut wide = gfx_raster::raster_tuple((3200, 1000)).expect("surface");
-    app.draw_window(window, &wide.canvas());
+    app.draw_window(window, &wide.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -594,7 +594,7 @@ fn dump_chat_narrow_screenshot() {
     let window = app.sole_window();
     // The user's real squeezed window: 1392pt at 2x = 2784 device px.
     let mut narrow = gfx_raster::raster_tuple((2784, 1700)).expect("surface");
-    app.draw_window(window, &narrow.canvas());
+    app.draw_window(window, &narrow.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -710,11 +710,11 @@ fn dump_chat_column_screenshot() {
         label: "Sessions",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Left,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let window = app.sole_window();
     let mut wide = gfx_raster::raster_tuple((1920, 1080)).expect("surface");
-    app.draw_window(window, &wide.canvas());
+    app.draw_window(window, &wide.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -808,7 +808,7 @@ fn dump_chat_transcript_screenshot() {
         Arc::new(|| {}),
     );
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -960,7 +960,7 @@ fn single_panel_cmd_i_fronts_and_cmd_w_closes() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut narrow = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &narrow.canvas());
+    app.draw_window(window, &narrow.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -1110,7 +1110,7 @@ fn maximize_hides_the_chat_and_restore_brings_it_back() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut wide = gfx_raster::raster_tuple((3200, 1000)).expect("surface");
-    app.draw_window(window, &wide.canvas());
+    app.draw_window(window, &wide.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -1215,7 +1215,7 @@ fn any_open_road_lands_the_chat_in_the_slot() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     let uri = ahp_wire::client::ChatUri::new("ahp-chat:/walkable");
     let home = ahp_wire::SessionId {
@@ -1270,7 +1270,7 @@ fn new_session_without_a_host_keeps_the_current_chat() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -1379,12 +1379,12 @@ fn the_chat_tab_toggles_the_column() {
         label: "Sessions",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Left,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let window = app.sole_window();
-    let (width, height) = (3200.0f32, 1000.0f32);
-    let mut wide = gfx_raster::raster_tuple((width as i32, height as i32)).expect("surface");
-    app.draw_window(window, &wide.canvas());
+    let (width, height) = (gfx::Pt(1600.0), gfx::Pt(500.0));
+    let mut wide = gfx_raster::raster_tuple((3200, 1000)).expect("surface");
+    app.draw_window(window, &wide.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {
@@ -1494,12 +1494,12 @@ fn the_chat_tab_fronts_the_chat_in_a_narrow_window() {
         label: "Sessions",
         order: 0.0,
         side: ::workbench::toolbar::ToolbarSide::Left,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     });
     let window = app.sole_window();
-    let (width, height) = (1600.0f32, 900.0f32);
-    let mut narrow = gfx_raster::raster_tuple((width as i32, height as i32)).expect("surface");
-    app.draw_window(window, &narrow.canvas());
+    let (width, height) = (gfx::Pt(800.0), gfx::Pt(450.0));
+    let mut narrow = gfx_raster::raster_tuple((1600, 900)).expect("surface");
+    app.draw_window(window, &narrow.canvas(), gfx::Density(2.0));
 
     struct EnterSession;
     impl himark::commands::HimarkCommand for EnterSession {

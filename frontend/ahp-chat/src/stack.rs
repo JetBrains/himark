@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use ahp_types::state::{ConfirmationOption, ConfirmationOptionKind, Message, PendingMessage};
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -260,11 +260,11 @@ impl WidgetStack {
     }
 
     /// One line of the stack: the transcript's row height.
-    fn line(chrome: &ChatChrome) -> f32 {
+    fn line(chrome: &ChatChrome) -> Pt {
         chrome.tool_row_height
     }
 
-    fn ask_height(&self, chrome: &ChatChrome) -> f32 {
+    fn ask_height(&self, chrome: &ChatChrome) -> Pt {
         let line = Self::line(chrome);
         self.ask
             .as_ref()
@@ -274,19 +274,19 @@ impl WidgetStack {
                 let lines = 2 + usize::from(ask.input.is_some()) + ask.options.len();
                 chrome.row_gap + lines as f32 * line
             })
-            .unwrap_or(0.0)
+            .unwrap_or(Pt(0.0))
     }
 
-    fn queue_height(&self, chrome: &ChatChrome) -> f32 {
+    fn queue_height(&self, chrome: &ChatChrome) -> Pt {
         if self.queue.is_empty() {
-            return 0.0;
+            return Pt(0.0);
         }
         let line = Self::line(chrome);
         let rows = if self.collapsed { 0 } else { self.queue.len() };
         chrome.row_gap + (1 + rows) as f32 * line
     }
 
-    pub(crate) fn height(&self, _store: &imba::store::Store, chrome: &ChatChrome) -> f32 {
+    pub(crate) fn height(&self, _store: &imba::store::Store, chrome: &ChatChrome) -> Pt {
         self.ask_height(chrome) + self.queue_height(chrome)
     }
 
@@ -301,14 +301,14 @@ impl WidgetStack {
         store: &'a imba::store::Store,
         ui: &'a UiCtx,
         chrome: &ChatChrome,
-        width: f32,
+        width: Pt,
     ) -> Container<'a, StackCommand> {
         let grid = crate::cell::Grid::of(store, width, false);
         let line = Self::line(chrome);
-        let gutter = (grid.edge - chrome.gutter_pad).max(0.0);
+        let gutter = (grid.edge - chrome.gutter_pad).max(Pt(0.0));
         let mut stack = container(arena, Size::new(width, self.height(store, chrome)));
         // A label vertically centered in one line of the column.
-        let lined = |label: imba::layout::Text, width: f32| {
+        let lined = |label: imba::layout::Text, width: Pt| {
             imba::layout::ZBox::new(arena)
                 .child(imba::layout::spacer(width, line))
                 .child_aligned(imba::layout::Alignment::CenterStart, label)
@@ -356,7 +356,7 @@ impl WidgetStack {
             }
             for (index, option) in ask.options.iter().enumerate() {
                 stack.place_boxed(
-                    0.0,
+                    Pt(0.0),
                     y,
                     margin(hikit::ui::text(&mono, format!("{}", index + 1))),
                 );
@@ -397,7 +397,7 @@ impl WidgetStack {
                 for held in self.queue.iter() {
                     let id = held.id.clone();
                     let text: String = held.message.text.lines().next().unwrap_or("").to_owned();
-                    let text_w = (grid.column - remove_w - chrome.options_gap).max(1.0);
+                    let text_w = (grid.column - remove_w - chrome.options_gap).max(Pt(0.5));
                     stack.place_boxed(grid.edge, y, lined(hikit::ui::text(&row, text), text_w));
                     let remove = imba::layout::ZBox::new(arena)
                         .child(imba::layout::spacer(remove_w, line))

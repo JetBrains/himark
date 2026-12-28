@@ -23,7 +23,7 @@ use hikit::modal::ModalRequest;
 use hikit::modal::ModalView;
 type DrawerRowsCommand =
     imba::scroll::ScrollCommand<imba::list::ListCommand<std::convert::Infallible>>;
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::list::ActivateTrigger;
 use imba::list::ListOps;
 use imba::{
@@ -556,11 +556,11 @@ impl AgentsPanel {
     }
 
     /// What the add-host field takes off the lines' height.
-    fn adding_height(&self, store: &Store) -> f32 {
+    fn adding_height(&self, store: &Store) -> Pt {
         let chrome = ::editor::env::Themes::of(store).part(crate::chrome::SessionsChrome::KEY);
         match &self.adding {
             Some(Adding::Url(input)) => input.content_height() + 2.0 * chrome.row_pad,
-            Some(Adding::Menu(_)) | None => 0.0,
+            Some(Adding::Menu(_)) | None => Pt(0.0),
         }
     }
 
@@ -793,7 +793,7 @@ impl View for AgentsPanel {
             }
             AgentsCommand::EnterHostUrl => {
                 let mut input =
-                    EditorView::input_styled(600.0, store, ui, ::editor::theme::StyleId::Field);
+                    EditorView::input_styled(Pt(300.0), store, ui, ::editor::theme::StyleId::Field);
                 input.focus_text();
                 self.adding = Some(Adding::Url(input));
             }
@@ -888,7 +888,7 @@ impl<'a> AgentsPanelLayout<'a> {
                 hikit::ui::text(&style, word)
                     .align(imba::layout::Alignment::CenterStart)
                     .sized(
-                        (size.width - 2.0 * chrome.inset).max(1.0),
+                        (size.width - 2.0 * chrome.inset).max(Pt(0.5)),
                         chrome.status_line,
                     )
                     .pad_insets(imba::layout::Insets {
@@ -899,7 +899,7 @@ impl<'a> AgentsPanelLayout<'a> {
                 Constraints::tight(Size::new(size.width, chrome.status_line)).loosen(),
             )
         });
-        let status_height = status.as_ref().map_or(0.0, |_| chrome.status_line);
+        let status_height = status.as_ref().map_or(Pt::ZERO, |_| chrome.status_line);
         let rows_top = head_height + status_height;
 
         let mut panel = container(arena, size);
@@ -909,19 +909,19 @@ impl<'a> AgentsPanelLayout<'a> {
             arena,
             Constraints::tight(Size::new(
                 size.width,
-                (size.height - rows_top - adding_height).max(1.0),
+                (size.height - rows_top - adding_height).max(Pt(0.5)),
             )),
         )
         .map(AgentsCommand::Rows);
-        panel.place_boxed(0.0, 0.0, head);
+        panel.place_boxed(Pt(0.0), Pt(0.0), head);
         if let Some(status) = status {
-            panel.place_boxed(0.0, head_height, status);
+            panel.place_boxed(Pt(0.0), head_height, status);
         }
-        panel.place(0.0, rows_top, rows);
+        panel.place(Pt(0.0), rows_top, rows);
         match &this.adding {
             Some(Adding::Url(input)) => {
                 panel.place(
-                    0.0,
+                    Pt(0.0),
                     size.height - adding_height,
                     this.add_host_field(arena, store, ui, input, size.width),
                 );
@@ -938,13 +938,13 @@ impl<'a> AgentsPanelLayout<'a> {
                             _ => EventResult::Ignored,
                         }
                     });
-                panel.place(0.0, 0.0, catcher);
+                panel.place(Pt(0.0), Pt(0.0), catcher);
                 let combo = themes.part(hikit::chrome::ComboChrome::KEY);
                 let width = menu
                     .widest(store, ui)
                     .max(combo.menu_min_width)
-                    .min((size.width - 2.0 * chrome.inset).max(1.0));
-                let height = menu.len() as f32 * combo.menu_row_height + 2.0;
+                    .min((size.width - 2.0 * chrome.inset).max(Pt(0.5)));
+                let height = menu.len() as f32 * combo.menu_row_height + Pt(1.0);
                 let menu = imba::layout::Layout::layout(
                     menu.display(arena, store, ui),
                     arena,
@@ -957,7 +957,7 @@ impl<'a> AgentsPanelLayout<'a> {
         }
         let _ = ink;
 
-        overlay.place(0.0, 0.0, panel);
+        overlay.place(Pt(0.0), Pt(0.0), panel);
 
         // The key table lives in the controller's own overlay;
         // the surface keeps its add-host modes and dismissal.
@@ -987,7 +987,7 @@ impl<'a> AgentsPanelLayout<'a> {
                     _ => EventResult::Ignored,
                 }
             });
-        overlay.place(0.0, 0.0, keymap);
+        overlay.place(Pt(0.0), Pt(0.0), keymap);
 
         let boot = this.seen != Some(super::state::Hosts::generation(store));
         overlay.wrap(move |inner| BootShell { inner, boot })
@@ -1015,12 +1015,12 @@ impl AgentsPanel {
         store: &'a Store,
         ui: &'a UiCtx,
         input: &'a EditorView,
-        width: f32,
+        width: Pt,
     ) -> imba::ThunkBox<'a, AgentsCommand> {
         let themes = ::editor::env::Themes::of(store);
         let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
         let rule = themes.part(::editor::theme::InkChrome::KEY).rule_strong.0;
-        let field_width = (width - 2.0 * chrome.inset).max(1.0);
+        let field_width = (width - 2.0 * chrome.inset).max(Pt(0.5));
         let height = input.content_height();
         let mut field = imba::layout::ZBox::new(arena);
         if input.document.text().byte_count() == 0 {
@@ -1048,7 +1048,7 @@ impl AgentsPanel {
             arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(width, f32::MAX),
+                max: Size::new(width, Pt::MAX),
             },
         )
     }

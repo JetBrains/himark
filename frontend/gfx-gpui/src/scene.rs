@@ -84,19 +84,17 @@ pub struct ScenePainter<'a> {
     atlas: &'a dyn PlatformAtlas,
     text: &'a SceneText,
     /// The surface, in device pixels.
-    size: gfx::Size,
-    /// Device pixels per logical pixel — only the text system asks.
+    size: gfx::Size<gfx::Px>,
+    /// Device pixels per logical pixel — the text system's unit
+    /// and the frame's density.
     scale: f32,
     transform: Transform,
 }
 
-fn scaled(rect: gfx::Rect) -> Bounds<ScaledPixels> {
+fn scaled(rect: gfx::Rect<gfx::Px>) -> Bounds<ScaledPixels> {
     Bounds {
-        origin: point(ScaledPixels(rect.left), ScaledPixels(rect.top)),
-        size: size(
-            ScaledPixels(rect.right - rect.left),
-            ScaledPixels(rect.bottom - rect.top),
-        ),
+        origin: point(ScaledPixels(rect.left.0), ScaledPixels(rect.top.0)),
+        size: size(ScaledPixels(rect.width().0), ScaledPixels(rect.height().0)),
     }
 }
 
@@ -111,7 +109,7 @@ impl<'a> ScenePainter<'a> {
         scene: &'a mut Scene,
         atlas: &'a dyn PlatformAtlas,
         text: &'a SceneText,
-        size: gfx::Size,
+        size: gfx::Size<gfx::Px>,
         scale: f32,
     ) -> Self {
         Self {
@@ -128,7 +126,7 @@ impl<'a> ScenePainter<'a> {
         self.scene.borrow_mut().insert_primitive(primitive);
     }
 
-    fn surface(&self) -> gfx::Rect {
+    fn surface(&self) -> gfx::Rect<gfx::Px> {
         gfx::Rect::from_wh(self.size.width, self.size.height)
     }
 
@@ -138,27 +136,27 @@ impl<'a> ScenePainter<'a> {
         }
     }
 
-    fn len(&self, length: f32) -> f32 {
-        length * self.transform.magnitude()
+    fn len(&self, length: gfx::Px) -> f32 {
+        length.0 * self.transform.magnitude()
     }
 
-    fn device(&self, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
-        let (x, y) = self.transform.point(x, y);
+    fn device(&self, at: gfx::Point<gfx::Px>) -> gpui::Point<gpui::Pixels> {
+        let (x, y) = self.transform.point(at.x.0, at.y.0);
         point(px(x), px(y))
     }
 
     /// Fill vs stroke, straight off the paint. A stroke becomes a
     /// border on the quad, outset by half the width to approximate
     /// skia's centered stroke.
-    fn quad(&self, rect: gfx::Rect, radius: f32, paint: &gfx::Paint) {
+    fn quad(&self, rect: gfx::Rect<gfx::Px>, radius: gfx::Px, paint: &gfx::Paint) {
         if !self.transform.axis_aligned() {
             // The rotated-rect road: corners square off when a
             // radius meets a rotation.
             let mut builder = self.path_builder(paint);
-            builder.move_to(self.device(rect.left, rect.top));
-            builder.line_to(self.device(rect.right, rect.top));
-            builder.line_to(self.device(rect.right, rect.bottom));
-            builder.line_to(self.device(rect.left, rect.bottom));
+            builder.move_to(self.device(gfx::Point::new(rect.left, rect.top)));
+            builder.line_to(self.device(gfx::Point::new(rect.right, rect.top)));
+            builder.line_to(self.device(gfx::Point::new(rect.right, rect.bottom)));
+            builder.line_to(self.device(gfx::Point::new(rect.left, rect.bottom)));
             builder.close();
             self.path(builder, paint);
             return;
@@ -175,15 +173,10 @@ impl<'a> ScenePainter<'a> {
                 ..Default::default()
             },
             gfx::PaintStyle::Stroke => {
-                let width = self.len(paint.stroke_width().max(1.0));
+                let width = self.len(paint.stroke_width().max(gfx::Px(1.0)));
                 let half = width * 0.5;
                 Quad {
-                    bounds: scaled(gfx::Rect::new(
-                        bounds.left - half,
-                        bounds.top - half,
-                        bounds.right + half,
-                        bounds.bottom + half,
-                    )),
+                    bounds: scaled(bounds.with_outset((gfx::Px(half), gfx::Px(half)))),
                     content_mask: self.mask(),
                     border_color: fill,
                     corner_radii: Corners::all(ScaledPixels(radius + half)),
@@ -198,7 +191,7 @@ impl<'a> ScenePainter<'a> {
     fn path_builder(&self, paint: &gfx::Paint) -> gpui::PathBuilder {
         match paint.style() {
             gfx::PaintStyle::Stroke => {
-                gpui::PathBuilder::stroke(px(self.len(paint.stroke_width().max(1.0))))
+                gpui::PathBuilder::stroke(px(self.len(paint.stroke_width().max(gfx::Px(1.0)))))
             }
             _ => gpui::PathBuilder::fill(),
         }
@@ -213,8 +206,8 @@ impl<'a> ScenePainter<'a> {
         let mask = self.transform.clip().unwrap_or(self.surface());
         let mask = ContentMask {
             bounds: Bounds::from_corners(
-                point(px(mask.left), px(mask.top)),
-                point(px(mask.right), px(mask.bottom)),
+                point(px(mask.left.0), px(mask.top.0)),
+                point(px(mask.right.0), px(mask.bottom.0)),
             ),
         };
         self.insert(PaintedPath::new(
@@ -340,7 +333,7 @@ impl gfx::Painter for ScenePainter<'_> {
         self.transform.restore();
     }
 
-    fn translate(&self, dx: f32, dy: f32) {
+    fn translate(&self, dx: gfx::Px, dy: gfx::Px) {
         self.transform.translate(dx, dy);
     }
 
@@ -352,19 +345,19 @@ impl gfx::Painter for ScenePainter<'_> {
         self.transform.skew(sx, sy);
     }
 
-    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point>) {
+    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point<gfx::Px>>) {
         self.transform.rotate(degrees, pivot);
     }
 
-    fn clip_rect(&self, rect: gfx::Rect, _anti_alias: bool) {
+    fn clip_rect(&self, rect: gfx::Rect<gfx::Px>, _anti_alias: bool) {
         self.transform.clip_rect(rect);
     }
 
-    fn local_clip_bounds(&self) -> Option<gfx::Rect> {
+    fn local_clip_bounds(&self) -> Option<gfx::Rect<gfx::Px>> {
         self.transform.local_clip_bounds()
     }
 
-    fn base_layer_size(&self) -> gfx::Size {
+    fn base_layer_size(&self) -> gfx::Size<gfx::Px> {
         self.size
     }
 
@@ -386,15 +379,21 @@ impl gfx::Painter for ScenePainter<'_> {
         });
     }
 
-    fn draw_rect(&self, rect: gfx::Rect, paint: &gfx::Paint) {
-        self.quad(rect, 0.0, paint);
+    fn draw_rect(&self, rect: gfx::Rect<gfx::Px>, paint: &gfx::Paint) {
+        self.quad(rect, gfx::Px::ZERO, paint);
     }
 
-    fn draw_round_rect(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) {
+    fn draw_round_rect(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        ry: gfx::Px,
+        paint: &gfx::Paint,
+    ) {
         self.quad(rect, rx.max(ry), paint);
     }
 
-    fn draw_circle(&self, center: gfx::Point, radius: f32, paint: &gfx::Paint) {
+    fn draw_circle(&self, center: gfx::Point<gfx::Px>, radius: gfx::Px, paint: &gfx::Paint) {
         let rect = gfx::Rect::new(
             center.x - radius,
             center.y - radius,
@@ -404,10 +403,11 @@ impl gfx::Painter for ScenePainter<'_> {
         self.quad(rect, radius, paint);
     }
 
-    fn draw_line(&self, from: gfx::Point, to: gfx::Point, paint: &gfx::Paint) {
-        let mut builder = gpui::PathBuilder::stroke(px(self.len(paint.stroke_width().max(1.0))));
-        builder.move_to(self.device(from.x, from.y));
-        builder.line_to(self.device(to.x, to.y));
+    fn draw_line(&self, from: gfx::Point<gfx::Px>, to: gfx::Point<gfx::Px>, paint: &gfx::Paint) {
+        let mut builder =
+            gpui::PathBuilder::stroke(px(self.len(paint.stroke_width().max(gfx::Px(1.0)))));
+        builder.move_to(self.device(from));
+        builder.line_to(self.device(to));
         self.path(builder, paint);
     }
 
@@ -415,16 +415,16 @@ impl gfx::Painter for ScenePainter<'_> {
         let mut builder = self.path_builder(paint);
         for verb in path.verbs() {
             match *verb {
-                gfx::path::Verb::Move(to) => builder.move_to(self.device(to.x, to.y)),
-                gfx::path::Verb::Line(to) => builder.line_to(self.device(to.x, to.y)),
+                gfx::path::Verb::Move(to) => builder.move_to(self.device(to)),
+                gfx::path::Verb::Line(to) => builder.line_to(self.device(to)),
                 gfx::path::Verb::Quad(control, to) => {
-                    builder.curve_to(self.device(to.x, to.y), self.device(control.x, control.y));
+                    builder.curve_to(self.device(to), self.device(control));
                 }
                 gfx::path::Verb::Cubic(first, second, to) => {
                     builder.cubic_bezier_to(
-                        self.device(to.x, to.y),
-                        self.device(first.x, first.y),
-                        self.device(second.x, second.y),
+                        self.device(to),
+                        self.device(first),
+                        self.device(second),
                     );
                 }
                 gfx::path::Verb::Close => builder.close(),
@@ -433,17 +433,21 @@ impl gfx::Painter for ScenePainter<'_> {
         self.path(builder, paint);
     }
 
-    fn draw_text_blob(&self, blob: &gfx::TextBlob, origin: gfx::Point, paint: &gfx::Paint) {
+    fn draw_text_blob(
+        &self,
+        blob: &gfx::TextBlob,
+        origin: gfx::Point<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
         let ink = color(paint.color());
         for run in blob.runs() {
             let Some(font_id) = self.text.font_id(run.face) else {
                 continue;
             };
-            let font_size = self.len(run.size);
+            let font_size = self.len(gfx::Px(run.size));
             for (glyph, position) in &run.glyphs {
-                let at = self
-                    .transform
-                    .point(origin.x + position.x, origin.y + position.y);
+                let at = origin + *position;
+                let at = self.transform.point(at.x.0, at.y.0);
                 let glyph = GlyphId(*glyph as u32);
                 // A color face refuses the monochrome raster.
                 if self
@@ -456,7 +460,13 @@ impl gfx::Painter for ScenePainter<'_> {
         }
     }
 
-    fn draw_str(&self, text: &str, origin: gfx::Point, font: &gfx::Font, paint: &gfx::Paint) {
+    fn draw_str(
+        &self,
+        text: &str,
+        origin: gfx::Point<gfx::Px>,
+        font: &gfx::Font<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -484,7 +494,7 @@ impl gfx::Painter for ScenePainter<'_> {
             .layout_line(text, px(font_size / self.scale), &[run]);
         // `origin` is the BASELINE, and so is a shaped glyph's
         // position; the layout is logical, the scene is device.
-        let (x, y) = self.transform.point(origin.x, origin.y);
+        let (x, y) = self.transform.point(origin.x.0, origin.y.0);
         let ink = color(paint.color());
         for run in &line.runs {
             for glyph in &run.glyphs {
@@ -500,15 +510,15 @@ impl gfx::Painter for ScenePainter<'_> {
     fn draw_image(
         &self,
         image: &gfx::Image,
-        origin: gfx::Point,
+        origin: gfx::Point<gfx::Px>,
         sampling: gfx::Sampling,
         paint: &gfx::Paint,
     ) {
         let rect = gfx::Rect::from_xywh(
             origin.x,
             origin.y,
-            image.width() as f32,
-            image.height() as f32,
+            gfx::Px(image.width() as f32),
+            gfx::Px(image.height() as f32),
         );
         self.draw_image_rect(image, rect, sampling, paint);
     }
@@ -516,7 +526,7 @@ impl gfx::Painter for ScenePainter<'_> {
     fn draw_image_rect(
         &self,
         image: &gfx::Image,
-        dst: gfx::Rect,
+        dst: gfx::Rect<gfx::Px>,
         _sampling: gfx::Sampling,
         _paint: &gfx::Paint,
     ) {
@@ -537,10 +547,10 @@ impl gfx::Painter for ScenePainter<'_> {
 
     fn draw_blurred_round_rect(
         &self,
-        rect: gfx::Rect,
-        rx: f32,
-        _ry: f32,
-        sigma: f32,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        _ry: gfx::Px,
+        sigma: gfx::Px,
         c: gfx::Color,
     ) {
         let shape_bounds = scaled(self.transform.rect(rect));

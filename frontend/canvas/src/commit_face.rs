@@ -10,7 +10,7 @@
 use changesview::hichanges::{CanvasSource, Changes};
 use editor::editor_view::{EditorCommand, EditorView};
 use editor::env;
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::effect::Effects;
 use imba::thunk_ext::ThunkExt as _;
 use imba::{arena::Arena, constraints::Constraints, store::Store, ui::UiCtx, View};
@@ -64,7 +64,7 @@ pub enum CommitCommand {
     Boot,
 
     /// The paint probe saw the body wrapped at the wrong width.
-    Rewrap(f32),
+    Rewrap(Pt),
 
     /// A press in one of the face's areas claims the keyboard for it.
     Focus(FaceFocus),
@@ -213,7 +213,7 @@ impl CommitFace {
         );
         let view = fx.scope(CommitCommand::Body, |fx| {
             let editor = document.add_editor(
-                600.0,
+                Pt(300.0),
                 None,
                 editor::document::EditorBuild::Bounded,
                 &[],
@@ -230,7 +230,7 @@ impl CommitFace {
                 editor,
                 reports_geometry: false,
                 location: None,
-                gutter_width: 0.0,
+                gutter_width: Pt(0.0),
                 base: None,
             }
         });
@@ -355,14 +355,14 @@ impl<'a> CommitFaceLayout<'a> {
     ) -> impl imba::Thunk<'a, <CommitFace as imba::View>::Command> + 'a {
         let CommitFaceLayout { this, store, ui } = *self;
         use imba::layout::{Column, Insets, Layout as _, LayoutExt as _};
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let theme = env::Themes::of(store);
         let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
         let lead = theme
             .part(::editor::theme::WindowChrome::KEY)
             .code_text_edge;
-        let measure = (width - lead - diff.commit_pad_right).max(1.0);
+        let measure = (width - lead - diff.commit_pad_right).max(Pt(0.5));
 
         // The COMMIT BLOCK (Main.dc.html): the byline, then the
         // message's first line in the HEADLINE rung, wrapped at
@@ -404,12 +404,12 @@ impl<'a> CommitFaceLayout<'a> {
         }
         let mut rewrap = None;
         if let Body::Built(body) = &this.body {
-            rewrap = ((body.layout_width() - measure).abs() > 1.0)
+            rewrap = ((body.layout_width() - measure).abs() > Pt(0.5))
                 .then_some(CommitCommand::Rewrap(measure));
             let laid = imba::layout::Layout::layout(
                 body.display(arena, store, ui),
                 arena,
-                Constraints::tight(Size::new(measure, body.content_height().max(1.0))),
+                Constraints::tight(Size::new(measure, body.content_height().max(Pt(0.5)))),
             )
             .map(CommitCommand::Body)
             .focus_scope(this.focus == FaceFocus::Head);
@@ -433,8 +433,8 @@ impl<'a> CommitFaceLayout<'a> {
             .layout(
                 arena,
                 Constraints {
-                    min: Size::new(width, 0.0),
-                    max: Size::new(width, f32::INFINITY),
+                    min: Size::new(width, Pt(0.0)),
+                    max: Size::new(width, Pt::INFINITY),
                 },
             )
             .wrap(|inner| FocusOn {
@@ -455,8 +455,8 @@ impl<'a> CommitFaceLayout<'a> {
             this.canvas.display(arena, store, ui),
             arena,
             Constraints {
-                min: Size::new(width, (constraints.min.height - head_height).max(0.0)),
-                max: Size::new(width, (constraints.max.height - head_height).max(0.0)),
+                min: Size::new(width, (constraints.min.height - head_height).max(Pt(0.0))),
+                max: Size::new(width, (constraints.max.height - head_height).max(Pt(0.0))),
             },
         )
         .map(CommitCommand::Canvas)

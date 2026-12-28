@@ -54,8 +54,24 @@ fn over(run: &mut [[u8; 4]], ink: [u8; 4], covered: f32) {
     }
 }
 
-fn device_rect(rect: gfx::Rect) -> Option<tiny_skia::Rect> {
-    tiny_skia::Rect::from_ltrb(rect.left, rect.top, rect.right, rect.bottom)
+/// A rect's edges as raw device-pixel numbers — what the
+/// rasterizer's arithmetic runs on.
+fn ltrb(rect: gfx::Rect<gfx::Px>) -> (f32, f32, f32, f32) {
+    (rect.left.0, rect.top.0, rect.right.0, rect.bottom.0)
+}
+
+/// The way back: raw edges as a `gfx::Rect`.
+fn px_rect(left: f32, top: f32, right: f32, bottom: f32) -> gfx::Rect<gfx::Px> {
+    gfx::Rect::new(gfx::Px(left), gfx::Px(top), gfx::Px(right), gfx::Px(bottom))
+}
+
+fn xy(point: gfx::Point<gfx::Px>) -> (f32, f32) {
+    (point.x.0, point.y.0)
+}
+
+fn device_rect(rect: gfx::Rect<gfx::Px>) -> Option<tiny_skia::Rect> {
+    let (left, top, right, bottom) = ltrb(rect);
+    tiny_skia::Rect::from_ltrb(left, top, right, bottom)
 }
 
 impl<'a> RasterCanvas<'a> {
@@ -66,18 +82,16 @@ impl<'a> RasterCanvas<'a> {
         }
     }
 
-    fn surface(&self) -> gfx::Rect {
+    fn surface(&self) -> gfx::Rect<gfx::Px> {
         let pixmap = self.pixmap.borrow();
-        gfx::Rect::from_wh(pixmap.width() as f32, pixmap.height() as f32)
+        px_rect(0.0, 0.0, pixmap.width() as f32, pixmap.height() as f32)
     }
 
     /// The clip in device pixels, inside the surface.
-    fn clip(&self) -> gfx::Rect {
+    fn clip(&self) -> gfx::Rect<gfx::Px> {
         let surface = self.surface();
         match self.state.transform.clip() {
-            Some(clip) => clip
-                .intersect(&surface)
-                .unwrap_or(gfx::Rect::new(0.0, 0.0, 0.0, 0.0)),
+            Some(clip) => clip.intersect(&surface).unwrap_or_default(),
             None => surface,
         }
     }
@@ -107,7 +121,7 @@ impl<'a> RasterCanvas<'a> {
         let outline = match strokes {
             true => {
                 let stroke = tiny_skia::Stroke {
-                    width: (paint.stroke_width() * self.state.transform.magnitude()).max(1.0),
+                    width: (paint.stroke_width().0 * self.state.transform.magnitude()).max(1.0),
                     line_cap: match paint.stroke_cap() {
                         gfx::PaintCap::Butt => tiny_skia::LineCap::Butt,
                         gfx::PaintCap::Round => tiny_skia::LineCap::Round,
@@ -130,17 +144,18 @@ impl<'a> RasterCanvas<'a> {
             .flatten()
             .map(|shape| {
                 let bounds = shape.bounds();
-                gfx::Rect::new(bounds.left(), bounds.top(), bounds.right(), bounds.bottom())
+                px_rect(bounds.left(), bounds.top(), bounds.right(), bounds.bottom())
             })
             .reduce(|all, next| all.union(&next))
         else {
             return;
         };
-        let clip = self.clip();
-        let left = (bounds.left.floor() as i32).max(clip.left.floor() as i32);
-        let top = (bounds.top.floor() as i32).max(clip.top.floor() as i32);
-        let right = (bounds.right.ceil() as i32).min(clip.right.ceil() as i32);
-        let bottom = (bounds.bottom.ceil() as i32).min(clip.bottom.ceil() as i32);
+        let bounds = ltrb(bounds);
+        let clip = ltrb(self.clip());
+        let left = (bounds.0.floor() as i32).max(clip.0.floor() as i32);
+        let top = (bounds.1.floor() as i32).max(clip.1.floor() as i32);
+        let right = (bounds.2.ceil() as i32).min(clip.2.ceil() as i32);
+        let bottom = (bounds.3.ceil() as i32).min(clip.3.ceil() as i32);
         if left >= right || top >= bottom {
             return;
         }
@@ -185,21 +200,16 @@ impl<'a> RasterCanvas<'a> {
     /// A device rect filled inside the clip, written directly: a
     /// pixel's coverage is how much of it the rect overlaps, so a
     /// fractional edge is exact and a whole-pixel one is free.
-    fn fill_device_rect(&self, rect: gfx::Rect, paint: &gfx::Paint) {
-        let (l, t, r, b) = match paint.is_anti_alias() {
-            true => (rect.left, rect.top, rect.right, rect.bottom),
-            false => (
-                rect.left.round(),
-                rect.top.round(),
-                rect.right.round(),
-                rect.bottom.round(),
-            ),
-        };
-        let clip = self.clip();
-        let from_x = (l.floor() as i32).max(clip.left.ceil() as i32);
-        let from_y = (t.floor() as i32).max(clip.top.ceil() as i32);
-        let to_x = (r.ceil() as i32).min(clip.right.floor() as i32);
-        let to_y = (b.ceil() as i32).min(clip.bottom.floor() as i32);
+    fn fill_device_rect(&self, rect: gfx::Rect<gfx::Px>, paint: &gfx::Paint) {
+        let (l, t, r, b) = ltrb(match paint.is_anti_alias() {
+            true => rect,
+            false => rect.round(),
+        });
+        let clip = ltrb(self.clip());
+        let from_x = (l.floor() as i32).max(clip.0.ceil() as i32);
+        let from_y = (t.floor() as i32).max(clip.1.ceil() as i32);
+        let to_x = (r.ceil() as i32).min(clip.2.floor() as i32);
+        let to_y = (b.ceil() as i32).min(clip.3.floor() as i32);
         if from_x >= to_x || from_y >= to_y {
             return;
         }
@@ -238,17 +248,23 @@ impl<'a> RasterCanvas<'a> {
     /// pieces meet on whole-pixel columns, so no pixel is covered
     /// twice and none is left thin. Answers `false` when the shape
     /// is too narrow to split that way.
-    fn round_rect_in_pieces(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) -> bool {
+    fn round_rect_in_pieces(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        rx: f32,
+        ry: f32,
+        paint: &gfx::Paint,
+    ) -> bool {
         const KAPPA: f32 = 0.552_284_8;
         let [a, _, _, d, _, _] = self.state.transform.matrix();
         let placed = self.state.transform.rect(rect);
         let (rx, ry) = (rx * a, ry * d);
-        let (l, t, r, b) = (placed.left, placed.top, placed.right, placed.bottom);
+        let (l, t, r, b) = ltrb(placed);
         let (x1, x2) = ((l + rx).ceil(), (r - rx).floor());
         if x1 >= x2 {
             return false;
         }
-        self.fill_device_rect(gfx::Rect::new(x1, t, x2, b), paint);
+        self.fill_device_rect(px_rect(x1, t, x2, b), paint);
         let (kx, ky) = (rx * KAPPA, ry * KAPPA);
         // Each end: from the split column along the top, around
         // both corners, back along the bottom.
@@ -269,9 +285,10 @@ impl<'a> RasterCanvas<'a> {
         true
     }
 
-    fn round_rect(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) {
-        let rx = rx.min(rect.width() / 2.0).max(0.0);
-        let ry = ry.min(rect.height() / 2.0).max(0.0);
+    fn round_rect(&self, rect: gfx::Rect<gfx::Px>, rx: f32, ry: f32, paint: &gfx::Paint) {
+        let (l, t, r, b) = ltrb(rect);
+        let rx = rx.min((r - l) / 2.0).max(0.0);
+        let ry = ry.min((b - t) / 2.0).max(0.0);
         if rx <= 0.0 || ry <= 0.0 {
             self.rect(rect, paint);
             return;
@@ -285,7 +302,6 @@ impl<'a> RasterCanvas<'a> {
         // Four quarter-ellipses as cubics.
         const KAPPA: f32 = 0.552_284_8;
         let (kx, ky) = (rx * KAPPA, ry * KAPPA);
-        let (l, t, r, b) = (rect.left, rect.top, rect.right, rect.bottom);
         let mut builder = PathBuilder::new();
         builder.move_to(l + rx, t);
         builder.line_to(r - rx, t);
@@ -302,7 +318,7 @@ impl<'a> RasterCanvas<'a> {
         }
     }
 
-    fn rect(&self, rect: gfx::Rect, paint: &gfx::Paint) {
+    fn rect(&self, rect: gfx::Rect<gfx::Px>, paint: &gfx::Paint) {
         // An axis-aligned fill is clipped by geometry and needs no
         // path at all.
         if matches!(paint.style(), gfx::PaintStyle::Fill) && self.state.transform.axis_aligned() {
@@ -317,11 +333,11 @@ impl<'a> RasterCanvas<'a> {
     /// Blends `color` through a coverage mask whose top-left is at
     /// device `(left, top)`, inside the clip.
     fn blend(&self, coverage: &GlyphMask, left: i32, top: i32, color: gfx::Color) {
-        let clip = self.clip();
-        let from_x = left.max(clip.left.ceil() as i32);
-        let from_y = top.max(clip.top.ceil() as i32);
-        let to_x = (left + coverage.width as i32).min(clip.right.floor() as i32);
-        let to_y = (top + coverage.height as i32).min(clip.bottom.floor() as i32);
+        let clip = ltrb(self.clip());
+        let from_x = left.max(clip.0.ceil() as i32);
+        let from_y = top.max(clip.1.ceil() as i32);
+        let to_x = (left + coverage.width as i32).min(clip.2.floor() as i32);
+        let to_y = (top + coverage.height as i32).min(clip.3.floor() as i32);
         if from_x >= to_x || from_y >= to_y {
             return;
         }
@@ -451,7 +467,7 @@ impl gfx::Painter for RasterCanvas<'_> {
         self.state.transform.restore();
     }
 
-    fn translate(&self, dx: f32, dy: f32) {
+    fn translate(&self, dx: gfx::Px, dy: gfx::Px) {
         self.state.transform.translate(dx, dy);
     }
 
@@ -463,21 +479,20 @@ impl gfx::Painter for RasterCanvas<'_> {
         self.state.transform.skew(sx, sy);
     }
 
-    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point>) {
+    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point<gfx::Px>>) {
         self.state.transform.rotate(degrees, pivot);
     }
 
-    fn clip_rect(&self, rect: gfx::Rect, _anti_alias: bool) {
+    fn clip_rect(&self, rect: gfx::Rect<gfx::Px>, _anti_alias: bool) {
         self.state.transform.clip_rect(rect);
     }
 
-    fn local_clip_bounds(&self) -> Option<gfx::Rect> {
+    fn local_clip_bounds(&self) -> Option<gfx::Rect<gfx::Px>> {
         self.state.transform.local_clip_bounds()
     }
 
-    fn base_layer_size(&self) -> gfx::Size {
-        let surface = self.surface();
-        gfx::Size::new(surface.width(), surface.height())
+    fn base_layer_size(&self) -> gfx::Size<gfx::Px> {
+        self.surface().size()
     }
 
     fn device_scale(&self) -> f32 {
@@ -487,9 +502,9 @@ impl gfx::Painter for RasterCanvas<'_> {
     fn clear(&self, color: gfx::Color) {
         // A clear REPLACES what the clip covers, with the color's
         // premultiplied bytes.
-        let clip = self.clip();
-        let (from_x, to_x) = (clip.left.ceil() as usize, clip.right.floor() as usize);
-        let (from_y, to_y) = (clip.top.ceil() as usize, clip.bottom.floor() as usize);
+        let clip = ltrb(self.clip());
+        let (from_x, to_x) = (clip.0.ceil() as usize, clip.2.floor() as usize);
+        let (from_y, to_y) = (clip.1.ceil() as usize, clip.3.floor() as usize);
         if from_x >= to_x {
             return;
         }
@@ -512,24 +527,30 @@ impl gfx::Painter for RasterCanvas<'_> {
         }
     }
 
-    fn draw_rect(&self, rect: gfx::Rect, paint: &gfx::Paint) {
+    fn draw_rect(&self, rect: gfx::Rect<gfx::Px>, paint: &gfx::Paint) {
         self.rect(rect, paint);
     }
 
-    fn draw_round_rect(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) {
-        self.round_rect(rect, rx, ry, paint);
+    fn draw_round_rect(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        ry: gfx::Px,
+        paint: &gfx::Paint,
+    ) {
+        self.round_rect(rect, rx.0, ry.0, paint);
     }
 
-    fn draw_circle(&self, center: gfx::Point, radius: f32, paint: &gfx::Paint) {
-        if let Some(path) = PathBuilder::from_circle(center.x, center.y, radius) {
+    fn draw_circle(&self, center: gfx::Point<gfx::Px>, radius: gfx::Px, paint: &gfx::Paint) {
+        if let Some(path) = PathBuilder::from_circle(center.x.0, center.y.0, radius.0) {
             self.draw_local(path, paint);
         }
     }
 
-    fn draw_line(&self, from: gfx::Point, to: gfx::Point, paint: &gfx::Paint) {
+    fn draw_line(&self, from: gfx::Point<gfx::Px>, to: gfx::Point<gfx::Px>, paint: &gfx::Paint) {
         let mut builder = PathBuilder::new();
-        builder.move_to(from.x, from.y);
-        builder.line_to(to.x, to.y);
+        builder.move_to(from.x.0, from.y.0);
+        builder.line_to(to.x.0, to.y.0);
         let Some(path) = builder.finish() else {
             return;
         };
@@ -543,13 +564,21 @@ impl gfx::Painter for RasterCanvas<'_> {
         let mut builder = PathBuilder::new();
         for verb in path.verbs() {
             match *verb {
-                gfx::path::Verb::Move(to) => builder.move_to(to.x, to.y),
-                gfx::path::Verb::Line(to) => builder.line_to(to.x, to.y),
+                gfx::path::Verb::Move(to) => {
+                    let (x, y) = xy(to);
+                    builder.move_to(x, y)
+                }
+                gfx::path::Verb::Line(to) => {
+                    let (x, y) = xy(to);
+                    builder.line_to(x, y)
+                }
                 gfx::path::Verb::Quad(control, to) => {
-                    builder.quad_to(control.x, control.y, to.x, to.y)
+                    let ((cx, cy), (x, y)) = (xy(control), xy(to));
+                    builder.quad_to(cx, cy, x, y)
                 }
                 gfx::path::Verb::Cubic(first, second, to) => {
-                    builder.cubic_to(first.x, first.y, second.x, second.y, to.x, to.y)
+                    let ((ax, ay), (bx, by), (x, y)) = (xy(first), xy(second), xy(to));
+                    builder.cubic_to(ax, ay, bx, by, x, y)
                 }
                 gfx::path::Verb::Close => builder.close(),
             }
@@ -559,7 +588,12 @@ impl gfx::Painter for RasterCanvas<'_> {
         }
     }
 
-    fn draw_text_blob(&self, blob: &gfx::TextBlob, origin: gfx::Point, paint: &gfx::Paint) {
+    fn draw_text_blob(
+        &self,
+        blob: &gfx::TextBlob,
+        origin: gfx::Point<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
         for run in blob.runs() {
             let entry = gfx::face(run.face);
             let face = Face {
@@ -574,17 +608,20 @@ impl gfx::Painter for RasterCanvas<'_> {
                 color: paint.color(),
             };
             for (glyph, position) in &run.glyphs {
-                self.glyph(
-                    &face,
-                    *glyph,
-                    (origin.x + position.x, origin.y + position.y),
-                    cut,
-                );
+                self.glyph(&face, *glyph, xy(origin + *position), cut);
             }
         }
     }
 
-    fn draw_str(&self, text: &str, origin: gfx::Point, font: &gfx::Font, paint: &gfx::Paint) {
+    fn draw_str(
+        &self,
+        text: &str,
+        origin: gfx::Point<gfx::Px>,
+        font: &gfx::Font<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
+        let size = font.size().0;
+        let (mut pen, baseline) = xy(origin);
         let typeface = font.typeface();
         let data = typeface.data();
         let Ok(reference) = skrifa::FontRef::from_index((*data).as_ref(), typeface.index()) else {
@@ -596,7 +633,7 @@ impl gfx::Painter for RasterCanvas<'_> {
                 .iter()
                 .map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_be_bytes()), *value)),
         );
-        let metrics = reference.glyph_metrics(skrifa::instance::Size::new(font.size()), &location);
+        let metrics = reference.glyph_metrics(skrifa::instance::Size::new(size), &location);
         let charmap = reference.charmap();
         let face = Face {
             data: &data,
@@ -604,15 +641,14 @@ impl gfx::Painter for RasterCanvas<'_> {
             coords: typeface.coords(),
         };
         let cut = Cut {
-            size: font.size(),
+            size,
             skew_x: 0.0,
             embolden: font.is_embolden(),
             color: paint.color(),
         };
-        let mut pen = origin.x;
         for ch in text.chars() {
             let glyph = charmap.map(ch).unwrap_or_default();
-            self.glyph(&face, glyph.to_u32() as u16, (pen, origin.y), cut);
+            self.glyph(&face, glyph.to_u32() as u16, (pen, baseline), cut);
             pen += metrics.advance_width(glyph).unwrap_or_default();
         }
     }
@@ -620,15 +656,15 @@ impl gfx::Painter for RasterCanvas<'_> {
     fn draw_image(
         &self,
         image: &gfx::Image,
-        origin: gfx::Point,
+        origin: gfx::Point<gfx::Px>,
         sampling: gfx::Sampling,
         paint: &gfx::Paint,
     ) {
         let rect = gfx::Rect::from_xywh(
             origin.x,
             origin.y,
-            image.width() as f32,
-            image.height() as f32,
+            gfx::Px(image.width() as f32),
+            gfx::Px(image.height() as f32),
         );
         self.draw_image_rect(image, rect, sampling, paint);
     }
@@ -636,7 +672,7 @@ impl gfx::Painter for RasterCanvas<'_> {
     fn draw_image_rect(
         &self,
         image: &gfx::Image,
-        dst: gfx::Rect,
+        dst: gfx::Rect<gfx::Px>,
         sampling: gfx::Sampling,
         paint: &gfx::Paint,
     ) {
@@ -648,8 +684,9 @@ impl gfx::Painter for RasterCanvas<'_> {
         let Some(visible) = placed.intersect(&self.clip()).and_then(device_rect) else {
             return;
         };
-        let scale_x = placed.width() / source.width() as f32;
-        let scale_y = placed.height() / source.height() as f32;
+        let (left, top, right, bottom) = ltrb(placed);
+        let scale_x = (right - left) / source.width() as f32;
+        let scale_y = (bottom - top) / source.height() as f32;
         let shader = tiny_skia::Pattern::new(
             source.as_ref().as_ref(),
             tiny_skia::SpreadMode::Pad,
@@ -658,7 +695,7 @@ impl gfx::Painter for RasterCanvas<'_> {
                 gfx::Sampling::Linear => tiny_skia::FilterQuality::Bilinear,
             },
             paint.color().a() as f32 / 255.0,
-            tiny_skia::Transform::from_row(scale_x, 0.0, 0.0, scale_y, placed.left, placed.top),
+            tiny_skia::Transform::from_row(scale_x, 0.0, 0.0, scale_y, left, top),
         );
         let fill = tiny_skia::Paint {
             shader,
@@ -671,20 +708,21 @@ impl gfx::Painter for RasterCanvas<'_> {
 
     fn draw_blurred_round_rect(
         &self,
-        rect: gfx::Rect,
-        rx: f32,
-        ry: f32,
-        sigma: f32,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        ry: gfx::Px,
+        sigma: gfx::Px,
         color: gfx::Color,
     ) {
-        let placed = self.state.transform.rect(rect);
+        let (rx, ry, sigma) = (rx.0, ry.0, sigma.0);
+        let placed = ltrb(self.state.transform.rect(rect));
         let scale = self.state.transform.magnitude();
         let sigma = (sigma * scale).max(0.1);
         let reach = (sigma * 3.0).ceil();
-        let left = (placed.left - reach).floor() as i32;
-        let top = (placed.top - reach).floor() as i32;
-        let width = ((placed.right + reach).ceil() as i32 - left).max(1) as u32;
-        let height = ((placed.bottom + reach).ceil() as i32 - top).max(1) as u32;
+        let left = (placed.0 - reach).floor() as i32;
+        let top = (placed.1 - reach).floor() as i32;
+        let width = ((placed.2 + reach).ceil() as i32 - left).max(1) as u32;
+        let height = ((placed.3 + reach).ceil() as i32 - top).max(1) as u32;
         // A shape far larger than any surface is a geometry bug
         // upstream, not a shadow to allocate.
         if width > 16_384 || height > 16_384 {
@@ -694,10 +732,10 @@ impl gfx::Painter for RasterCanvas<'_> {
             return;
         };
         let shape = tiny_skia::Rect::from_ltrb(
-            placed.left - left as f32,
-            placed.top - top as f32,
-            placed.right - left as f32,
-            placed.bottom - top as f32,
+            placed.0 - left as f32,
+            placed.1 - top as f32,
+            placed.2 - left as f32,
+            placed.3 - top as f32,
         );
         let Some(shape) = shape else {
             return;

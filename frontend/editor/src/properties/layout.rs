@@ -10,6 +10,7 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
 use proptest::prelude::*;
 
 use super::gen::{self, Block, EditSpec, Inline, Spec};
@@ -26,7 +27,7 @@ fn theme() -> crate::theme::Theme {
 }
 
 /// The oracle: a complete layout of the document as it stands now.
-fn fresh(document: &Document, width: f32, window: Option<Range<u32>>) -> DocumentLayout {
+fn fresh(document: &Document, width: Pt, window: Option<Range<u32>>) -> DocumentLayout {
     let extras: Vec<_> = document.document_scoped_markups().collect();
     DocumentLayout::build_complete_slow(
         document.text(),
@@ -40,10 +41,10 @@ fn fresh(document: &Document, width: f32, window: Option<Range<u32>>) -> Documen
 #[derive(Debug, PartialEq)]
 struct Shape {
     ranges: Vec<Range<u32>>,
-    heights: Vec<(u32, f32)>,
-    spacers: Vec<f32>,
-    height: f32,
-    max_width: f32,
+    heights: Vec<(u32, Pt)>,
+    spacers: Vec<Pt>,
+    height: Pt,
+    max_width: Pt,
 }
 
 fn shape(layout: &DocumentLayout) -> Shape {
@@ -59,7 +60,7 @@ fn shape(layout: &DocumentLayout) -> Shape {
 fn assert_agrees(
     live: &DocumentLayout,
     document: &Document,
-    width: f32,
+    width: Pt,
     context: &str,
 ) -> Result<(), TestCaseError> {
     let fresh = fresh(document, width, None);
@@ -83,13 +84,7 @@ fn assert_agrees(
 /// Repair from `start` under a height budget, resuming from the
 /// pending byte until nothing is pending — the app's shape, where a
 /// keystroke repairs a little and the worker finishes.
-fn repair_all(
-    layout: &mut DocumentLayout,
-    document: &Document,
-    width: f32,
-    start: u32,
-    budget: f32,
-) {
+fn repair_all(layout: &mut DocumentLayout, document: &Document, width: Pt, start: u32, budget: Pt) {
     let extras: Vec<_> = document.document_scoped_markups().collect();
     let markup = OverlaidMarkup::new(document.markup(), &extras);
     layout.repair_layout_bounded_slow(document.text(), markup, width, &theme(), start, budget);
@@ -113,9 +108,9 @@ fn repair_all(
 /// fully in one pass, `Some` cuts every pass at that height.
 fn repaired_equals_fresh(
     spec: &Spec,
-    width: f32,
+    width: Pt,
     edits: &[EditSpec],
-    budget: Option<f32>,
+    budget: Option<Pt>,
 ) -> Result<(), TestCaseError> {
     let store = imba::store::Store::new();
     let ui = test_ui();
@@ -153,8 +148,8 @@ fn repaired_equals_fresh(
     Ok(())
 }
 
-fn budget() -> impl Strategy<Value = f32> {
-    prop_oneof![Just(40.0f32), Just(200.0f32), Just(SYNC_LAYOUT_HEIGHT),]
+fn budget() -> impl Strategy<Value = Pt> {
+    prop_oneof![Just(Pt(40.0)), Just(Pt(200.0)), Just(SYNC_LAYOUT_HEIGHT),]
 }
 
 proptest! {
@@ -240,7 +235,7 @@ fn rows_per_line(layout: &DocumentLayout, document: &Document) -> Vec<usize> {
 #[derive(Clone, Debug)]
 enum Step {
     Edit(EditSpec),
-    Resize(f32),
+    Resize(Pt),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -345,7 +340,7 @@ mod shrunk {
             .collect()
     }
 
-    fn check(spec: &Spec, width: f32, edits: &[EditSpec], budget: Option<f32>) {
+    fn check(spec: &Spec, width: Pt, edits: &[EditSpec], budget: Option<Pt>) {
         if let Err(failure) = repaired_equals_fresh(spec, width, edits, budget) {
             panic!("{failure}");
         }
@@ -354,7 +349,7 @@ mod shrunk {
     /// Runs `steps` through the document's own editor, settling the
     /// repair worker after each, and checks the editor's layout against
     /// a fresh one (the settled-editor property's body).
-    fn settled(spec: &Spec, width: f32, steps: &[Step]) {
+    fn settled(spec: &Spec, width: Pt, steps: &[Step]) {
         let store = imba::store::Store::new();
         let ui = test_ui();
         let theme = theme();
@@ -408,7 +403,7 @@ mod shrunk {
                 vec![Block::Plain; 8],
                 vec![],
             ),
-            573.0,
+            Pt(573.0),
             &edits(&[
                 (0.48035145, 0.068869166, ""),
                 (0.9842734, 0.13078359, "atdljupduuwacouomkcctoshczhpolmxdkneqjmosut"),
@@ -447,8 +442,8 @@ mod shrunk {
             vec![(0, 0.2680288, 0.17642334, Inline::InlineCode)],
         );
         let document = gen::build(&spec);
-        let narrow = rows_per_line(&fresh(&document, 635.0, None), &document);
-        let wide = rows_per_line(&fresh(&document, 738.0, None), &document);
+        let narrow = rows_per_line(&fresh(&document, Pt(635.0), None), &document);
+        let wide = rows_per_line(&fresh(&document, Pt(738.0), None), &document);
         assert_eq!(narrow.len(), wide.len());
         assert!(
             narrow.iter().zip(&wide).all(|(n, w)| n >= w),
@@ -477,7 +472,7 @@ mod shrunk {
                 ],
                 vec![],
             ),
-            886.0,
+            Pt(886.0),
             &edits(&[
                 (
                     0.044226028,
@@ -486,7 +481,7 @@ mod shrunk {
                 ),
                 (0.18581016, 0.9276276, ""),
             ]),
-            Some(4000.0),
+            Some(Pt(4000.0)),
         );
     }
 
@@ -498,7 +493,7 @@ mod shrunk {
     fn a_deletion_in_a_wrapped_row_lets_the_row_above_reflow() {
         check(
             &spec("dolor   1. lorem \n", vec![Block::Header(1)], vec![]),
-            542.0,
+            Pt(542.0),
             &edits(&[
                 (0.23259416, 0.0, ""),
                 (0.12437968, 0.47167304, ""),
@@ -527,7 +522,7 @@ mod shrunk {
                     (1, 0.39935377, 0.93615985, Inline::Emphasis),
                 ],
             ),
-            353.0,
+            Pt(353.0),
             &edits(&[(0.09424858, 0.9207125, "\n")]),
             None,
         );
@@ -546,7 +541,7 @@ mod shrunk {
                 vec![Block::Header(1), Block::Plain],
                 vec![],
             ),
-            473.0,
+            Pt(473.0),
             &edits(&[(0.013384547, 0.13329172, "-")]),
             None,
         );
@@ -570,7 +565,7 @@ mod shrunk {
                 ],
                 vec![],
             ),
-            402.0,
+            Pt(402.0),
             &edits(&[
                 (0.8996152, 0.068435684, ""),
                 (0.67548805, 0.17754628, ""),
@@ -591,9 +586,9 @@ mod shrunk {
     fn a_budget_below_one_row_still_finishes_the_line() {
         check(
             &spec("日本語 beta ipsum", vec![Block::Header(1)], vec![]),
-            447.0,
+            Pt(447.0),
             &edits(&[(0.09760137, 0.0, ""), (0.96863896, 0.08269944, "dolor")]),
-            Some(40.0),
+            Some(Pt(40.0)),
         );
     }
 
@@ -604,7 +599,7 @@ mod shrunk {
     fn a_budgeted_pass_promotes_the_old_row_at_a_new_line_start() {
         check(
             &spec("日本語", vec![Block::Indent(2)], vec![]),
-            162.0,
+            Pt(162.0),
             &edits(&[
                 (0.1431504, 0.23777409, "\n\n"),
                 (0.1737767, 0.7510554, "\n\n"),
@@ -613,7 +608,7 @@ mod shrunk {
                 (0.06641037, 0.1168113, "\n\n"),
                 (0.86012447, 0.19899122, ""),
             ]),
-            Some(40.0),
+            Some(Pt(40.0)),
         );
     }
 
@@ -638,7 +633,7 @@ mod shrunk {
                 ],
                 vec![],
             ),
-            438.0,
+            Pt(438.0),
             &edits(&[
                 (0.17902827, 0.20235488, "日本語"),
                 (0.045013815, 0.0, "שלום"),
@@ -672,7 +667,7 @@ mod shrunk {
                     (4, 0.49812177, 0.11850176, Inline::Strong),
                 ],
             ),
-            123.0,
+            Pt(123.0),
             &edits(&[
                 (0.47366163, 0.043680135, "gamma saxlrkiueghhstcbeiqummvgojabuexspp\n"),
                 (0.58046025, 0.6494543, "#"),
@@ -697,7 +692,7 @@ mod shrunk {
                     (1, 0.8337991, 0.42689058, Inline::Emphasis),
                 ],
             ),
-            626.0,
+            Pt(626.0),
             &edits(&[
                 (0.24734986, 0.24392039, "dolor"),
                 (0.93752664, 0.0, "\n"),
@@ -728,13 +723,13 @@ mod shrunk {
                     (0, 0.6717885, 0.8252064, Inline::Emphasis),
                 ],
             ),
-            380.0,
+            Pt(380.0),
             &edits(&[
                 (0.023788484, 0.0, ""),
                 (0.7814382, 0.3889426, "\n\n"),
                 (0.63694817, 0.28769583, "oedshrtoinzuyjribbsejdwj"),
             ]),
-            Some(40.0),
+            Some(Pt(40.0)),
         );
     }
 
@@ -763,13 +758,13 @@ mod shrunk {
                     (2, 0.6690437, 0.24562815, Inline::Emphasis),
                 ],
             ),
-            432.0,
+            Pt(432.0),
             &edits(&[
                 (0.12955065, 0.0, "mbhsnwvalbavrwmjaaegepylurpxxbzbzyk"),
                 (0.2918115, 0.27800044, "\n\n"),
                 (0.8736551, 0.0, "😀 - I iruelxhaahkuhxtqadpbjptjtye 1. I wudbrbyohkcgglffqgukuystllucembsxjloatayssfsvjlwlauseekl\n"),
             ]),
-            Some(40.0),
+            Some(Pt(40.0)),
         );
     }
 }

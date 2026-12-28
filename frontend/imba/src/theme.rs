@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, RwLock};
 
-use gfx::Color;
+use gfx::{Color, Pt};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
@@ -53,14 +53,14 @@ pub fn parse_color(hex: &str) -> Result<Color, String> {
 
 /// One rung of the type ramp: a size, a weight on the chrome face's
 /// `wght` axis, a width on `wdth` (100 = normal), and the tracking
-/// in physical pixels.
+/// in points.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(default)]
 pub struct TypeRole {
-    pub size: f32,
+    pub size: Pt,
     pub weight: f32,
     pub width: f32,
-    pub tracking: f32,
+    pub tracking: Pt,
     /// The line height, as a multiple of the size, where a role
     /// sets lines (prose, rows).
     pub line_height: f32,
@@ -69,22 +69,22 @@ pub struct TypeRole {
 impl Default for TypeRole {
     fn default() -> Self {
         Self {
-            size: 28.0,
+            size: Pt(14.0),
             weight: 400.0,
             width: 100.0,
-            tracking: 0.0,
+            tracking: Pt::ZERO,
             line_height: 1.0,
         }
     }
 }
 
 impl TypeRole {
-    pub const fn new(size: f32, weight: f32) -> Self {
+    pub const fn new(size: Pt, weight: f32) -> Self {
         Self {
             size,
             weight,
             width: 100.0,
-            tracking: 0.0,
+            tracking: Pt::ZERO,
             line_height: 1.0,
         }
     }

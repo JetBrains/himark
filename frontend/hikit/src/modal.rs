@@ -289,7 +289,7 @@ where
         self.scroll.content_mut().take_request()
     }
 
-    fn collapsed_height(&self, store: &Store, nominal_height: f32) -> Option<f32> {
+    fn collapsed_height(&self, store: &Store, nominal_height: gfx::Pt) -> Option<gfx::Pt> {
         self.scroll
             .content()
             .collapsed_height(store, nominal_height)

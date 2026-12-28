@@ -6,7 +6,7 @@
 //! oblique kind word, the dotted LEADER and the leader LINE that
 //! runs a name to its number.
 
-use gfx::Size;
+use gfx::{Pt, Px, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -14,8 +14,8 @@ use imba::{
     thunk_ext::ThunkExt as _,
 };
 
-fn bounded(extent: f32) -> Option<f32> {
-    (extent < f32::MAX / 2.0).then_some(extent)
+fn bounded(extent: Pt) -> Option<Pt> {
+    (extent < Pt::MAX / 2.0).then_some(extent)
 }
 
 /// The drawer's side COLUMN (docs/Design.md, "a column, not a
@@ -27,8 +27,8 @@ fn bounded(extent: f32) -> Option<f32> {
 /// is.
 pub(crate) struct ContentsColumn<'a, Command> {
     pub content: imba::layout::LayoutBox<'a, Command>,
-    pub width: f32,
-    pub top_gap: f32,
+    pub width: Pt,
+    pub top_gap: Pt,
     pub ground: gfx::Color,
     pub rule: gfx::Color,
     /// The key surface under the column.
@@ -108,19 +108,19 @@ where
             arena,
             Size::new(word.size().width + lean, word.size().height),
         );
-        leaning.place_boxed(0.0, 0.0, word);
+        leaning.place_boxed(Pt(0.0), Pt(0.0), word);
         let word = leaning;
         let slant = self.slant;
         imba::ThunkBox::new(
             arena,
-            word.paint_below(move |_arena, canvas, rect| {
-                let line = rect.top + baseline;
+            word.paint_below(move |_arena, canvas, grid, rect| {
+                let line = grid.y(rect.top + baseline);
                 canvas.save();
-                canvas.translate(0.0, line);
+                canvas.translate(Px::ZERO, line);
                 canvas.skew(-slant, 0.0);
-                canvas.translate(0.0, -line);
+                canvas.translate(Px::ZERO, -line);
             })
-            .paint_above(|_arena, canvas, _rect| {
+            .paint_above(|_arena, canvas, _grid, _rect| {
                 canvas.restore();
             }),
         )
@@ -130,10 +130,10 @@ where
 /// The dotted LEADER a table of contents runs from a name to its
 /// number: a row of dots raised `rise` off the baseline it joins.
 pub(crate) struct DottedLeader {
-    pub width: f32,
+    pub width: Pt,
     pub color: gfx::Color,
-    pub dot: f32,
-    pub rise: f32,
+    pub dot: Pt,
+    pub rise: Pt,
 }
 
 impl LayoutValue for DottedLeader {}
@@ -154,12 +154,15 @@ impl<'a, Command: 'a> Layout<'a, Command> for DottedLeader {
         } = *self;
         let height = dot + rise;
         let dots = imba::leaf::leaf::<Command>(width, height).paint_instead(
-            move |_arena, canvas, rect| {
+            move |_arena, canvas, grid, rect| {
                 let mut paint = gfx::Paint::default();
                 paint.set_color(color);
                 let mut x = rect.left;
                 while x + dot <= rect.right {
-                    canvas.draw_rect(gfx::Rect::from_xywh(x, rect.top, dot, dot), &paint);
+                    canvas.draw_rect(
+                        grid.rect(gfx::Rect::from_xywh(x, rect.top, dot, dot)),
+                        &paint,
+                    );
                     x += dot * 2.0;
                 }
             },
@@ -182,12 +185,12 @@ impl<'a, Command: 'a> Layout<'a, Command> for DottedLeader {
 pub(crate) struct LeaderLine<'a, Command> {
     pub name: imba::layout::LayoutBox<'a, Command>,
     pub number: imba::layout::Text,
-    pub number_min_width: f32,
+    pub number_min_width: Pt,
     pub color: gfx::Color,
-    pub min: f32,
-    pub dot: f32,
-    pub rise: f32,
-    pub gap: f32,
+    pub min: Pt,
+    pub dot: Pt,
+    pub rise: Pt,
+    pub gap: Pt,
 }
 
 impl<Command> LayoutValue for LeaderLine<'_, Command> {}
@@ -224,7 +227,7 @@ impl<'a, Command: 'a> Layout<'a, Command> for LeaderLine<'a, Command> {
                 min: Size::default(),
                 max: Size::new(
                     bounded(constraints.max.width)
-                        .map_or(f32::MAX, |width| (width - reserved).max(0.0)),
+                        .map_or(Pt::MAX, |width| (width - reserved).max(Pt::ZERO)),
                     constraints.max.height,
                 ),
             },

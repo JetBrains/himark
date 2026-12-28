@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::store::Store;
 use operation::{op::Op, operation::Operation};
 use text::text::Text;
@@ -40,7 +41,7 @@ pub enum EditorBuild {
     Prebuilt(crate::document_layout::DocumentLayout),
 }
 
-pub(crate) const NOWRAP_LAYOUT_WIDTH: f32 = 1_000_000.0;
+pub(crate) const NOWRAP_LAYOUT_WIDTH: Pt = Pt(1_000_000.0);
 
 #[derive(Clone)]
 pub struct Document {
@@ -235,14 +236,14 @@ impl Document {
     /// TEST SUPPORT: no production caller outside this crate.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn element_heights(&self, editor: EditorId) -> Vec<(u32, f32)> {
+    pub fn element_heights(&self, editor: EditorId) -> Vec<(u32, Pt)> {
         self.editor(editor).layout.element_heights()
     }
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn element_spacers(&self, editor: EditorId) -> Vec<f32> {
+    pub fn element_spacers(&self, editor: EditorId) -> Vec<Pt> {
         self.editor(editor).layout.element_spacers()
     }
 
@@ -262,7 +263,7 @@ impl Document {
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-    ) -> Vec<(u32, f32)> {
+    ) -> Vec<(u32, Pt)> {
         let state = self.editor(editor);
         let extras = Self::view_extras(&self.markups, state);
         let measure = crate::markup::InlayMeasure {
@@ -333,7 +334,7 @@ impl Document {
         editor: EditorId,
     ) -> (
         Option<u32>,
-        Option<std::ops::Range<f32>>,
+        Option<std::ops::Range<Pt>>,
         u32,
         Option<std::ops::Range<u32>>,
     ) {
@@ -1354,7 +1355,7 @@ impl Document {
 
     pub fn add_editor(
         &mut self,
-        width: f32,
+        width: Pt,
         bounds: Option<FragmentKey>,
         build: EditorBuild,
         shown: &[MarkupId],
@@ -1666,13 +1667,13 @@ impl Document {
                     return;
                 };
                 state.softwrap = !state.softwrap;
-                state.scroll_x = 0.0;
+                state.scroll_x = Pt::ZERO;
                 let anchor = state
                     .viewport
                     .clone()
                     .map_or(0, |viewport| state.layout.byte_at_y(viewport.start));
                 let target = state.target_width;
-                if target > 0.0 {
+                if target > Pt::ZERO {
                     self.resize(editor, target, anchor, store, ui, theme, fx);
                 }
             }
@@ -1680,8 +1681,8 @@ impl Document {
                 let Some(state) = self.editors.get_mut(&editor) else {
                     return;
                 };
-                let extent = (state.layout.max_width() - state.target_width).max(0.0);
-                state.scroll_x = (state.scroll_x + delta).clamp(0.0, extent);
+                let extent = (state.layout.max_width() - state.target_width).max(Pt::ZERO);
+                state.scroll_x = (state.scroll_x + delta).clamp(Pt::ZERO, extent);
             }
             EditorCommand::Retheme {
                 top,
@@ -2063,7 +2064,7 @@ impl Document {
                 .as_ref()
                 .map(|viewport| viewport.start)
                 .and_then(|top| {
-                    (top > 0.5).then(|| {
+                    (top > Pt(0.25)).then(|| {
                         let byte = editor.layout.byte_at_y(top);
                         (byte, top - editor.layout.height_before(byte), top)
                     })
@@ -2113,7 +2114,7 @@ impl Document {
                     .start
                     .min(byte_count);
                 let fresh = editor.layout.height_before(byte) + dy;
-                if (fresh - was).abs() > 0.5 {
+                if (fresh - was).abs() > Pt(0.25) {
                     editor.settle_to = Some(fresh);
                     fx.settle();
                 }
@@ -2234,7 +2235,7 @@ impl Document {
         }
     }
 
-    pub fn viewport(&self, editor: EditorId) -> Option<std::ops::Range<f32>> {
+    pub fn viewport(&self, editor: EditorId) -> Option<std::ops::Range<Pt>> {
         self.editor(editor).viewport.clone()
     }
 
@@ -2300,7 +2301,7 @@ impl Document {
             ui,
             theme,
             width,
-            0.0,
+            Pt::ZERO,
         )
         .layout_height(theme);
         if let Some(editor) = self.editors.get_mut(&editor) {
@@ -2317,43 +2318,43 @@ impl Document {
         }
     }
 
-    pub fn layout_width(&self, editor: EditorId) -> f32 {
+    pub fn layout_width(&self, editor: EditorId) -> Pt {
         self.editors
             .get(&editor)
-            .map_or(0.0, |editor| editor.layout.layout_width())
+            .map_or(Pt::ZERO, |editor| editor.layout.layout_width())
     }
 
     pub fn softwrap(&self, editor: EditorId) -> bool {
         self.editors.get(&editor).is_none_or(|state| state.softwrap)
     }
 
-    pub(crate) fn reported_width(&self, editor: EditorId) -> f32 {
+    pub(crate) fn reported_width(&self, editor: EditorId) -> Pt {
         self.editors
             .get(&editor)
-            .map_or(0.0, |state| state.target_width)
+            .map_or(Pt::ZERO, |state| state.target_width)
     }
 
-    pub fn max_width(&self, editor: EditorId) -> f32 {
+    pub fn max_width(&self, editor: EditorId) -> Pt {
         self.editors
             .get(&editor)
-            .map_or(0.0, |state| state.layout.max_width())
+            .map_or(Pt::ZERO, |state| state.layout.max_width())
     }
 
-    pub fn scroll_x(&self, editor: EditorId) -> f32 {
+    pub fn scroll_x(&self, editor: EditorId) -> Pt {
         self.editors
             .get(&editor)
-            .map_or(0.0, |state| state.scroll_x)
+            .map_or(Pt::ZERO, |state| state.scroll_x)
     }
 
-    pub fn content_height(&self, editor: EditorId) -> f32 {
-        self.editors.get(&editor).map_or(0.0, |editor| {
+    pub fn content_height(&self, editor: EditorId) -> Pt {
+        self.editors.get(&editor).map_or(Pt::ZERO, |editor| {
             let laid = editor.layout.height();
             if self.text.byte_count() == 0 {
                 laid.max(
                     editor
                         .placeholder
                         .as_ref()
-                        .map_or(0.0, |placeholder| placeholder.height),
+                        .map_or(Pt::ZERO, |placeholder| placeholder.height),
                 )
             } else {
                 laid
@@ -2363,7 +2364,7 @@ impl Document {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    pub fn visible_damage(&self, editor: EditorId, top: f32, bottom: f32) -> bool {
+    pub fn visible_damage(&self, editor: EditorId, top: Pt, bottom: Pt) -> bool {
         self.editors.get(&editor).is_some_and(|editor| {
             let visible =
                 editor.layout.byte_at_y(top)..editor.layout.byte_at_y(bottom).saturating_add(1);
@@ -2373,22 +2374,22 @@ impl Document {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    pub fn first_visible_byte(&self, editor: EditorId, y: f32) -> u32 {
+    pub fn first_visible_byte(&self, editor: EditorId, y: Pt) -> u32 {
         self.editors
             .get(&editor)
             .map_or(0, |editor| editor.layout.byte_at_y(y))
     }
 
-    pub fn height_before(&self, editor: EditorId, byte: u32) -> f32 {
+    pub fn height_before(&self, editor: EditorId, byte: u32) -> Pt {
         self.editors
             .get(&editor)
-            .map_or(0.0, |editor| editor.layout.height_before(byte))
+            .map_or(Pt::ZERO, |editor| editor.layout.height_before(byte))
     }
 
     /// Where the settle pulse should re-aim this editor's viewport,
     /// if a height mutation above it left a correction pending
     /// (docs/editor/viewport-preservation.md §3).
-    pub(crate) fn settle_target(&self, editor: EditorId) -> Option<f32> {
+    pub(crate) fn settle_target(&self, editor: EditorId) -> Option<Pt> {
         self.editors.get(&editor)?.settle_to
     }
 
@@ -2396,7 +2397,7 @@ impl Document {
     /// viewport honest (the full paint report stays throttled) and
     /// drop any pending correction — the observed move supersedes it
     /// (docs/editor/viewport-preservation.md §3.1).
-    pub(crate) fn note_viewport_top(&mut self, editor: EditorId, top: f32) {
+    pub(crate) fn note_viewport_top(&mut self, editor: EditorId, top: Pt) {
         let Some(state) = self.editors.get_mut(&editor) else {
             return;
         };
@@ -2404,7 +2405,7 @@ impl Document {
             .viewport
             .as_ref()
             .map(|viewport| viewport.end - viewport.start)
-            .unwrap_or(0.0);
+            .unwrap_or(Pt::ZERO);
         state.viewport = Some(top..top + height);
         state.settle_to = None;
     }
@@ -2530,7 +2531,7 @@ impl Document {
         let id = repaired.editor;
         let door = self.editors.get(&id).and_then(|editor| {
             let top = editor.viewport.as_ref()?.start;
-            (top > 0.5).then(|| {
+            (top > Pt(0.25)).then(|| {
                 let byte = editor.layout.byte_at_y(top);
                 (byte, top - editor.layout.height_before(byte), top)
             })
@@ -2540,7 +2541,7 @@ impl Document {
             return false;
         };
         let fresh = editor.layout.height_before(byte) + dy;
-        if (fresh - was).abs() > 0.5 {
+        if (fresh - was).abs() > Pt(0.25) {
             editor.settle_to = Some(fresh);
             return true;
         }
@@ -2608,7 +2609,7 @@ impl Document {
     pub fn resize(
         &mut self,
         editor: EditorId,
-        width: f32,
+        width: Pt,
         anchor_byte: u32,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
@@ -2643,7 +2644,7 @@ impl Document {
             .as_ref()
             .map(|viewport| viewport.start)
             .and_then(|top| {
-                (top > 0.5).then(|| {
+                (top > Pt(0.25)).then(|| {
                     let byte = state.layout.byte_at_y(top);
                     (byte, top - state.layout.height_before(byte), top)
                 })
@@ -2663,7 +2664,7 @@ impl Document {
         }
         if let Some((byte, dy, was)) = door {
             let fresh = state.layout.height_before(byte) + dy;
-            if (fresh - was).abs() > 0.5 {
+            if (fresh - was).abs() > Pt(0.25) {
                 state.settle_to = Some(fresh);
                 fx.settle();
             }
@@ -2689,7 +2690,7 @@ impl Document {
                 .as_ref()
                 .map(|viewport| viewport.start)
                 .and_then(|top| {
-                    (top > 0.5).then(|| {
+                    (top > Pt(0.25)).then(|| {
                         let byte = state.layout.byte_at_y(top);
                         (byte, top - state.layout.height_before(byte), top)
                     })
@@ -2710,7 +2711,7 @@ impl Document {
             }
             if let Some((byte, dy, was)) = door {
                 let fresh = state.layout.height_before(byte) + dy;
-                if (fresh - was).abs() > 0.5 {
+                if (fresh - was).abs() > Pt(0.25) {
                     state.settle_to = Some(fresh);
                     fx.settle();
                 }
@@ -3403,7 +3404,7 @@ impl Document {
             let stamp = crate::scroll_stripe::StripeStamp {
                 revision: self.log.revision(),
                 generation: self.scroll_stripe_generation,
-                height_bits: state.layout.height().to_bits(),
+                height_bits: state.layout.height().0.to_bits(),
                 theme: theme.name_shared(),
             };
             if state.scroll_stripes.stamp.as_ref() == Some(&stamp) {
@@ -3483,8 +3484,8 @@ impl Document {
     pub fn byte_at_point(
         &self,
         editor: EditorId,
-        x: f32,
-        y: f32,
+        x: Pt,
+        y: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -3492,7 +3493,7 @@ impl Document {
         if !self.editors.contains_key(&editor) {
             return None;
         }
-        self.caret_at_point_in(editor, x, y, 0.0, 0.0, 0.0, store, ui, theme)
+        self.caret_at_point_in(editor, x, y, Pt::ZERO, Pt::ZERO, Pt::ZERO, store, ui, theme)
     }
 }
 

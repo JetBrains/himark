@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Font, Paint, PathBuilder, Point, Rect, Size};
+use gfx::{Font, Paint, PathBuilder, Point, Pt, Rect, Size};
 use imba::{
     constraints::Constraints,
     effect::Effects,
@@ -45,7 +45,7 @@ where
         &arena,
         Constraints {
             min: Size::default(),
-            max: Size::new(f32::INFINITY, f32::INFINITY),
+            max: Size::new(Pt::INFINITY, Pt::INFINITY),
         },
     )
     .size();
@@ -320,7 +320,7 @@ where
         self.list().is_empty()
     }
 
-    pub fn cell_width(&self, ui: &UiCtx, chrome: &ComboChrome) -> f32 {
+    pub fn cell_width(&self, ui: &UiCtx, chrome: &ComboChrome) -> Pt {
         let label_font = crate::fonts::ui_font(ui, chrome.label_size);
         let value_font = crate::fonts::ui_text_font(ui, chrome.value_size);
         let value = self
@@ -345,7 +345,7 @@ where
         arena: &'a imba::arena::Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        height: f32,
+        height: Pt,
     ) -> impl Thunk<'a, ComboCommand<T::Command>> + 'a {
         let themes = editor::env::Themes::of(store);
         let chrome = themes.part(ComboChrome::KEY);
@@ -368,20 +368,20 @@ where
                 let value_font = value_font.clone();
                 let value = value.clone();
                 let shaper = imba::layout::TextShaper::of(ui);
-                move |_arena, canvas, rect| {
+                move |_arena, canvas, grid, rect| {
                     let _ = rule;
                     // The PILL: a capsule behind the cell, not a
                     // ruled strip (docs/himark-islands-default.png).
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
                     paint.set_color(chrome.pill_fill.0);
-                    let inset = ((rect.height() - chrome.value_size - 14.0) * 0.5).max(3.0);
-                    let pill = Rect::from_ltrb(
-                        rect.left + 1.0,
+                    let inset = ((rect.height() - chrome.value_size - Pt(7.0)) * 0.5).max(Pt(1.5));
+                    let pill = grid.rect(Rect::from_ltrb(
+                        rect.left + Pt(0.5),
                         rect.top + inset,
-                        rect.right - 5.0,
+                        rect.right - Pt(2.5),
                         rect.bottom - inset,
-                    );
+                    ));
                     let radius = pill.height() * 0.5;
                     canvas.draw_round_rect(pill, radius, radius, &paint);
 
@@ -391,6 +391,7 @@ where
                         x = draw_tracked(
                             &shaper,
                             canvas,
+                            grid,
                             &label_font,
                             chrome.label_color.0,
                             label,
@@ -402,10 +403,11 @@ where
                     if let Some(value) = &value {
                         x += shaper.draw(
                             canvas,
+                            grid,
                             &value_font,
                             value,
                             chrome.value_color.0,
-                            0.0,
+                            Pt::ZERO,
                             x,
                             mid + chrome.value_size * 0.35,
                         );
@@ -414,13 +416,13 @@ where
                     let mut chevron = Paint::default();
                     chevron.set_anti_alias(true);
                     chevron.set_stroke(true);
-                    chevron.set_stroke_width(2.0);
+                    chevron.set_stroke_width(grid.length(Pt(1.0)));
                     chevron.set_color(chrome.chevron_color.0);
                     let half = chrome.chevron * 0.5;
                     let mut path = PathBuilder::new();
-                    path.move_to((x, mid - half * 0.35));
-                    path.line_to((x + half, mid + half * 0.4));
-                    path.line_to((x + chrome.chevron, mid - half * 0.35));
+                    path.move_to(grid.point(Point::new(x, mid - half * 0.35)));
+                    path.line_to(grid.point(Point::new(x + half, mid + half * 0.4)));
+                    path.line_to(grid.point(Point::new(x + chrome.chevron, mid - half * 0.35)));
                     canvas.draw_path(&path.detach(), &chevron);
                 }
             })
@@ -437,7 +439,7 @@ where
                 .list()
                 .rows()
                 .map(|option| measured(&option, store, ui).width)
-                .fold(0.0f32, f32::max);
+                .fold(Pt::ZERO, Pt::max);
             let seed = MenuSeed {
                 menu: &self.menu,
                 store,
@@ -609,22 +611,23 @@ where
 
 /// The per-glyph tracking of chrome caps labels — `Text::tracking`
 /// takes the same value where labels ride the layout path.
-pub(crate) const LABEL_TRACKING: f32 = 1.5;
+pub(crate) const LABEL_TRACKING: Pt = Pt(0.75);
 
-pub fn tracked_width(ui: &UiCtx, font: &Font, text: &str) -> f32 {
+pub fn tracked_width(ui: &UiCtx, font: &Font, text: &str) -> Pt {
     imba::layout::TextShaper::of(ui).tracked_advance(font, text, LABEL_TRACKING)
 }
 
 pub(crate) fn draw_tracked(
     shaper: &imba::layout::TextShaper,
     canvas: &gfx::Canvas<'_>,
+    grid: gfx::Grid,
     font: &Font,
     color: gfx::Color,
     text: &str,
-    x: f32,
-    baseline: f32,
-) -> f32 {
-    x + shaper.draw(canvas, font, text, color, LABEL_TRACKING, x, baseline)
+    x: Pt,
+    baseline: Pt,
+) -> Pt {
+    x + shaper.draw(canvas, grid, font, text, color, LABEL_TRACKING, x, baseline)
 }
 
 struct MenuSeed<'a, T: ComboItem>
@@ -635,7 +638,7 @@ where
     store: &'a Store,
     ui: &'a UiCtx,
     chrome: std::sync::Arc<ComboChrome>,
-    widest: f32,
+    widest: Pt,
     rows: usize,
     searching: bool,
 }
@@ -658,43 +661,45 @@ where
             .max(chrome.menu_min_width)
             .min(host_size.width);
         let visible = self.rows.min(MENU_MAX_ROWS);
-        let desired = visible as f32 * chrome.menu_row_height + 2.0;
-        let x = anchor.left.min(host_size.width - width).max(0.0);
+        let desired = visible as f32 * chrome.menu_row_height + Pt(1.0);
+        let x = anchor.left.min(host_size.width - width).max(Pt(0.0));
 
-        let above = anchor.top.max(0.0);
-        let below = (host_size.height - anchor.bottom).max(0.0);
+        let above = anchor.top.max(Pt(0.0));
+        let below = (host_size.height - anchor.bottom).max(Pt(0.0));
         let (height, y) = if above >= desired {
             (desired, anchor.top - desired)
         } else if below >= desired {
             (desired, anchor.bottom)
         } else if above >= below {
-            let height = desired.min(above).max(chrome.menu_row_height + 2.0);
-            (height, (anchor.top - height).max(0.0))
+            let height = desired.min(above).max(chrome.menu_row_height + Pt(1.0));
+            (height, (anchor.top - height).max(Pt(0.0)))
         } else {
-            let height = desired.min(below).max(chrome.menu_row_height + 2.0);
+            let height = desired.min(below).max(chrome.menu_row_height + Pt(1.0));
             (
                 height,
-                anchor.bottom.min(host_size.height - height).max(0.0),
+                anchor.bottom.min(host_size.height - height).max(Pt(0.0)),
             )
         };
-        let viewport_height = height - 2.0;
+        let viewport_height = height - Pt(1.0);
 
         let mut menu = imba::container::Container::new(arena, Size::new(width, height));
 
         let fill = chrome.menu_fill.0;
         let border = chrome.menu_border.0;
         menu.place(
-            0.0,
-            0.0,
+            Pt(0.0),
+            Pt(0.0),
             leaf::<ComboCommand<T::Command>>(width, height).paint_instead(
-                move |_arena, canvas, rect| {
+                move |_arena, canvas, grid, rect| {
                     let mut paint = Paint::default();
                     paint.set_color(fill);
+                    let rect = grid.rect(rect);
                     canvas.draw_rect(rect, &paint);
+                    let stroke = grid.length(Pt(0.5));
                     paint.set_stroke(true);
-                    paint.set_stroke_width(1.0);
+                    paint.set_stroke_width(stroke);
                     paint.set_color(border);
-                    canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
+                    canvas.draw_rect(rect.with_inset((stroke * 0.5, stroke * 0.5)), &paint);
                 },
             ),
         );
@@ -702,17 +707,17 @@ where
         let rows = imba::layout::Layout::layout(
             self.menu.display(arena, self.store, self.ui),
             arena,
-            Constraints::tight(Size::new(width - 2.0, viewport_height)),
+            Constraints::tight(Size::new(width - Pt(1.0), viewport_height)),
         )
         .map(|command| ComboCommand::Menu(Box::new(command)));
-        menu.place(1.0, 1.0, rows);
+        menu.place(Pt(0.5), Pt(0.5), rows);
 
         // The key table lives in the controller's own overlay; the
         // menu keeps only its close.
         let searching = self.searching;
         menu.place(
-            0.0,
-            0.0,
+            Pt(0.0),
+            Pt(0.0),
             leaf::<ComboCommand<T::Command>>(width, height).event(move |_arena, event, _size| {
                 match event {
                     Event::KeyDown {
@@ -730,7 +735,10 @@ where
             },
         );
         vec![
-            (Point::new(0.0, 0.0), imba::ThunkBox::new(arena, backdrop)),
+            (
+                Point::new(Pt(0.0), Pt(0.0)),
+                imba::ThunkBox::new(arena, backdrop),
+            ),
             (Point::new(x, y), imba::ThunkBox::new(arena, menu)),
         ]
     }

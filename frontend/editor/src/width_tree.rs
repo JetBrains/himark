@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
+
 use operation::{op::Op, operation::Operation};
 use sumtree::{
     summary::Bias, summary::Dimension, summary::Item, summary::Summary, tree::Splice, tree::SumTree,
@@ -11,18 +13,21 @@ use sumtree::{
 #[derive(Clone, Debug)]
 pub(crate) struct WidthSpan {
     pub(crate) bytes: u32,
-    pub(crate) width: f32,
+    pub(crate) width: Pt,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct WidthSummary {
     bytes: u64,
-    max: f32,
+    max: Pt,
 }
 
 impl Summary for WidthSummary {
     fn empty() -> Self {
-        Self { bytes: 0, max: 0.0 }
+        Self {
+            bytes: 0,
+            max: Pt::ZERO,
+        }
     }
 
     fn add(&mut self, other: &Self) {
@@ -71,11 +76,11 @@ impl WidthTree {
         self.tree.summary().bytes
     }
 
-    pub(crate) fn max(&self) -> f32 {
+    pub(crate) fn max(&self) -> Pt {
         self.tree.summary().max
     }
 
-    pub(crate) fn max_in(&self, range: Range<u32>) -> f32 {
+    pub(crate) fn max_in(&self, range: Range<u32>) -> Pt {
         self.tree
             .summary_between(Bytes(u64::from(range.start))..Bytes(u64::from(range.end)))
             .max
@@ -157,7 +162,7 @@ impl WidthTree {
                 range: 0..0,
                 insert: vec![WidthSpan {
                     bytes: len.min(u64::from(u32::MAX)) as u32,
-                    width: 0.0,
+                    width: Pt::ZERO,
                 }],
             }]);
             return;
@@ -206,17 +211,17 @@ mod tests {
         }
     }
 
-    fn model_max_in(model: &[f32], range: Range<usize>) -> f32 {
+    fn model_max_in(model: &[Pt], range: Range<usize>) -> Pt {
         model[range.start.min(model.len())..range.end.min(model.len())]
             .iter()
-            .fold(0.0f32, |max, width| max.max(*width))
+            .fold(Pt(0.0), |max, width| max.max(*width))
     }
 
     #[test]
     fn replace_and_edit_match_the_byte_model() {
         let mut rng = Rng(101);
         for _ in 0..40 {
-            let mut model: Vec<f32> = Vec::new();
+            let mut model: Vec<Pt> = Vec::new();
             let mut tree = WidthTree::new();
             for _ in 0..60 {
                 match rng.below(3) {
@@ -228,7 +233,7 @@ mod tests {
                         let mut bytes = Vec::new();
                         for _ in 0..rng.below(4) {
                             let len = 1 + rng.below(30);
-                            let width = rng.below(5_000) as f32;
+                            let width = Pt(rng.below(5_000) as f32);
                             spans.push(WidthSpan {
                                 bytes: len as u32,
                                 width,
@@ -249,7 +254,7 @@ mod tests {
                         tree.edit(&op);
 
                         let width = match at {
-                            0 => model.first().copied().unwrap_or(0.0),
+                            0 => model.first().copied().unwrap_or(Pt(0.0)),
                             _ => model[at - 1],
                         };
                         model.splice(at..at, std::iter::repeat(width).take(len));

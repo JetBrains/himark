@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use editor::{location::ResourceLocation, location::ResourceType};
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use hikit::{
     forest::ForestList, forest::ForestNode, forest::ForestSearcher, list_keyboard::ListKeyCommand,
     list_keyboard::ListKeyboardController, modal::ModalRequest, modal::ModalView,
@@ -488,7 +488,7 @@ impl View for CommentsView {
         let quiet = hikit::ui::brief(store, ui);
         let head = imba::layout::Row::new(arena)
             .child_by_baseline(hikit::ui::text(&caps, "COMMENTS"))
-            .weighted(1.0, imba::layout::Fill::new().height(0.0))
+            .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
             .child_by_baseline(
                 hikit::ui::text(&quiet, "Send all").on_click(|| CommentsViewCommand::SendAll),
             )

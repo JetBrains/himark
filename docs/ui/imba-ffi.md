@@ -144,6 +144,11 @@ view_bridge_set_focused(ViewBridge, bool)
 imba_release_command(ImbaCommand)
 ```
 
+- **Every length that crosses is in points.** Sizes, viewports,
+  event points, scroll deltas, reveal and IME rects are points
+  (UIKit's and AppKit's own unit); `scale` is the pixels per point of
+  the surface, and only `draw` takes it — it becomes the paint's
+  `gfx::Grid` ([UI.md](UI.md), "Points and pixels").
 - **`draw` takes the layout size AND a viewport — that is what lets
   a bridge live inside a native scroller.** The two are distinct on
   purpose: `w × h` is the size the view is laid out at (the

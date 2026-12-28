@@ -263,8 +263,9 @@ impl<'a, BaseCommand: 'a, ModalCommand: 'a> Widget<'a, StackCommand<BaseCommand,
 
         if let Event::Paint { .. } | Event::AnimationClock { .. } | Event::ThemeChanged = event {
             let base_event = match event {
-                Event::Paint { canvas, .. } => Event::Paint {
+                Event::Paint { canvas, grid, .. } => Event::Paint {
                     canvas: *canvas,
+                    grid: *grid,
                     focused: false,
                 },
                 other => *other,

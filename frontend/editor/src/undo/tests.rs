@@ -9,6 +9,7 @@ use crate::document::Document;
 use crate::editor::EditorId;
 use crate::editor_view::EditorCommand;
 use crate::test_document::plain_document;
+use gfx::Pt;
 
 struct Pane {
     store: Store,
@@ -23,7 +24,7 @@ impl Pane {
         let ui = crate::test_document::test_ui();
         let mut document = plain_document(source);
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],

@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -403,8 +403,8 @@ impl View for Layers {
 fn below_layer<'a, Command: 'a>(
     arena: &'a Arena,
     size: Size,
-    x: f32,
-    top: f32,
+    x: Pt,
+    top: Pt,
     thunk: imba::ThunkBox<'a, Command>,
 ) -> imba::container::Container<'a, Command> {
     let mut layer = imba::container::container(arena, size);
@@ -423,7 +423,7 @@ struct LayersWidget<BaseWidget, ToolbarWidget, DynWidget> {
 
     /// The dock's left edge and the band's height: a press right of
     /// the edge, under the band, moves the keyboard to the dock.
-    dock_edge: Option<(f32, f32)>,
+    dock_edge: Option<(Pt, Pt)>,
 }
 
 impl<'a, BaseThunk, ToolbarThunk, DynThunk> Thunk<'a, WindowCommand>
@@ -470,7 +470,7 @@ struct RealizedLayers<'a> {
     dock: Option<imba::WidgetBox<'a, imba::dyn_view::DynCommand>>,
     modal: Option<imba::WidgetBox<'a, imba::dyn_view::DynCommand>>,
     focus: LayerFocus,
-    dock_edge: Option<(f32, f32)>,
+    dock_edge: Option<(Pt, Pt)>,
 }
 
 impl<'a> Widget<'a, WindowCommand> for RealizedLayers<'a> {
@@ -546,8 +546,13 @@ impl<'a> Widget<'a, WindowCommand> for RealizedLayers<'a> {
         | Event::UserEvent(_) = event
         {
             let scoped = |to: bool| match event {
-                Event::Paint { canvas, focused } => Event::Paint {
+                Event::Paint {
+                    canvas,
+                    grid,
+                    focused,
+                } => Event::Paint {
                     canvas: *canvas,
+                    grid: *grid,
                     focused: *focused && to,
                 },
                 other => *other,
@@ -924,7 +929,7 @@ pub struct Window {
     /// The workspace shown NOW.
     workspace: Box<dyn Workspace>,
 
-    dock_width: f32,
+    dock_width: Pt,
 
     /// Workbenches stashed per workspace — restored whole on a walk
     /// back. Keyed by workspace identity (`Workspace::same`); the stash count is
@@ -978,9 +983,9 @@ impl Window {
                 side: None,
                 modal: None,
             },
-            viewport_size: Size::new(1.0, 1.0),
+            viewport_size: Size::new(Pt(0.5), Pt(0.5)),
             // Unset until the first dock opens — the theme answers then.
-            dock_width: 0.0,
+            dock_width: Pt::ZERO,
             workspace,
             workbenches: Vec::new(),
             focused_location: None,
@@ -1079,8 +1084,8 @@ impl Window {
     }
 
     pub fn viewport_stale(&self, size: Size) -> bool {
-        (self.viewport_size.width - size.width).abs() > f32::EPSILON
-            || (self.viewport_size.height - size.height).abs() > f32::EPSILON
+        (self.viewport_size.width - size.width).abs() > Pt(f32::EPSILON)
+            || (self.viewport_size.height - size.height).abs() > Pt(f32::EPSILON)
     }
 
     pub fn set_viewport_size(&mut self, size: Size) {
@@ -1295,7 +1300,7 @@ impl Window {
             None => {
                 // The first open takes the chrome's side width; a
                 // dragged width survives dismissals.
-                if self.dock_width <= 0.0 {
+                if self.dock_width <= Pt::ZERO {
                     self.dock_width = ::editor::env::Themes::of(store)
                         .part(::editor::theme::WindowChrome::KEY)
                         .side_width;
@@ -1377,7 +1382,7 @@ impl Window {
         self.content
             .workbench
             .dock()
-            .filter(|dock| dock.target_width() > 0.0)
+            .filter(|dock| dock.target_width() > Pt::ZERO)
             .map(|dock| dock.owner())
     }
 
@@ -1389,11 +1394,11 @@ impl Window {
 
     /// TEST SUPPORT: no production caller outside this crate.
     #[doc(hidden)]
-    pub fn dock_target_width(&self) -> f32 {
+    pub fn dock_target_width(&self) -> Pt {
         self.content
             .workbench
             .dock()
-            .map_or(0.0, crate::dock::Dock::target_width)
+            .map_or(Pt::ZERO, crate::dock::Dock::target_width)
     }
 
     pub fn take_dock_request(&mut self) -> Option<ModalRequest> {
@@ -2009,7 +2014,7 @@ impl Window {
             let place = hikit::navigation::EditorPlace {
                 location,
                 caret,
-                scroll_y: 0.0,
+                scroll_y: Pt(0.0),
             };
             if self.navigate(
                 store,
@@ -2157,7 +2162,8 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
             let columns = layers.workbench.columns(store, size);
             let full = Constraints::tight(size);
             let body_top = columns.body_top();
-            let body = Constraints::tight(Size::new(size.width.max(1.0), columns.body_height()));
+            let body =
+                Constraints::tight(Size::new(size.width.max(Pt(0.5)), columns.body_height()));
 
             LayersWidget {
                 focus: layers.focus,
@@ -2165,8 +2171,8 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
                 base: below_layer(
                     arena,
                     size,
-                    0.0,
-                    0.0,
+                    Pt::ZERO,
+                    Pt::ZERO,
                     imba::ThunkBox::new(
                         arena,
                         imba::layout::Layout::layout(
@@ -2198,7 +2204,7 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
                     below_layer(
                         arena,
                         size,
-                        0.0,
+                        Pt::ZERO,
                         body_top,
                         dock.layout_dyn(arena, store, ui, body),
                     )
@@ -2207,8 +2213,8 @@ impl<'a> imba::layout::Layout<'a, WindowCommand> for WindowFrame<'a> {
                     below_layer(
                         arena,
                         size,
-                        0.0,
-                        0.0,
+                        Pt::ZERO,
+                        Pt::ZERO,
                         modal.as_ref().layout_dyn(arena, store, ui, full),
                     )
                 }),

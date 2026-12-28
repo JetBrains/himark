@@ -7,56 +7,62 @@
 //! (`from_xywh`, `with_offset`) so the migration is a vocabulary
 //! swap, not a rewrite.
 
+use crate::units::{Length, Pt};
+
+/// A position, in pixels unless it says points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Point {
-    pub x: f32,
-    pub y: f32,
+pub struct Point<U = Pt> {
+    pub x: U,
+    pub y: U,
 }
 
-impl Point {
-    pub const fn new(x: f32, y: f32) -> Self {
+impl<U> Point<U> {
+    pub const fn new(x: U, y: U) -> Self {
         Self { x, y }
     }
 }
 
-impl From<(f32, f32)> for Point {
-    fn from((x, y): (f32, f32)) -> Self {
+impl<U> From<(U, U)> for Point<U> {
+    fn from((x, y): (U, U)) -> Self {
         Self { x, y }
     }
 }
 
-impl std::ops::Add for Point {
-    type Output = Point;
-    fn add(self, other: Point) -> Point {
+impl<U: Length> std::ops::Add for Point<U> {
+    type Output = Point<U>;
+    fn add(self, other: Point<U>) -> Point<U> {
         Point::new(self.x + other.x, self.y + other.y)
     }
 }
 
-impl std::ops::Sub for Point {
-    type Output = Point;
-    fn sub(self, other: Point) -> Point {
+impl<U: Length> std::ops::Sub for Point<U> {
+    type Output = Point<U>;
+    fn sub(self, other: Point<U>) -> Point<U> {
         Point::new(self.x - other.x, self.y - other.y)
     }
 }
 
+/// An extent, in pixels unless it says points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Size {
-    pub width: f32,
-    pub height: f32,
+pub struct Size<U = Pt> {
+    pub width: U,
+    pub height: U,
 }
 
-impl Size {
-    pub const fn new(width: f32, height: f32) -> Self {
+impl<U> Size<U> {
+    pub const fn new(width: U, height: U) -> Self {
         Self { width, height }
     }
+}
 
+impl<U: Length> Size<U> {
     pub fn is_empty(&self) -> bool {
-        self.width <= 0.0 || self.height <= 0.0
+        self.width <= U::ZERO || self.height <= U::ZERO
     }
 }
 
-impl From<(f32, f32)> for Size {
-    fn from((width, height): (f32, f32)) -> Self {
+impl<U> From<(U, U)> for Size<U> {
+    fn from((width, height): (U, U)) -> Self {
         Self { width, height }
     }
 }
@@ -79,16 +85,17 @@ impl From<(i32, i32)> for ISize {
     }
 }
 
+/// A rectangle, in pixels unless it says points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rect {
-    pub left: f32,
-    pub top: f32,
-    pub right: f32,
-    pub bottom: f32,
+pub struct Rect<U = Pt> {
+    pub left: U,
+    pub top: U,
+    pub right: U,
+    pub bottom: U,
 }
 
-impl Rect {
-    pub fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+impl<U: Length> Rect<U> {
+    pub fn new(left: U, top: U, right: U, bottom: U) -> Self {
         Self {
             left,
             top,
@@ -97,55 +104,52 @@ impl Rect {
         }
     }
 
-    pub fn from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+    pub fn from_ltrb(left: U, top: U, right: U, bottom: U) -> Self {
         Self::new(left, top, right, bottom)
     }
 
-    pub fn from_xywh(x: f32, y: f32, width: f32, height: f32) -> Self {
+    pub fn from_xywh(x: U, y: U, width: U, height: U) -> Self {
         Self::new(x, y, x + width, y + height)
     }
 
-    pub fn from_wh(width: f32, height: f32) -> Self {
-        Self::new(0.0, 0.0, width, height)
+    pub fn from_wh(width: U, height: U) -> Self {
+        Self::new(U::ZERO, U::ZERO, width, height)
     }
 
-    pub fn from_size(size: impl Into<Size>) -> Self {
+    pub fn from_size(size: impl Into<Size<U>>) -> Self {
         let size = size.into();
         Self::from_wh(size.width, size.height)
     }
 
-    pub fn width(&self) -> f32 {
+    pub fn width(&self) -> U {
         self.right - self.left
     }
 
-    pub fn height(&self) -> f32 {
+    pub fn height(&self) -> U {
         self.bottom - self.top
     }
 
-    pub fn x(&self) -> f32 {
+    pub fn x(&self) -> U {
         self.left
     }
 
-    pub fn y(&self) -> f32 {
+    pub fn y(&self) -> U {
         self.top
     }
 
-    pub fn size(&self) -> Size {
+    pub fn size(&self) -> Size<U> {
         Size::new(self.width(), self.height())
     }
 
-    pub fn center(&self) -> Point {
-        Point::new(
-            (self.left + self.right) * 0.5,
-            (self.top + self.bottom) * 0.5,
-        )
+    pub fn center(&self) -> Point<U> {
+        Point::new(self.center_x(), self.center_y())
     }
 
-    pub fn center_x(&self) -> f32 {
+    pub fn center_x(&self) -> U {
         (self.left + self.right) * 0.5
     }
 
-    pub fn center_y(&self) -> f32 {
+    pub fn center_y(&self) -> U {
         (self.top + self.bottom) * 0.5
     }
 
@@ -153,7 +157,7 @@ impl Rect {
         self.right <= self.left || self.bottom <= self.top
     }
 
-    pub fn with_offset(self, delta: impl Into<Point>) -> Self {
+    pub fn with_offset(self, delta: impl Into<Point<U>>) -> Self {
         let delta = delta.into();
         Self::new(
             self.left + delta.x,
@@ -163,7 +167,7 @@ impl Rect {
         )
     }
 
-    pub fn with_inset(self, inset: impl Into<Point>) -> Self {
+    pub fn with_inset(self, inset: impl Into<Point<U>>) -> Self {
         let inset = inset.into();
         Self::new(
             self.left + inset.x,
@@ -173,16 +177,16 @@ impl Rect {
         )
     }
 
-    pub fn with_outset(self, outset: impl Into<Point>) -> Self {
+    pub fn with_outset(self, outset: impl Into<Point<U>>) -> Self {
         let outset = outset.into();
         self.with_inset((-outset.x, -outset.y))
     }
 
-    pub fn contains(&self, point: Point) -> bool {
+    pub fn contains(&self, point: Point<U>) -> bool {
         point.x >= self.left && point.x < self.right && point.y >= self.top && point.y < self.bottom
     }
 
-    pub fn intersects(&self, other: &Rect) -> bool {
+    pub fn intersects(&self, other: &Rect<U>) -> bool {
         self.left < other.right
             && other.left < self.right
             && self.top < other.bottom
@@ -191,7 +195,7 @@ impl Rect {
 
     /// The intersection, when the rects meet — skia's `intersect`
     /// answered a bool and mutated; ours answers the rect.
-    pub fn intersect(&self, other: &Rect) -> Option<Rect> {
+    pub fn intersect(&self, other: &Rect<U>) -> Option<Rect<U>> {
         let rect = Rect::new(
             self.left.max(other.left),
             self.top.max(other.top),
@@ -201,7 +205,7 @@ impl Rect {
         (!rect.is_empty()).then_some(rect)
     }
 
-    pub fn union(&self, other: &Rect) -> Rect {
+    pub fn union(&self, other: &Rect<U>) -> Rect<U> {
         if self.is_empty() {
             return *other;
         }
@@ -216,8 +220,8 @@ impl Rect {
         )
     }
 
-    /// Outward to whole pixels.
-    pub fn round_out(&self) -> Rect {
+    /// Outward to whole units.
+    pub fn round_out(&self) -> Rect<U> {
         Rect::new(
             self.left.floor(),
             self.top.floor(),
@@ -226,8 +230,8 @@ impl Rect {
         )
     }
 
-    /// To the nearest whole pixels.
-    pub fn round(&self) -> Rect {
+    /// To the nearest whole units.
+    pub fn round(&self) -> Rect<U> {
         Rect::new(
             self.left.round(),
             self.top.round(),

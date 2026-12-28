@@ -50,11 +50,11 @@ fn placeholder_geometry_is_identical_to_typed_text() {
         &[],
         &theme,
         crate::markup::InlayMeasure {
-            width: 500.0,
+            width: Pt(500.0),
             store: &imba::store::Store::new(),
             ui: crate::test_document::test_ui(),
         },
-        0.0,
+        Pt(0.0),
         true,
     );
     let placeholder = ShapedLine::placeholder(
@@ -63,8 +63,8 @@ fn placeholder_geometry_is_identical_to_typed_text() {
         theme.part(crate::theme::PopupChrome::KEY).dim_text.0,
         crate::test_document::test_ui(),
         &theme,
-        500.0,
-        0.0,
+        Pt(500.0),
+        Pt(0.0),
     );
 
     assert_eq!(placeholder.first_baseline(), typed.first_baseline());
@@ -105,7 +105,7 @@ fn rows_partition_the_text_at_breaks_and_wraps() {
             sample.len(),
         );
         let line = shape_inputs(&BlockStyle::default(), &resolved, &display, &[], &theme)
-            .shape(crate::test_document::test_ui(), Some(220.0));
+            .shape(crate::test_document::test_ui(), Some(Pt(220.0)));
         let rows = line.rows();
         if sample.is_empty() {
             // The empty layout's synthetic row has no text to cover.
@@ -148,11 +148,11 @@ fn paint_is_deterministic_and_inked() {
         &[],
         &theme,
         crate::markup::InlayMeasure {
-            width: 700.0,
+            width: Pt(350.0),
             store: &imba::store::Store::new(),
             ui: crate::test_document::test_ui(),
         },
-        0.0,
+        Pt(0.0),
         true,
     );
 
@@ -160,7 +160,7 @@ fn paint_is_deterministic_and_inked() {
         let mut surface = gfx_raster::raster_tuple((700, 60)).expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::WHITE);
-        line.paint(canvas, 4.0);
+        line.paint(canvas, crate::test_document::test_grid(), Pt(2.0));
         let image = surface.snapshot();
         let pixmap = &image;
         pixmap.bytes().to_vec()
@@ -190,8 +190,8 @@ fn selection_edges_sit_on_the_caret() {
         theme.part(crate::theme::PopupChrome::KEY).dim_text.0,
         crate::test_document::test_ui(),
         &theme,
-        900.0,
-        0.0,
+        Pt(900.0),
+        Pt(0.0),
     );
     for (from, to) in [
         (0usize, 9usize),
@@ -201,12 +201,12 @@ fn selection_edges_sit_on_the_caret() {
     ] {
         let rects = shaped.rects_for_range(from as u32..to as u32);
         assert!(!rects.is_empty(), "no band for {from}..{to}");
-        let left = rects.iter().map(|r| r.left).fold(f32::MAX, f32::min);
-        let right = rects.iter().map(|r| r.right).fold(f32::MIN, f32::max);
+        let left = rects.iter().map(|r| r.left).fold(Pt::MAX, Pt::min);
+        let right = rects.iter().map(|r| r.right).fold(-Pt::MAX, Pt::max);
         let caret_from = shaped.x_at_byte(from as u32);
         let caret_to = shaped.x_at_byte(to as u32);
         assert!(
-            (left - caret_from).abs() < 0.26 && (right - caret_to).abs() < 0.26,
+            (left - caret_from).abs() < Pt(0.26) && (right - caret_to).abs() < Pt(0.26),
             "band {from}..{to} spans {left}..{right} but carets sit at {caret_from}..{caret_to}"
         );
     }

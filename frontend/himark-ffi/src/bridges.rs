@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::os::raw::{c_char, c_void};
 use std::sync::{LazyLock, Mutex};
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use himark::bridge::ViewBridgeId;
 // Only the paint doors speak the canvas — keep the import with
 // them, not the default build.
@@ -386,7 +386,7 @@ pub unsafe extern "C" fn himark_bridge_event(
                 app.dispatch_bridge(
                     id,
                     Event::MouseDown {
-                        point: Point::new(x, y),
+                        point: point(x, y),
                         mods: map_mods(mods),
                         button: MouseButton::Left,
                         count,
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn himark_bridge_event(
                 app.dispatch_bridge(
                     id,
                     Event::MouseDown {
-                        point: Point::new(x, y),
+                        point: point(x, y),
                         mods: map_mods(mods),
                         button: MouseButton::Right,
                         count: 1,
@@ -420,7 +420,7 @@ pub unsafe extern "C" fn himark_bridge_event(
             app.dispatch_bridge(
                 id,
                 Event::MouseDrag {
-                    point: Point::new(x, y),
+                    point: point(x, y),
                     mods: map_mods(mods),
                 },
                 None,
@@ -431,15 +431,8 @@ pub unsafe extern "C" fn himark_bridge_event(
         OwnedEvent::MouseUp { x, y } => {
             let flushed = app.flush_scroll(id);
             changed(
-                app.dispatch_bridge(
-                    id,
-                    Event::MouseUp {
-                        point: Point::new(x, y),
-                    },
-                    None,
-                    0.0,
-                )
-                .needs_redraw
+                app.dispatch_bridge(id, Event::MouseUp { point: point(x, y) }, None, 0.0)
+                    .needs_redraw
                     || flushed,
             )
         }
@@ -447,7 +440,7 @@ pub unsafe extern "C" fn himark_bridge_event(
             let outcome = app.dispatch_bridge(
                 id,
                 Event::MouseMove {
-                    point: Point::new(x, y),
+                    point: point(x, y),
                     mods: map_mods(mods),
                 },
                 None,
@@ -466,7 +459,7 @@ pub unsafe extern "C" fn himark_bridge_event(
             let outcome = app.dispatch_bridge(
                 id,
                 Event::MouseMove {
-                    point: Point::new(x, y),
+                    point: point(x, y),
                     mods: map_mods(mods),
                 },
                 None,
@@ -485,10 +478,10 @@ pub unsafe extern "C" fn himark_bridge_event(
             phase,
         } => changed(app.scroll_phased_at_time(
             id,
-            x,
-            y,
-            delta_x,
-            delta_y,
+            Pt(x),
+            Pt(y),
+            Pt(delta_x),
+            Pt(delta_y),
             crate::scroll_phase(phase),
             0.0,
         )),
@@ -530,6 +523,7 @@ pub(crate) fn bridge_draw(
     canvas: &Canvas<'_>,
     width: f32,
     height: f32,
+    scale: f32,
 ) -> bool {
     let id = ViewBridgeId::from_raw(bridge.raw);
     // A shell that draws without ticking (tests, direct renders)
@@ -540,13 +534,32 @@ pub(crate) fn bridge_draw(
             id,
             Event::Paint {
                 canvas,
+                grid: window_grid(scale),
                 focused: true,
             },
-            Some(gfx::Size::new(width, height)),
+            Some(gfx::Size::new(Pt(width), Pt(height))),
             0.0,
         )
         .needs_redraw
         || flushed
+}
+
+/// The C side speaks points as bare floats.
+fn point(x: f32, y: f32) -> Point {
+    Point::new(Pt(x), Pt(y))
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect::from_xywh(Pt(x), Pt(y), Pt(width), Pt(height))
+}
+
+/// The pixel grid of a surface whose corner is the paint's origin.
+#[cfg(feature = "metal-shell")]
+fn window_grid(scale: f32) -> gfx::Grid {
+    gfx::Grid {
+        density: gfx::Density(scale),
+        origin: Point::new(Pt::ZERO, Pt::ZERO),
+    }
 }
 
 // ─── the stage road ───
@@ -564,7 +577,7 @@ pub unsafe extern "C" fn himark_bridge_layout(
         return false;
     };
     let id = ViewBridgeId::from_raw(bridge.raw);
-    if !engine.layout(id, Size::new(width, height)) {
+    if !engine.layout(id, Size::new(Pt(width), Pt(height))) {
         refuse("bridge", bridge.raw);
         return false;
     }
@@ -588,10 +601,10 @@ pub unsafe extern "C" fn himark_layout_size(
         return false;
     };
     if !out_width.is_null() {
-        *out_width = size.width;
+        *out_width = size.width.0;
     }
     if !out_height.is_null() {
-        *out_height = size.height;
+        *out_height = size.height.0;
     }
     true
 }
@@ -613,7 +626,7 @@ pub unsafe extern "C" fn himark_layout_realize(
     };
     if !engine.realize(
         ViewBridgeId::from_raw(bridge.raw),
-        Rect::from_xywh(x, y, width, height),
+        rect(x, y, width, height),
     ) {
         refuse("layout (realize)", bridge.raw);
         return false;
@@ -654,7 +667,7 @@ pub unsafe extern "C" fn himark_frame_event(
             return false;
         }
     };
-    let viewport = Rect::from_xywh(x, y, width, height);
+    let viewport = rect(x, y, width, height);
     let result = {
         let Some(stage) = engine.realized_frame(ViewBridgeId::from_raw(bridge.raw)) else {
             refuse("frame", bridge.raw);
@@ -662,26 +675,26 @@ pub unsafe extern "C" fn himark_frame_event(
         };
         let event = match &owned {
             OwnedEvent::MouseDown { x, y, mods, count } => Event::MouseDown {
-                point: Point::new(*x, *y),
+                point: point(*x, *y),
                 button: MouseButton::Left,
                 mods: map_mods(*mods),
                 count: (*count).min(3) as u8,
             },
             OwnedEvent::SecondaryDown { x, y, mods } => Event::MouseDown {
-                point: Point::new(*x, *y),
+                point: point(*x, *y),
                 button: MouseButton::Right,
                 mods: map_mods(*mods),
                 count: 1,
             },
             OwnedEvent::MouseDrag { x, y, mods } => Event::MouseDrag {
-                point: Point::new(*x, *y),
+                point: point(*x, *y),
                 mods: map_mods(*mods),
             },
             OwnedEvent::MouseUp { x, y } => Event::MouseUp {
-                point: Point::new(*x, *y),
+                point: point(*x, *y),
             },
             OwnedEvent::MouseMove { x, y, mods } => Event::MouseMove {
-                point: Point::new(*x, *y),
+                point: point(*x, *y),
                 mods: map_mods(*mods),
             },
             OwnedEvent::MouseLeft | OwnedEvent::ModifiersChanged { .. } => Event::window_left(),
@@ -728,7 +741,7 @@ pub unsafe extern "C" fn himark_frame_event(
 /// scrolling after the descrollering (a completion popup's list, a
 /// horizontal pan in unwrapped code) consume it and `true` comes
 /// back; `false` hands the wheel to the host's scroller, which owns
-/// the vertical physics. Point and viewport in engine pixels,
+/// the vertical physics. Point and viewport in points,
 /// content coordinates; `phase` as in `himark_event_scroll`.
 #[no_mangle]
 pub unsafe extern "C" fn himark_frame_offer_scroll(
@@ -749,12 +762,12 @@ pub unsafe extern "C" fn himark_frame_offer_scroll(
     };
     engine.offer_scroll(
         ViewBridgeId::from_raw(bridge.raw),
-        x,
-        y,
-        delta_x,
-        delta_y,
+        Pt(x),
+        Pt(y),
+        Pt(delta_x),
+        Pt(delta_y),
         crate::scroll_phase(phase),
-        Rect::from_xywh(view_x, view_y, view_width, view_height),
+        rect(view_x, view_y, view_width, view_height),
     )
 }
 
@@ -784,16 +797,16 @@ pub unsafe extern "C" fn himark_take_reveal(
         *out_bridge = id.raw();
     }
     if !out_x.is_null() {
-        *out_x = reveal.rect.x();
+        *out_x = reveal.rect.x().0;
     }
     if !out_y.is_null() {
-        *out_y = reveal.rect.y();
+        *out_y = reveal.rect.y().0;
     }
     if !out_width.is_null() {
-        *out_width = reveal.rect.width();
+        *out_width = reveal.rect.width().0;
     }
     if !out_height.is_null() {
-        *out_height = reveal.rect.height();
+        *out_height = reveal.rect.height().0;
     }
     if !out_placement.is_null() {
         *out_placement = match reveal.placement {
@@ -814,8 +827,10 @@ pub(crate) fn frame_paint(
     y: f32,
     width: f32,
     height: f32,
+    scale: f32,
 ) -> bool {
-    let viewport = Rect::from_xywh(x, y, width, height);
+    let viewport = rect(x, y, width, height);
+    let slice = window_grid(scale);
     let result = {
         let Some(stage) = engine.realized_frame(ViewBridgeId::from_raw(bridge.raw)) else {
             refuse("frame", bridge.raw);
@@ -830,10 +845,11 @@ pub(crate) fn frame_paint(
         // coordinates land at its origin — the widget paints at
         // its layout position, the viewport names the band.
         canvas.save();
-        canvas.translate(-x, -y);
+        canvas.translate(slice.x(-viewport.left), slice.y(-viewport.top));
         let result = stage.handle(
             &Event::Paint {
                 canvas,
+                grid: slice.translated(-viewport.left, -viewport.top),
                 focused: true,
             },
             viewport,
@@ -845,7 +861,7 @@ pub(crate) fn frame_paint(
         if std::env::var_os("HIMARK_PAINT_SPLASH").is_some() {
             let mut paint = gfx::Paint::default();
             paint.set_color(gfx::Color::from_rgb(255, 0, 255));
-            canvas.draw_rect(Rect::from_xywh(4.0, 4.0, 40.0, 40.0), &paint);
+            canvas.draw_rect(slice.rect(rect(2.0, 2.0, 20.0, 20.0)), &paint);
         }
         result
     };
@@ -1060,16 +1076,16 @@ pub unsafe extern "C" fn himark_bridge_overlay_anchor(
         return false;
     };
     if !out_x.is_null() {
-        *out_x = anchor.left;
+        *out_x = anchor.left.0;
     }
     if !out_y.is_null() {
-        *out_y = anchor.top;
+        *out_y = anchor.top.0;
     }
     if !out_width.is_null() {
-        *out_width = anchor.width();
+        *out_width = anchor.width().0;
     }
     if !out_height.is_null() {
-        *out_height = anchor.height();
+        *out_height = anchor.height().0;
     }
     true
 }
@@ -1146,16 +1162,16 @@ pub unsafe extern "C" fn himark_overlay_content_rect(
         return false;
     };
     if !out_x.is_null() {
-        *out_x = rect.left;
+        *out_x = rect.left.0;
     }
     if !out_y.is_null() {
-        *out_y = rect.top;
+        *out_y = rect.top.0;
     }
     if !out_width.is_null() {
-        *out_width = rect.width();
+        *out_width = rect.width().0;
     }
     if !out_height.is_null() {
-        *out_height = rect.height();
+        *out_height = rect.height().0;
     }
     true
 }

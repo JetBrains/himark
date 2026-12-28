@@ -10,7 +10,7 @@
 //! Panels come and go; the band stays. There are no icons: a
 //! registered button is a WORD (docs/ui/toolbar.md, docs/Design.md).
 
-use gfx::{Canvas, Rect, Size};
+use gfx::{Canvas, Pt, Rect, Size};
 use imba::{arena::Arena, constraints::Constraints, store::Store, ui::UiCtx, Thunk};
 
 use crate::columns::Columns;
@@ -42,7 +42,7 @@ pub struct ToolbarButton {
     pub side: ToolbarSide,
 
     /// A glyph for shells that still draw icons (none of ours).
-    pub glyph: std::sync::Arc<dyn Fn(&Canvas<'_>, Rect, gfx::Color) + Send + Sync>,
+    pub glyph: std::sync::Arc<dyn Fn(&Canvas<'_>, gfx::Grid, Rect, gfx::Color) + Send + Sync>,
 }
 
 #[derive(Clone, Default)]
@@ -108,12 +108,12 @@ impl std::fmt::Display for ToolbarCommand {
 /// semaphore (the clearance the shell wrote) and never short of the
 /// chrome's own lead inset — or, on a host with a bare leading edge,
 /// its trailing inset.
-pub(crate) fn leading_inset(store: &Store, ui: &UiCtx) -> f32 {
+pub(crate) fn leading_inset(store: &Store, ui: &UiCtx) -> Pt {
     let chrome = ::editor::env::Themes::of(store).part(::hikit::chrome::ToolbarChrome::KEY);
     let clearance = ui
         .get::<crate::toolbar::ChromeClearance>()
         .map(|clearance| clearance.0)
-        .unwrap_or(0.0);
+        .unwrap_or(Pt(0.0));
     let inset = match ui.get::<::hikit::chrome::BareLeadingEdge>() {
         Some(_) => chrome.trailing_inset,
         None => chrome.lead_inset,
@@ -125,12 +125,12 @@ pub(crate) fn leading_inset(store: &Store, ui: &UiCtx) -> f32 {
 /// right edge: past the host's window buttons (the trailing
 /// clearance the shell wrote) and never short of the chrome's own
 /// trailing inset.
-pub(crate) fn trailing_inset(store: &Store, ui: &UiCtx) -> f32 {
+pub(crate) fn trailing_inset(store: &Store, ui: &UiCtx) -> Pt {
     let chrome = ::editor::env::Themes::of(store).part(::hikit::chrome::ToolbarChrome::KEY);
     let clearance = ui
         .get::<::hikit::chrome::ChromeTrailingClearance>()
         .map(|clearance| clearance.get())
-        .unwrap_or(0.0);
+        .unwrap_or(Pt(0.0));
     chrome.trailing_inset.max(clearance)
 }
 
@@ -145,25 +145,25 @@ pub struct Toolbar {
 /// gap between, the trailing inset — what the section keeps when
 /// the column under it is gone.
 struct Natural {
-    lead: f32,
-    words: f32,
+    lead: Pt,
+    words: Pt,
     count: usize,
     /// The section's trailing inset — the chrome's, or past the
     /// host's window buttons for the rightmost section.
-    trailing: Option<f32>,
+    trailing: Option<Pt>,
 }
 
 impl Natural {
-    fn new(lead: f32) -> Self {
+    fn new(lead: Pt) -> Self {
         Self {
             lead,
-            words: 0.0,
+            words: Pt::ZERO,
             count: 0,
             trailing: None,
         }
     }
 
-    fn trailing(mut self, inset: f32) -> Self {
+    fn trailing(mut self, inset: Pt) -> Self {
         self.trailing = Some(inset);
         self
     }
@@ -175,7 +175,7 @@ impl Natural {
         self.count += 1;
     }
 
-    fn width(&self, chrome: &::hikit::chrome::ToolbarChrome) -> f32 {
+    fn width(&self, chrome: &::hikit::chrome::ToolbarChrome) -> Pt {
         self.lead
             + self.words
             + chrome.tab_gap * self.count.saturating_sub(1) as f32
@@ -212,7 +212,7 @@ impl Toolbar {
 
     /// The natural width of the chat section — the band keeps it
     /// while the chat column is gone.
-    pub fn chat_section_width(store: &Store, ui: &UiCtx) -> f32 {
+    pub fn chat_section_width(store: &Store, ui: &UiCtx) -> Pt {
         let chrome = ::editor::env::Themes::of(store).part(::hikit::chrome::ToolbarChrome::KEY);
         let styles = hikit::header::HeaderStyles::of(store, ui);
         let buttons = ToolbarButtons::of(store);
@@ -225,7 +225,7 @@ impl Toolbar {
 
     /// The natural width of the side column's section — the band
     /// keeps it while the dock is closed.
-    pub fn side_section_width(store: &Store, ui: &UiCtx) -> f32 {
+    pub fn side_section_width(store: &Store, ui: &UiCtx) -> Pt {
         let theme = ::editor::env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ToolbarChrome::KEY);
         let styles = hikit::header::HeaderStyles::of(store, ui);
@@ -278,10 +278,10 @@ impl Toolbar {
         let drawer = crate::registry::Registry::of(store)
             .and_then(|registry| registry.drawer_button.as_ref())
             .map(|button| (button.label, button.command));
-        let band = Size::new(columns.size.width.max(1.0), columns.band.max(1.0));
-        let divider = window.divider_width.max(1.0);
+        let band = Size::new(columns.size.width.max(Pt(0.5)), columns.band.max(Pt(0.5)));
+        let divider = window.divider_width.max(Pt(0.5));
         let rule = window.divider.0;
-        let tight = |width: f32| Constraints::tight(Size::new(width.max(1.0), band.height));
+        let tight = |width: Pt| Constraints::tight(Size::new(width.max(Pt(0.5)), band.height));
         let word = |command: &'static str| move || ToolbarCommand::Word(command);
 
         // The chat section: Sessions (the drawer over the chat
@@ -320,7 +320,7 @@ impl Toolbar {
         // the title rank.
         let owner = workbench
             .dock()
-            .filter(|dock| dock.target_width() > 0.0)
+            .filter(|dock| dock.target_width() > Pt::ZERO)
             .map(|dock| dock.owner());
         // The link's mark stands centered in the trailing inset. A
         // host with window buttons on this side has them in that
@@ -328,7 +328,7 @@ impl Toolbar {
         let cleared = trailing_inset(store, ui);
         let mark_room = match link {
             Some(_) if cleared > chrome.trailing_inset => chrome.trailing_inset,
-            _ => 0.0,
+            _ => Pt(0.0),
         };
         let trailing = cleared + mark_room;
         let mut natural = Natural::new(window.side_text_edge).trailing(trailing);
@@ -351,8 +351,12 @@ impl Toolbar {
         let main_width = side_left - main_left;
 
         let mut surface = imba::container::container(arena, band);
-        surface.place_boxed(0.0, 0.0, chat_section.layout(arena, tight(chat_right)));
-        if main_width >= 1.0 {
+        surface.place_boxed(
+            Pt(0.0),
+            Pt(0.0),
+            chat_section.layout(arena, tight(chat_right)),
+        );
+        if main_width >= Pt(0.5) {
             let mut main_section = Header::new(arena, store, ui, window.code_text_edge);
             if !workbench.root.is_vacant() {
                 let (title, subtitle) = crate::workbench::tree_header_words(workbench, store);
@@ -372,13 +376,13 @@ impl Toolbar {
             }
             surface.place_boxed(
                 main_left,
-                0.0,
+                Pt(0.0),
                 main_section.layout(arena, tight(main_width)),
             );
         }
         surface.place_boxed(
             side_left,
-            0.0,
+            Pt(0.0),
             side_section.layout(arena, tight(side_width)),
         );
         if let Some(link) = link {
@@ -395,12 +399,12 @@ impl Toolbar {
             );
         }
         // The rules between sections stand where the body's
-        // splitters do: inside the chat column's last pixels, on the
+        // splitters do: inside the chat column's last half point, on the
         // dock's first.
         for x in [chat_right - divider, side_left] {
             surface.place_boxed(
                 x,
-                0.0,
+                Pt(0.0),
                 hikit::ui::rule_v::<ToolbarCommand>(rule, band.height)
                     .layout(arena, Constraints::tight(Size::new(divider, band.height))),
             );
@@ -417,7 +421,7 @@ pub fn composer_button() -> crate::toolbar::ToolbarButton {
         label: "Chat",
         order: 0.0,
         side: crate::toolbar::ToolbarSide::Well,
-        glyph: std::sync::Arc::new(|_canvas, _rect, _color| {}),
+        glyph: std::sync::Arc::new(|_canvas, _grid, _rect, _color| {}),
     }
 }
 

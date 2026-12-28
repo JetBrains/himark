@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
@@ -21,17 +21,17 @@ use hikit::modal::ModalView;
 /// TEST SUPPORT: the side width the tests lay against — the theme's
 /// `window.side_width`; production reads the theme.
 #[doc(hidden)]
-pub const DOCK_WIDTH: f32 = 720.0;
+pub const DOCK_WIDTH: Pt = Pt(360.0);
 
 /// TEST SUPPORT: no production caller outside this crate.
 #[doc(hidden)]
-pub const DOCK_MIN_WIDTH: f32 = 240.0;
+pub const DOCK_MIN_WIDTH: Pt = Pt(120.0);
 
 pub(crate) const DOCK_MAX_RATIO: f32 = 0.6;
 
 pub(crate) const SLIDE_MS: f64 = 160.0;
 
-pub(crate) const HANDLE_REACH: f32 = 4.0;
+pub(crate) const HANDLE_REACH: Pt = Pt(2.0);
 
 #[derive(Clone)]
 pub enum DockCommand {
@@ -39,7 +39,7 @@ pub enum DockCommand {
 
     BeginResize,
 
-    Resize(f32),
+    Resize(Pt),
 
     EndResize,
 
@@ -63,9 +63,9 @@ pub(crate) struct Dock {
 
     owner: &'static str,
 
-    width: f32,
+    width: Pt,
 
-    reveal: Animation<f32>,
+    reveal: Animation<Pt>,
 
     closing: bool,
 
@@ -90,9 +90,9 @@ impl Clone for Dock {
 }
 
 impl Dock {
-    pub fn new(content: Box<dyn ModalView>, owner: &'static str, width: f32) -> Self {
+    pub fn new(content: Box<dyn ModalView>, owner: &'static str, width: Pt) -> Self {
         let mut reveal = Animation::done(
-            0.0,
+            Pt::ZERO,
             Motion::Ease {
                 duration_ms: SLIDE_MS,
                 easing: Easing::EaseOut,
@@ -135,21 +135,21 @@ impl Dock {
         std::mem::replace(&mut self.content, content)
     }
 
-    /// How much of the column stands revealed, in WHOLE pixels —
+    /// How much of the column stands revealed, in WHOLE points —
     /// the band's rule, the body's rule and the focus edge all land
     /// on the same one.
-    pub(crate) fn revealed(&self) -> f32 {
+    pub(crate) fn revealed(&self) -> Pt {
         self.reveal.value().round()
     }
 
-    pub(crate) fn target_width(&self) -> f32 {
+    pub(crate) fn target_width(&self) -> Pt {
         match self.closing {
-            true => 0.0,
+            true => Pt::ZERO,
             false => self.width,
         }
     }
 
-    pub(crate) fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> Pt {
         self.width
     }
 
@@ -159,7 +159,7 @@ impl Dock {
         }
         self.closing = true;
         self.resizing = false;
-        self.reveal.set(0.0);
+        self.reveal.set(Pt::ZERO);
     }
 
     pub(crate) fn settle(&mut self) {
@@ -262,7 +262,7 @@ impl<'a> DockLayout<'a> {
 
         let theme = ::editor::env::Themes::of(store);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
-        let body_width = this.width.max(1.0);
+        let body_width = this.width.max(Pt(0.5));
 
         let content = this
             .content
@@ -276,7 +276,7 @@ impl<'a> DockLayout<'a> {
             .shield();
         surface.place_boxed(
             edge,
-            0.0,
+            Pt(0.0),
             body.layout(
                 arena,
                 Constraints::tight(Size::new(body_width, size.height)),
@@ -286,9 +286,9 @@ impl<'a> DockLayout<'a> {
         // split tree's mirror of the chat divider.
         surface.place_boxed(
             edge,
-            0.0,
+            Pt(0.0),
             hikit::ui::rule_v::<DockCommand>(ink.rule.0, size.height)
-                .layout(arena, Constraints::tight(Size::new(1.0, size.height))),
+                .layout(arena, Constraints::tight(Size::new(Pt(0.5), size.height))),
         );
 
         let animating = this.reveal.running();
@@ -311,15 +311,19 @@ impl<'a> DockLayout<'a> {
                 _ => EventResult::Ignored,
             },
         );
-        surface.place(edge - HANDLE_REACH, 0.0, handle);
+        surface.place(edge - HANDLE_REACH, Pt(0.0), handle);
 
         if animating {
             let clock =
-                leaf::<DockCommand>(1.0, 1.0).event(move |_arena, event, _size| match event {
-                    Event::AnimationClock { now } => EventResult::command(DockCommand::Tick(*now)),
-                    _ => EventResult::Ignored,
-                });
-            surface.place(0.0, 0.0, clock);
+                leaf::<DockCommand>(Pt(0.5), Pt(0.5)).event(
+                    move |_arena, event, _size| match event {
+                        Event::AnimationClock { now } => {
+                            EventResult::command(DockCommand::Tick(*now))
+                        }
+                        _ => EventResult::Ignored,
+                    },
+                );
+            surface.place(Pt(0.0), Pt(0.0), clock);
         }
         surface
     }

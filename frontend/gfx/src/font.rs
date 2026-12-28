@@ -13,6 +13,8 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::{Density, Length, Pt, Px};
+
 use skrifa::raw::TableProvider as _;
 use skrifa::MetadataProvider as _;
 
@@ -236,10 +238,10 @@ impl Typeface {
 /// Line metrics in skia's convention: ascent NEGATIVE above the
 /// baseline, descent positive below.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FontMetrics {
-    pub ascent: f32,
-    pub descent: f32,
-    pub leading: f32,
+pub struct FontMetrics<U = Pt> {
+    pub ascent: U,
+    pub descent: U,
+    pub leading: U,
 }
 
 /// How glyph edges rasterize — kept for call-site compatibility;
@@ -252,17 +254,20 @@ pub enum Edging {
     SubpixelAntiAlias,
 }
 
+/// A face at a size. A layout names and measures its fonts in
+/// points; the canvas draws with a font in pixels, which
+/// `Font::<Pt>::px` answers for one monitor.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Font {
+pub struct Font<U = Pt> {
     typeface: Typeface,
-    size: f32,
+    size: U,
     embolden: bool,
     subpixel: bool,
     edging: Edging,
 }
 
-impl Font {
-    pub fn new(typeface: Typeface, size: f32) -> Self {
+impl<U: Copy> Font<U> {
+    pub fn new(typeface: Typeface, size: U) -> Self {
         Self {
             typeface,
             size,
@@ -272,7 +277,7 @@ impl Font {
         }
     }
 
-    pub fn from_typeface(typeface: Typeface, size: f32) -> Self {
+    pub fn from_typeface(typeface: Typeface, size: U) -> Self {
         Self::new(typeface, size)
     }
 
@@ -280,11 +285,11 @@ impl Font {
         &self.typeface
     }
 
-    pub fn size(&self) -> f32 {
+    pub fn size(&self) -> U {
         self.size
     }
 
-    pub fn set_size(&mut self, size: f32) -> &mut Self {
+    pub fn set_size(&mut self, size: U) -> &mut Self {
         self.size = size;
         self
     }
@@ -308,17 +313,49 @@ impl Font {
         self
     }
 
+    /// How many of `text`'s chars the face has no glyph for — the
+    /// notdef count `measure_str` alone hides.
+    pub fn missing_glyphs(&self, text: &str) -> usize {
+        let data = self.typeface.data();
+        let bytes = (*data).as_ref();
+        let Some(font) = self.typeface.skrifa(bytes) else {
+            return text.chars().count();
+        };
+        let charmap = font.charmap();
+        text.chars().filter(|ch| charmap.map(*ch).is_none()).count()
+    }
+}
+
+impl Font<Pt> {
+    /// This font on a monitor of `density`, at a whole pixel size.
+    pub fn px(&self, density: Density) -> Font<Px> {
+        Font {
+            typeface: self.typeface.clone(),
+            size: self.size.px(density),
+            embolden: self.embolden,
+            subpixel: self.subpixel,
+            edging: self.edging,
+        }
+    }
+}
+
+impl<U: Length> Font<U> {
+    /// The size as a plain number, for the font tables.
+    fn size_number(&self) -> f32 {
+        self.size / U::ONE
+    }
+
     /// Line metrics at this size — skia's sign convention kept:
     /// ascent NEGATIVE above the baseline, descent positive below.
     /// Answers `(recommended line spacing, metrics)` as skia did.
-    pub fn metrics(&self) -> (f32, FontMetrics) {
+    pub fn metrics(&self) -> (U, FontMetrics<U>) {
         let data = self.typeface.data();
         let bytes: &[u8] = (*data).as_ref();
         let Some(font) = self.typeface.skrifa(bytes) else {
             let fallback = FontMetrics {
                 ascent: -self.size * 0.8,
                 descent: self.size * 0.2,
-                leading: 0.0,
+                leading: U::ZERO,
             };
             return (self.size, fallback);
         };
@@ -328,12 +365,15 @@ impl Font {
                 .iter()
                 .map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_be_bytes()), *value)),
         );
-        let metrics =
-            skrifa::metrics::Metrics::new(&font, skrifa::instance::Size::new(self.size), &location);
+        let metrics = skrifa::metrics::Metrics::new(
+            &font,
+            skrifa::instance::Size::new(self.size_number()),
+            &location,
+        );
         let out = FontMetrics {
-            ascent: -metrics.ascent.abs(),
-            descent: metrics.descent.abs(),
-            leading: metrics.leading,
+            ascent: U::ONE * -metrics.ascent.abs(),
+            descent: U::ONE * metrics.descent.abs(),
+            leading: U::ONE * metrics.leading,
         };
         (out.descent - out.ascent + out.leading, out)
     }
@@ -341,11 +381,11 @@ impl Font {
     /// The unshaped advance of `text` — cmap and advances, exactly
     /// what skia's `measureText` summed. Missing glyphs advance by
     /// notdef's width, as skia did.
-    pub fn measure_str(&self, text: &str) -> f32 {
+    pub fn measure_str(&self, text: &str) -> U {
         let data = self.typeface.data();
         let bytes = (*data).as_ref();
         let Some(font) = self.typeface.skrifa(bytes) else {
-            return 0.0;
+            return U::ZERO;
         };
         let location = font.axes().location(
             self.typeface
@@ -353,18 +393,21 @@ impl Font {
                 .iter()
                 .map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_be_bytes()), *value)),
         );
-        let metrics = font.glyph_metrics(skrifa::instance::Size::new(self.size), &location);
+        let metrics =
+            font.glyph_metrics(skrifa::instance::Size::new(self.size_number()), &location);
         let charmap = font.charmap();
-        text.chars()
-            .map(|ch| {
-                let glyph = charmap.map(ch).unwrap_or_default();
-                metrics.advance_width(glyph).unwrap_or(0.0)
-            })
-            .sum()
+        U::ONE
+            * text
+                .chars()
+                .map(|ch| {
+                    let glyph = charmap.map(ch).unwrap_or_default();
+                    metrics.advance_width(glyph).unwrap_or(0.0)
+                })
+                .sum::<f32>()
     }
 
     /// Advances of glyph IDS at this font's size and coords — the
-    /// parity meter the shaping tests read.
+    /// parity meter the shaping tests read. Plain numbers, in the font's unit.
     pub fn glyph_widths(&self, glyphs: &[u16]) -> Vec<f32> {
         let data = self.typeface.data();
         let bytes: &[u8] = (*data).as_ref();
@@ -377,7 +420,8 @@ impl Font {
                 .iter()
                 .map(|(tag, value)| (skrifa::Tag::from_be_bytes(tag.to_be_bytes()), *value)),
         );
-        let metrics = font.glyph_metrics(skrifa::instance::Size::new(self.size), &location);
+        let metrics =
+            font.glyph_metrics(skrifa::instance::Size::new(self.size_number()), &location);
         glyphs
             .iter()
             .map(|glyph| {
@@ -386,18 +430,6 @@ impl Font {
                     .unwrap_or(0.0)
             })
             .collect()
-    }
-
-    /// How many of `text`'s chars the face has no glyph for — the
-    /// notdef count `measure_str` alone hides.
-    pub fn missing_glyphs(&self, text: &str) -> usize {
-        let data = self.typeface.data();
-        let bytes = (*data).as_ref();
-        let Some(font) = self.typeface.skrifa(bytes) else {
-            return text.chars().count();
-        };
-        let charmap = font.charmap();
-        text.chars().filter(|ch| charmap.map(*ch).is_none()).count()
     }
 }
 

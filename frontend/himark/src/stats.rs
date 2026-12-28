@@ -109,6 +109,7 @@ impl Stats {
     pub fn paint(
         &self,
         canvas: &Canvas<'_>,
+        grid: gfx::Grid,
         rect: Rect,
         chrome: &crate::stats_chrome::StatsChrome,
     ) {
@@ -132,9 +133,14 @@ impl Stats {
         paint.set_color(chrome.background.0);
         let left = rect.right - chrome.right_margin - chrome.width;
         canvas.draw_round_rect(
-            Rect::from_xywh(left, chrome.top, chrome.width, chrome.height),
-            chrome.radius,
-            chrome.radius,
+            grid.rect(Rect::from_xywh(
+                left,
+                chrome.top,
+                chrome.width,
+                chrome.height,
+            )),
+            grid.length(chrome.radius),
+            grid.length(chrome.radius),
             &paint,
         );
 
@@ -142,20 +148,26 @@ impl Stats {
         let baseline = chrome.top + chrome.first_baseline;
         canvas.draw_str(
             &fps,
-            (left + chrome.pad_x, baseline).into(),
-            &self.font,
+            grid.point(gfx::Point::new(left + chrome.pad_x, baseline)),
+            &self.font.px(grid.density),
             &paint,
         );
         canvas.draw_str(
             &latency,
-            (left + chrome.pad_x, baseline + chrome.line_height).into(),
-            &self.font,
+            grid.point(gfx::Point::new(
+                left + chrome.pad_x,
+                baseline + chrome.line_height,
+            )),
+            &self.font.px(grid.density),
             &paint,
         );
         canvas.draw_str(
             &render,
-            (left + chrome.pad_x, baseline + chrome.line_height * 2.0).into(),
-            &self.font,
+            grid.point(gfx::Point::new(
+                left + chrome.pad_x,
+                baseline + chrome.line_height * 2.0,
+            )),
+            &self.font.px(grid.density),
             &paint,
         );
     }

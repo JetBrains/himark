@@ -74,12 +74,12 @@ impl WindowFrame {
         self.engine.with_app(|app| {
             app.ui_ctx()
                 .env(hikit::chrome::ChromeTrailingClearance::default)
-                .set(clearance)
+                .set(gfx::Pt(clearance))
         });
         self.bridge.update(cx, |_, cx| cx.notify());
     }
 
-    /// The middle of the toolbar words' capitals, in physical pixels
+    /// The middle of the toolbar words' capitals, in points
     /// from the band's top — the line the eye reads the band on,
     /// which sits below the band's own middle.
     #[cfg(target_os = "macos")]
@@ -87,7 +87,7 @@ impl WindowFrame {
         self.engine.with_app(|app| {
             let chrome =
                 editor::env::Themes::of(app.store()).part(hikit::chrome::ToolbarChrome::KEY);
-            chrome.title_baseline - chrome.title_size * CAP_HEIGHT / 2.0
+            (chrome.title_baseline - chrome.title_size * (CAP_HEIGHT / 2.0)).0
         })
     }
 
@@ -104,8 +104,8 @@ impl WindowFrame {
         let inset = line - TRAFFIC_LIGHT_HEIGHT / 2.0;
         window.set_traffic_light_position(point(px(inset), px(inset)));
         // The toolbar leads past the buttons: the host's geometry,
-        // in the engine's physical pixels.
-        let clearance = (inset + TRAFFIC_LIGHTS_WIDTH + TRAFFIC_LIGHTS_GAP) * window.scale_factor();
+        // in points, as the engine's.
+        let clearance = inset + TRAFFIC_LIGHTS_WIDTH + TRAFFIC_LIGHTS_GAP;
         self.engine
             .with_app(|app| app.set_chrome_clearance(clearance));
     }
@@ -113,7 +113,7 @@ impl WindowFrame {
     /// The press reached here, so the engine missed it (the bridge
     /// view stops the ones it takes).
     fn missed_press(&mut self, event: &MouseDownEvent, window: &mut Window) {
-        let y = f32::from(event.position.y) * window.scale_factor();
+        let y = f32::from(event.position.y);
         if y > self.toolbar_height() {
             return;
         }
@@ -127,16 +127,15 @@ impl WindowFrame {
 
 impl Render for WindowFrame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
         let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
         let controls = window.window_controls();
         let clearance = match client_decorated {
-            true => window_buttons::clearance(controls) * scale,
+            true => window_buttons::clearance(controls),
             false => 0.0,
         };
         self.clear(clearance, cx);
         #[cfg(target_os = "macos")]
-        self.place_traffic_lights(self.words_line() / scale, window);
+        self.place_traffic_lights(self.words_line(), window);
 
         div()
             .size_full()
@@ -149,7 +148,7 @@ impl Render for WindowFrame {
             )
             .child(self.bridge.clone())
             .when(client_decorated, |frame| {
-                frame.child(window_buttons::row(controls, self.toolbar_height() / scale))
+                frame.child(window_buttons::row(controls, self.toolbar_height()))
             })
     }
 }

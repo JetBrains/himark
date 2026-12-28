@@ -6,14 +6,15 @@
 //! diagnostics channel; a document opened under the session's folder
 //! gets dressed with the snapshot's squiggles at the batch tail.
 
+#[allow(unused_imports)]
+#[allow(unused_imports)]
+use gfx::Pt;
 use himark_plugins::EngineAgents as _;
 #[allow(unused_imports)]
 use himark_plugins::HimarkEngineExt as _;
 use workbench_shell::app::WorkbenchShell as _;
 #[allow(unused_imports)]
 use workbench_shell::app_ext::AppExt as _;
-#[allow(unused_imports)]
-#[allow(unused_imports)]
 use workbench_shell::capi::WindowEngine;
 #[allow(unused_imports)]
 use workbench_shell::test_support::TestSupport as _;
@@ -385,7 +386,13 @@ fn settle_until(
             started.elapsed() < std::time::Duration::from_secs(10),
             "never settled: {what}"
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(engine);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -490,7 +497,13 @@ fn the_session_open_road_dials_diagnostics_and_squiggles_the_document() {
     let started = std::time::Instant::now();
     let mut painted = 0;
     while started.elapsed() < std::time::Duration::from_secs(10) {
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         painted = squiggle_pixels(&mut surface);
         if painted > 10 {
@@ -650,7 +663,13 @@ fn live_host_squiggles_the_opened_file() {
             started.elapsed() < std::time::Duration::from_secs(30),
             "session never came up"
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -663,7 +682,13 @@ fn live_host_squiggles_the_opened_file() {
     let started = std::time::Instant::now();
     let mut last = None;
     while started.elapsed() < std::time::Duration::from_secs(20) {
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         std::thread::sleep(std::time::Duration::from_millis(5));
         let now = live_squiggles(&engine, window, &path);
@@ -689,14 +714,26 @@ fn live_host_squiggles_the_opened_file() {
         let started = std::time::Instant::now();
         assert!(engine.perform_command_at(Some(window), "theme.toggle"));
         let performed = started.elapsed();
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         let drawn = started.elapsed();
         // The repairs the toggle owes: drain the worker until quiet.
         let mut rounds = 0;
         loop {
             engine.worker().run_pending();
             let landed = engine.drain();
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             rounds += 1;
             if !landed && engine.queued_landings() == 0 && rounds > 3 {
                 break;
@@ -803,9 +840,21 @@ fn semantic_tokens_and_inlay_hints_dress_the_open_document() {
     // layer and a frame after clearing it differ.
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let frame = |engine: &mut HimarkEngine, surface: &mut gfx_raster::Surface| -> Vec<u8> {
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(engine);
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         surface.snapshot().encode_png().expect("png")
     };
     let with_hint = frame(&mut engine, &mut surface);
@@ -903,7 +952,13 @@ fn live_canvas_face_serves_completion_and_hover() {
             started.elapsed() < std::time::Duration::from_secs(30),
             "session never came up"
         );
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -955,7 +1010,13 @@ fn live_canvas_face_serves_completion_and_hover() {
     };
     let started = std::time::Instant::now();
     loop {
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         let built = canvas(&engine)
             .map(|view| view.probe_rows(engine.store()))
@@ -986,7 +1047,13 @@ fn live_canvas_face_serves_completion_and_hover() {
     for tick in 0..60 {
         let _ = engine.animation_tick(tick as f64 * 16.0);
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
     }
     eprintln!(
         "[live] scroll top {} reveal pending {:?}",
@@ -1026,10 +1093,16 @@ fn live_canvas_face_serves_completion_and_hover() {
     // caret (the trigger declines markdown by design).
     let mut face = None;
     for step in 10..19 {
-        let y = step as f32 * 40.0;
-        let _ = engine.mouse_down(window, 700.0, y, 0, 1);
-        let _ = engine.mouse_up(window, 700.0, y);
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let y = Pt(step as f32 * 20.0);
+        let _ = engine.mouse_down(window, Pt(350.0), y, 0, 1);
+        let _ = engine.mouse_up(window, Pt(350.0), y);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         settle(&mut engine);
         let ids = roster(&engine);
         eprintln!("[live] click y={y}: roster {ids:?}");
@@ -1097,7 +1170,13 @@ fn live_canvas_face_serves_completion_and_hover() {
         && started.elapsed() < std::time::Duration::from_secs(20)
     {
         settle(&mut engine);
-        let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+        let _ = engine.draw(
+            window,
+            &surface.canvas(),
+            Pt(550.0),
+            Pt(400.0),
+            gfx::Density(2.0),
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     shot(&mut surface, "completion");
@@ -1136,8 +1215,8 @@ fn live_canvas_face_serves_completion_and_hover() {
     // to say (a keyword or a comment word may not): each rest is
     // ticked until the card opens or the answer's time is up.
     let mut opened = false;
-    'words: for x in (120..=960).step_by(60) {
-        let _ = engine.mouse_move(window, x as f32, y, 0);
+    'words: for x in (60..=480).step_by(30) {
+        let _ = engine.mouse_move(window, Pt(x as f32), y, 0);
         if !hover(&engine).is_some_and(|(armed, _)| armed) {
             continue;
         }
@@ -1147,7 +1226,13 @@ fn live_canvas_face_serves_completion_and_hover() {
             tick += 1;
             let _ = engine.animation_tick(tick as f64 * 50.0);
             settle(&mut engine);
-            let _ = engine.draw(window, &surface.canvas(), 1100.0, 800.0, 1.0);
+            let _ = engine.draw(
+                window,
+                &surface.canvas(),
+                Pt(550.0),
+                Pt(400.0),
+                gfx::Density(2.0),
+            );
             if hover(&engine).is_some_and(|(_, open)| open) {
                 eprintln!("[live] hover card opened at x={x}");
                 opened = true;

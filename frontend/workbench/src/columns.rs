@@ -7,7 +7,7 @@
 //! this, so a splitter in the band and the one under it are the
 //! SAME x; the dock's slide and the chat's slide move both at once.
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 
 /// Which edge a drawer rolls in from: the LEFT one covers the chat
 /// column (Sessions), the RIGHT one the side column (Contents).
@@ -20,12 +20,12 @@ pub enum DrawerSide {
 /// A horizontal span: where a column starts and how wide it lays.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Span {
-    pub x: f32,
-    pub width: f32,
+    pub x: Pt,
+    pub width: Pt,
 }
 
 impl Span {
-    pub fn right(&self) -> f32 {
+    pub fn right(&self) -> Pt {
         self.x + self.width
     }
 }
@@ -41,21 +41,21 @@ pub enum ChatStance {
 
 /// The chat column: where it LAYS (its x runs negative mid-slide —
 /// the column rolls in from the window's left edge at its full
-/// width) and how many pixels of it stand revealed.
+/// width) and how many points of it stand revealed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ChatSpan {
     pub span: Span,
-    pub revealed: f32,
+    pub revealed: Pt,
     pub stance: ChatStance,
 }
 
 /// The side column: where it LAYS (its right edge runs past the
 /// window's mid-slide — the column rolls in from the right at its
-/// full width) and how many pixels of it stand revealed.
+/// full width) and how many points of it stand revealed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DockSpan {
     pub span: Span,
-    pub revealed: f32,
+    pub revealed: Pt,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -63,7 +63,7 @@ pub struct Columns {
     pub size: Size,
 
     /// The toolbar band's height: the body starts under it.
-    pub band: f32,
+    pub band: Pt,
 
     /// The chat column, while it has any width to show.
     pub chat: Option<ChatSpan>,
@@ -86,22 +86,22 @@ pub struct Columns {
 }
 
 impl Columns {
-    pub fn body_top(&self) -> f32 {
+    pub fn body_top(&self) -> Pt {
         self.band
     }
 
-    pub fn body_height(&self) -> f32 {
-        (self.size.height - self.band).max(1.0)
+    pub fn body_height(&self) -> Pt {
+        (self.size.height - self.band).max(Pt(0.5))
     }
 
-    /// The chat's revealed pixels from the left edge.
-    pub fn chat_revealed(&self) -> f32 {
-        self.chat.map_or(0.0, |chat| chat.revealed)
+    /// The chat's revealed points from the left edge.
+    pub fn chat_revealed(&self) -> Pt {
+        self.chat.map_or(Pt::ZERO, |chat| chat.revealed)
     }
 
-    /// The dock's revealed pixels from the right edge.
-    pub fn dock_revealed(&self) -> f32 {
-        self.dock.map_or(0.0, |dock| dock.revealed)
+    /// The dock's revealed points from the right edge.
+    pub fn dock_revealed(&self) -> Pt {
+        self.dock.map_or(Pt::ZERO, |dock| dock.revealed)
     }
 
     /// A drawer's span, by the edge it rolls in from.

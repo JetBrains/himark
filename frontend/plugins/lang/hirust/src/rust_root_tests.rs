@@ -51,7 +51,7 @@ fn a_rust_file_is_a_document_rooted_in_rust() {
     );
 
     let _editor = document.add_editor(
-        400.0,
+        gfx::Pt(400.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -107,7 +107,7 @@ fn typing_inside_a_function_keeps_distant_body_tokens() {
         &test_theme(),
     );
     let _editor = document.add_editor(
-        400.0,
+        gfx::Pt(400.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -171,7 +171,7 @@ fn typing_into_a_fenced_identifier_recolors_the_whole_token() {
     let source = "# T\n\n```rust\nfn main() {}\n```\n";
     let mut document = himarkdown::document_from_markdown(source, store, ui, &theme);
     let _editor = document.add_editor(
-        400.0,
+        gfx::Pt(400.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -348,11 +348,11 @@ fn declaration_names_carry_the_header_style() {
         styles
             .attributes(StyleId::DeclarationName)
             .font_size
-            .unwrap_or(0.0)
+            .unwrap_or(gfx::Pt::ZERO)
             > styles
                 .attributes(StyleId::SourceCode)
                 .font_size
-                .unwrap_or(f32::MAX),
+                .unwrap_or(gfx::Pt::MAX),
         "declaration names outsize the code base"
     );
 }
@@ -376,7 +376,7 @@ fn render_declaration_names_snapshot() {
         &test_theme(),
     );
     let editor = document.add_editor(
-        860.0,
+        gfx::Pt(430.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -385,18 +385,25 @@ fn render_declaration_names_snapshot() {
         &test_theme(),
         &mut imba::effect::Batch::new().effects(),
     );
-    let height = document.content_height(editor).ceil() as i32 + 40;
+    // The surface is in pixels, two to a point: the editor is laid
+    // 430 points wide and painted at density 2.
+    let content_height = document.content_height(editor).ceil();
+    let height = (content_height.0 * 2.0) as i32 + 40;
     let mut surface = gfx_raster::raster_tuple((900, height)).expect("surface");
     {
         use gfx::Painter as _;
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::from_rgb(0x10, 0x14, 0x1e));
-        canvas.translate(20.0, 20.0);
+        canvas.translate(gfx::Px(20.0), gfx::Px(20.0));
     }
     document.paint(
         editor,
         &surface.canvas(),
-        gfx::Rect::from_wh(860.0, height as f32),
+        gfx::Grid {
+            density: gfx::Density(2.0),
+            origin: gfx::Point::new(gfx::Pt::ZERO, gfx::Pt::ZERO),
+        },
+        gfx::Rect::from_wh(gfx::Pt(430.0), content_height),
         true,
         store,
         ui,

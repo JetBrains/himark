@@ -23,7 +23,7 @@ fn resolved(before: &str, after: &str) -> Cell {
             removed: Some(1),
             uri: None,
         },
-        640.0,
+        Pt(640.0),
     );
     // The pair is BUILT off the UI thread in production (the handler
     // behind `BuildFileEditEffect`); here the test plays that part.
@@ -84,27 +84,39 @@ fn pump_workshop<R: 'static>(batch: imba::effect::Batch<R>, store: &Store) -> Ve
         .collect()
 }
 
+/// The raster surfaces are in pixels: a 2x screen under a layout in
+/// points.
+fn raster_grid() -> gfx::Grid {
+    gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+    }
+}
+
 fn paint_cell(
     cell: &Cell,
     store: &Store,
     ui: &UiCtx,
-    width: f32,
+    width: Pt,
     path: &str,
-) -> (f32, Vec<CellCommand>) {
+) -> (Pt, Vec<CellCommand>) {
     let arena = Arena::default();
     let thunk = imba::layout::Layout::layout(
         imba::View::display(cell, &arena, store, ui),
         &arena,
         Constraints {
             min: Size::default(),
-            max: Size::new(width, f32::MAX),
+            max: Size::new(width, Pt::MAX),
         },
     );
     let height = thunk.size().height;
     let viewport = Rect::from_wh(width, height);
     let widget = imba::Thunk::realize(thunk, &arena, viewport);
+    let grid = raster_grid();
+    let pixels = grid.rect(viewport);
     let mut surface =
-        gfx_raster::raster_tuple((width as i32, height.ceil() as i32 + 4)).expect("raster surface");
+        gfx_raster::raster_tuple((pixels.right.0 as i32, pixels.bottom.0.ceil() as i32 + 4))
+            .expect("raster surface");
     let canvas = &surface.canvas();
     canvas.clear(gfx::Color::from_argb(0xff, 0x10, 0x12, 0x18));
     let result = imba::Widget::handle_event(
@@ -112,6 +124,7 @@ fn paint_cell(
         &arena,
         &Event::Paint {
             canvas,
+            grid,
             focused: false,
         },
         viewport,
@@ -149,18 +162,18 @@ fn a_diff_cell_lays_out_sane_heights_and_settles_its_rewrap() {
     let (before, after) = edited_sources();
     let mut cell = resolved(&before, &after);
 
-    let sane = |height: f32| height.is_finite() && (40.0..100_000.0).contains(&height);
-    let (h1, _) = paint_cell(&cell, &store, &ui, 640.0, "cell_at_build_width.png");
+    let sane = |height: Pt| height.is_finite() && (Pt(40.0)..Pt(100_000.0)).contains(&height);
+    let (h1, _) = paint_cell(&cell, &store, &ui, Pt(640.0), "cell_at_build_width.png");
     assert!(sane(h1), "the built cell's laid height is sane: {h1}");
     // The app path: the panel is wider than the build width, so the
     // first paint asks for a rewrap; apply it and paint again — the
     // rewrap must SETTLE (no rewrap storm frame over frame).
-    let (_, commands) = paint_cell(&cell, &store, &ui, 900.0, "cell_before_rewrap.png");
+    let (_, commands) = paint_cell(&cell, &store, &ui, Pt(900.0), "cell_before_rewrap.png");
     let mut batch = imba::effect::Batch::new();
     for command in commands {
         cell.perform(&mut store, &ui, command, &mut batch.effects());
     }
-    let (h2, again) = paint_cell(&cell, &store, &ui, 900.0, "cell_after_rewrap.png");
+    let (h2, again) = paint_cell(&cell, &store, &ui, Pt(900.0), "cell_after_rewrap.png");
     assert!(sane(h2), "the rewrapped cell's laid height is sane: {h2}");
     assert!(
         !again
@@ -189,7 +202,7 @@ fn expanded_before_cards_are_born_full_size() {
             &arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(640.0, f32::MAX),
+                max: Size::new(Pt(640.0), Pt::MAX),
             },
         );
         let height = thunk.size().height;
@@ -208,11 +221,11 @@ fn expanded_before_cards_are_born_full_size() {
                 &arena,
                 Constraints {
                     min: Size::default(),
-                    max: Size::new(640.0, f32::MAX),
+                    max: Size::new(Pt(640.0), Pt::MAX),
                 },
             );
             let height = thunk.size().height;
-            let viewport = Rect::from_wh(640.0, height);
+            let viewport = Rect::from_wh(Pt(640.0), height);
             let widget = imba::Thunk::realize(thunk, &arena, viewport);
             imba::Widget::handle_event(
                 &widget,
@@ -232,11 +245,11 @@ fn expanded_before_cards_are_born_full_size() {
 
     let after_ticks = height_of(&cell, &store, &ui);
     assert!(
-        (after_ticks - born).abs() < 0.5,
+        (after_ticks - born).abs() < Pt(0.5),
         "programmatic cards are born FULL SIZE — no growth to run: \
          born {born}, after the clock {after_ticks}"
     );
-    paint_cell(&cell, &store, &ui, 640.0, "cell_with_cards.png");
+    paint_cell(&cell, &store, &ui, Pt(640.0), "cell_with_cards.png");
     let CellBody::Diff { view, .. } = &cell.body else {
         panic!("the resolve lands the diff face");
     };
@@ -259,14 +272,14 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
     let store = policy_store();
     let ui = UiCtx::dont_use_too_slow();
     let (before, after) = edited_sources();
-    let mut cells: Vec<(Cell, f32)> = Vec::new();
+    let mut cells: Vec<(Cell, Pt)> = Vec::new();
     let mut batch = imba::effect::Batch::new();
     let (text_cell, text_height) = Cell::build(
         &store,
         &ui,
         CellKind::Agent,
         "A short agent message above the edit.",
-        640.0,
+        Pt(640.0),
         &mut batch.effects(),
     );
     cells.push((text_cell, text_height));
@@ -278,14 +291,14 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
             &arena,
             Constraints {
                 min: Size::default(),
-                max: Size::new(640.0, f32::MAX),
+                max: Size::new(Pt(640.0), Pt::MAX),
             },
         )
         .size()
         .height;
         cells.push((cell, height));
     }
-    let declared: f32 = cells.iter().map(|(_, height)| height).sum();
+    let declared: Pt = cells.iter().map(|(_, height)| *height).sum();
     let mut slice = imba::list::ListSlice::new();
     for (at, (cell, height)) in cells.into_iter().enumerate() {
         slice.push_keyed_sized(
@@ -294,15 +307,15 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
             height,
         );
     }
-    let turn = crate::turn::TurnView::new("turn", 640.0, slice);
+    let turn = crate::turn::TurnView::new("turn", Pt(640.0), slice);
     let mut scroll = ScrollView::new(turn);
-    let width = 640.0f32;
-    let view_h = 700.0f32;
+    let width = Pt(640.0);
+    let view_h = Pt(700.0);
 
     for (scroll_y, path) in [
-        (0.0, "turn_scroll_0.png"),
-        (137.5, "turn_scroll_137.png"),
-        (400.0, "turn_scroll_400.png"),
+        (Pt(0.0), "turn_scroll_0.png"),
+        (Pt(137.5), "turn_scroll_137.png"),
+        (Pt(400.0), "turn_scroll_400.png"),
     ] {
         scroll.set_scroll_y(scroll_y);
         let arena = Arena::default();
@@ -313,7 +326,10 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
         );
         let viewport = Rect::from_wh(width, view_h);
         let widget = imba::Thunk::realize(thunk, &arena, viewport);
-        let mut surface = gfx_raster::raster_tuple((width as i32, view_h as i32)).expect("surface");
+        let grid = raster_grid();
+        let pixels = grid.rect(viewport);
+        let mut surface = gfx_raster::raster_tuple((pixels.right.0 as i32, pixels.bottom.0 as i32))
+            .expect("surface");
         let canvas = &surface.canvas();
         canvas.clear(gfx::Color::from_argb(0xff, 0x10, 0x12, 0x18));
         imba::Widget::handle_event(
@@ -321,6 +337,7 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
             &arena,
             &Event::Paint {
                 canvas,
+                grid,
                 focused: false,
             },
             viewport,
@@ -339,13 +356,13 @@ fn a_scrolled_turn_of_cells_paints_and_keeps_its_extent() {
         &arena,
         Constraints {
             min: Size::default(),
-            max: Size::new(width, f32::MAX),
+            max: Size::new(width, Pt::MAX),
         },
     )
     .size()
     .height;
     assert!(
-        (turn_height - declared).abs() < 1.5,
+        (turn_height - declared).abs() < Pt(1.5),
         "the turn spans its declared cells: laid {turn_height} vs declared {declared}"
     );
 }

@@ -3,6 +3,7 @@
 
 use super::*;
 use editor::reparse::ReparseWork;
+use gfx::Pt;
 
 fn theme() -> editor::theme::Theme {
     let json = include_str!("../../../editor/assets/theme.json").replace(
@@ -28,7 +29,7 @@ fn a_markdown_rooted_scratch_styles_the_first_typed_heading() {
                 &[],
             );
     let editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -80,7 +81,7 @@ fn rich_tokens_keep_incremental_and_fresh_layouts_equal() {
     let source = "intro\n\n```rust\nfn main() { let x = 1; }\nfn other() {}\n```\n\noutro\n";
     let mut document = document_from_markdown(source, store, ui, &theme());
     let editor = document.add_editor(
-        700.0,
+        Pt(350.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -100,9 +101,9 @@ fn rich_tokens_keep_incremental_and_fresh_layouts_equal() {
             &ui,
             editor,
             editor::editor_view::EditorCommand::Viewport {
-                width: 700.0,
-                top: 0.0,
-                bottom: 4000.0,
+                width: Pt(350.0),
+                top: Pt(0.0),
+                bottom: Pt(2000.0),
                 anchor: 0,
             },
             &mut imba::effect::Batch::new().effects(),
@@ -131,7 +132,7 @@ fn rich_tokens_keep_incremental_and_fresh_layouts_equal() {
 
     let live = document.element_heights(editor);
     let fresh_view =
-        editor::editor_view::EditorView::complete(document.clone(), 700.0, store, ui, &theme());
+        editor::editor_view::EditorView::complete(document.clone(), Pt(350.0), store, ui, &theme());
     let fresh = fresh_view.element_heights();
     assert_eq!(live, fresh, "incremental layout diverged from from-scratch");
 }

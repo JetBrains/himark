@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gfx::Point;
+use gfx::{Point, Pt};
 use imba::anim::AnimationClock;
 use imba::event::Event;
 
@@ -239,8 +239,8 @@ pub(crate) struct BridgeScroll {
 /// flushes first, so routing stays event-exact.
 struct PendingScroll {
     point: Point,
-    delta_x: f32,
-    delta_y: f32,
+    delta_x: Pt,
+    delta_y: Pt,
     /// The OLDEST unflushed event's start — latency is measured from
     /// the input that has waited longest.
     event_started_at: f64,
@@ -293,10 +293,10 @@ impl Himark {
     pub fn scroll_phased_at_time(
         &mut self,
         id: ViewBridgeId,
-        x: f32,
-        y: f32,
-        delta_x: f32,
-        delta_y: f32,
+        x: Pt,
+        y: Pt,
+        delta_x: Pt,
+        delta_y: Pt,
         phase: ScrollPhase,
         event_started_at: f64,
     ) -> bool {
@@ -315,7 +315,7 @@ impl Himark {
             self.flush_scroll(id);
             self.scroll_states.entry(id).or_default().gesture.begin();
         }
-        if delta_x == 0.0 && delta_y == 0.0 && phase.bookkeeping_edge() {
+        if delta_x == Pt::ZERO && delta_y == Pt::ZERO && phase.bookkeeping_edge() {
             // A bookkeeping edge (mayBegin, began, ended, momentum
             // edges) with nothing to scroll: the surface under the
             // pointer must not claim the fresh gesture before its
@@ -370,7 +370,7 @@ impl Himark {
             .bridges
             .get(&id)
             .map(|slot| slot.size)
-            .filter(|size| size.width > 0.0)
+            .filter(|size| size.width > Pt::ZERO)
         else {
             // The bridge is gone; its deltas die with it.
             if std::env::var_os("HIMARK_TRACE_SCROLL").is_some() {
@@ -453,10 +453,10 @@ impl Himark {
     pub fn offer_scroll(
         &mut self,
         id: crate::bridge::ViewBridgeId,
-        x: f32,
-        y: f32,
-        delta_x: f32,
-        delta_y: f32,
+        x: Pt,
+        y: Pt,
+        delta_x: Pt,
+        delta_y: Pt,
         phase: ScrollPhase,
         viewport: gfx::Rect,
     ) -> bool {

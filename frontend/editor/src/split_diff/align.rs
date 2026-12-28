@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use gfx::Pt;
 use operation::{op::Op, operation::Bias, operation::Operation};
 
 use crate::document_layout::DocumentLayout;
@@ -140,7 +141,7 @@ fn next_boundary_after(layout: &DocumentLayout, boundary: u32) -> Option<u32> {
         .find(|end| *end > boundary)
 }
 
-fn element_starting_at(layout: &DocumentLayout, byte: u32) -> Option<f32> {
+fn element_starting_at(layout: &DocumentLayout, byte: u32) -> Option<Pt> {
     if byte >= layout.byte_size() {
         return None;
     }
@@ -150,8 +151,8 @@ fn element_starting_at(layout: &DocumentLayout, byte: u32) -> Option<f32> {
 
 fn reset_spacer(layout: &mut DocumentLayout, byte: u32) {
     if let Some(spacer) = element_starting_at(layout, byte) {
-        if spacer > 0.5 {
-            layout.set_spacer(byte, 0.0);
+        if spacer > Pt(0.25) {
+            layout.set_spacer(byte, Pt::ZERO);
         }
     }
 }
@@ -169,38 +170,37 @@ fn align_boundary(
     let left_spacer_now = element_starting_at(left, boundary)?;
     let right_spacer_now = element_starting_at(right, mapped)?;
 
-    let left_before = left.height_before(boundary) as i64 + decoration_height_at(left, boundary);
-    let right_before = right.height_before(mapped) as i64 + decoration_height_at(right, mapped);
+    let left_before = left.height_before(boundary) + decoration_height_at(left, boundary);
+    let right_before = right.height_before(mapped) + decoration_height_at(right, mapped);
     let delta = left_before - right_before;
-    let (left_spacer, right_spacer) = match delta {
-        0 => (0.0, 0.0),
-        d if d > 0 => (0.0, d as f32),
-        d => ((-d) as f32, 0.0),
+    let (left_spacer, right_spacer) = match delta > Pt::ZERO {
+        true => (Pt::ZERO, delta),
+        false => (-delta, Pt::ZERO),
     };
-    if (left_spacer_now - left_spacer).abs() > 0.5 {
+    if (left_spacer_now - left_spacer).abs() > Pt(0.25) {
         left.set_spacer(boundary, left_spacer);
     }
-    if (right_spacer_now - right_spacer).abs() > 0.5 {
+    if (right_spacer_now - right_spacer).abs() > Pt(0.25) {
         right.set_spacer(mapped, right_spacer);
     }
     Some(mapped)
 }
 
-fn decoration_height_at(layout: &DocumentLayout, boundary: u32) -> i64 {
+fn decoration_height_at(layout: &DocumentLayout, boundary: u32) -> Pt {
     if boundary >= layout.byte_size() {
-        return 0;
+        return Pt::ZERO;
     }
     let mut first = true;
-    let mut sum = 0i64;
+    let mut sum = Pt::ZERO;
     for (start, element) in layout.spans_from(boundary) {
         if start != boundary || element.byte_size != 0 {
             break;
         }
         let spacer = match first {
-            true => 0.0,
+            true => Pt::ZERO,
             false => element.spacer_above,
         };
-        sum += (element.height + spacer).ceil().max(0.0) as i64;
+        sum += crate::document_layout::occupied_height(element.height + spacer);
         first = false;
     }
     sum

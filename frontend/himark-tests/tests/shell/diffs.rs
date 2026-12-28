@@ -33,6 +33,7 @@ use ::canvas::changes_face::ChangesFace;
 use ::canvas::commit_face::CommitFace;
 use ::canvas::diff_pane::*;
 use changesview::hichanges::CanvasSource;
+use gfx::Pt;
 use himark::app::AppFonts;
 use himark::app::Himark;
 use std::sync::{mpsc, Arc};
@@ -83,7 +84,7 @@ fn prepared_pair(
     old: editor::document::Document,
     new_location: editor::location::ResourceLocation,
     new: editor::document::Document,
-    width: f32,
+    width: Pt,
 ) -> documents::diff_views::OpenedDiffPair {
     documents::diff_views::OpenedDiffPair {
         old: documents::diff_views::DiffSide::Built {
@@ -140,7 +141,7 @@ fn the_diff_panel_opens_edits_and_dismantles() {
         false,
     ));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..4 {
@@ -148,7 +149,12 @@ fn the_diff_panel_opens_edits_and_dismantles() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -164,8 +170,13 @@ fn the_diff_panel_opens_edits_and_dismantles() {
     });
     assert!(panel_open, "the diff panel took the focused pane");
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     let right_before = document_text(&app, "right.md");
     for _ in 0..3 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "é");
@@ -181,8 +192,13 @@ fn the_diff_panel_opens_edits_and_dismantles() {
         "the typed run landed intact: {right_after:?}"
     );
 
-    workbench_shell::test_driver::click(&mut app, 150.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(75.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     let left_before = document_text(&app, "left.md");
     let right_frozen = document_text(&app, "right.md");
     for _ in 0..2 {
@@ -236,7 +252,7 @@ fn the_optimizer_landing_cancels_matching_edits() {
         ));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..6 {
@@ -244,7 +260,12 @@ fn the_optimizer_landing_cancels_matching_edits() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -254,14 +275,24 @@ fn the_optimizer_landing_cancels_matching_edits() {
     );
     settle(&mut app, &mut surface);
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     for _ in 0..4 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "x");
         settle(&mut app, &mut surface);
     }
-    workbench_shell::test_driver::click(&mut app, 150.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(75.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     for _ in 0..4 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "x");
         settle(&mut app, &mut surface);
@@ -326,7 +357,7 @@ fn identical_documents_settle_spacer_free() {
         ));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -334,7 +365,12 @@ fn identical_documents_settle_spacer_free() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 6);
@@ -362,7 +398,7 @@ fn identical_documents_settle_spacer_free() {
             let nonzero: Vec<_> = ranges
                 .iter()
                 .zip(&spacers)
-                .filter(|(_, s)| **s > 0.5)
+                .filter(|(_, s)| **s > Pt(0.25))
                 .collect();
             assert!(
                 nonzero.is_empty(),
@@ -398,7 +434,7 @@ fn every_keystroke_and_landing_keeps_the_pair_aligned() {
         assert!(app.add_document(app.sole_window(), document, name.to_owned(), false,));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -406,7 +442,12 @@ fn every_keystroke_and_landing_keeps_the_pair_aligned() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 8);
@@ -414,8 +455,13 @@ fn every_keystroke_and_landing_keeps_the_pair_aligned() {
     settle(&mut app, &mut surface, 30);
     assert_pair_aligned(&app);
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     assert_pair_aligned(&app);
 
     for (step, text) in ["a", "\n", "b", "\n", "typed line\n", "c"]
@@ -423,7 +469,12 @@ fn every_keystroke_and_landing_keeps_the_pair_aligned() {
         .enumerate()
     {
         let _ = workbench_shell::test_driver::type_text(&mut app, text);
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         assert_pair_aligned(&app);
 
         let mut landed = 0;
@@ -434,7 +485,12 @@ fn every_keystroke_and_landing_keeps_the_pair_aligned() {
             };
             landed += 1;
             app.perform_batch(vec![command]);
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             assert_pair_aligned(&app);
             if landed > 200 {
                 panic!("step {step}: landings never quiesce");
@@ -487,7 +543,7 @@ fn an_edit_from_another_editor_realigns_the_pair() {
         ));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -495,7 +551,12 @@ fn an_edit_from_another_editor_realigns_the_pair() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 8);
@@ -567,7 +628,7 @@ fn an_edit_from_another_editor_realigns_the_pair() {
     // edit and the height flat.
     let refreshed = right_height(&app);
     assert!(
-        refreshed > folded + 14.0,
+        refreshed > folded + Pt(7.0),
         "the fold re-derives around the out-of-pane edit: {folded} -> {refreshed}"
     );
 }
@@ -599,7 +660,7 @@ fn typed_insertions_paint_washes() {
         ));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -607,7 +668,12 @@ fn typed_insertions_paint_washes() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
 
@@ -640,8 +706,13 @@ fn typed_insertions_paint_washes() {
         "identical documents paint no wash"
     );
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
 
     let _ = workbench_shell::test_driver::type_text(&mut app, "a freshly added right-side line\n");
     settle(&mut app, &mut surface, 3);
@@ -657,8 +728,13 @@ fn typed_insertions_paint_washes() {
         "the added wash survives the landings ({added} pixels)"
     );
 
-    workbench_shell::test_driver::click(&mut app, 150.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(75.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     let _ = workbench_shell::test_driver::type_text(&mut app, "a left-only line typed here\n");
     settle(&mut app, &mut surface, 3);
     let (_, deleted_now) = wash_pixels(&mut surface);
@@ -700,7 +776,7 @@ fn theme_toggle_keeps_the_diff_pane_aligned_and_converges() {
         assert!(app.add_document(app.sole_window(), document, name.to_string(), false,));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -708,7 +784,12 @@ fn theme_toggle_keeps_the_diff_pane_aligned_and_converges() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 10);
@@ -717,7 +798,12 @@ fn theme_toggle_keeps_the_diff_pane_aligned_and_converges() {
     assert_pair_aligned(&app);
 
     assert!(app.perform_registered(app.sole_window(), "theme.toggle"));
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     assert_pair_aligned(&app);
     let mut landed = 0;
     loop {
@@ -739,7 +825,12 @@ fn theme_toggle_keeps_the_diff_pane_aligned_and_converges() {
             "the post-toggle storm never quiesces (mark churn discarding repairs?)"
         );
         app.perform_batch(vec![command]);
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         assert_pair_aligned(&app);
     }
     settle(&mut app, &mut surface, 10);
@@ -761,12 +852,12 @@ fn theme_toggle_keeps_the_diff_pane_aligned_and_converges() {
             let live: Vec<(u32, i64)> = document
                 .element_heights(entity.editor())
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             let fresh_heights: Vec<(u32, i64)> = document
                 .fresh_layout_heights(entity.editor(), &store, ui, &light)
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             assert_eq!(
                 live, fresh_heights,
@@ -807,7 +898,7 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         assert!(app.add_document(app.sole_window(), document, name.to_string(), false));
     }
 
-    let size = gfx::Size::new(2000.0, 800.0);
+    let size = gfx::Size::new(Pt(1000.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((2000, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -815,17 +906,27 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
 
-    let small = gfx::Size::new(1100.0, 800.0);
+    let small = gfx::Size::new(Pt(550.0), Pt(400.0));
     for _ in 0..10 {
         runner.run();
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), small);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            small,
+            gfx::Density(2.0),
+        );
     }
     assert!(app.perform_registered(app.sole_window(), "diff.open"));
     for _ in 0..60 {
@@ -833,7 +934,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), small);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            small,
+            gfx::Density(2.0),
+        );
     }
 
     settle(&mut app, &mut surface, 120);
@@ -844,7 +950,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        if app.draw_window_sized(app.sole_window(), &surface.canvas(), size) {
+        if app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        ) {
             unsettled += 1;
         }
     }
@@ -854,17 +965,27 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
     );
 
     for _ in 0..40 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 400.0);
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(200.0));
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     for step in 0..24 {
-        let width = 2000.0 - (step as f32 + 1.0) * 35.0;
-        let frame = gfx::Size::new(width, 800.0);
+        let width = Pt(1000.0) - Pt(17.5) * (step as f32 + 1.0);
+        let frame = gfx::Size::new(width, Pt(400.0));
         runner.run();
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), frame);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            frame,
+            gfx::Density(2.0),
+        );
     }
     settle(&mut app, &mut surface, 120);
     let mut unsettled = 0;
@@ -873,7 +994,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        if app.draw_window_sized(app.sole_window(), &surface.canvas(), size) {
+        if app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        ) {
             unsettled += 1;
         }
     }
@@ -882,8 +1008,8 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
     for frame in 0..90u32 {
         let clock = imba::anim::AnimationClock::from_millis(f64::from(frame) * 16.6);
         let _ = workbench_shell::test_driver::animate(&mut app, clock);
-        let width = 1160.0 + (frame as f32) * 10.0;
-        let frame_size = gfx::Size::new(width.min(2000.0), 800.0);
+        let width = Pt(580.0) + Pt(5.0) * (frame as f32);
+        let frame_size = gfx::Size::new(width.min(Pt(1000.0)), Pt(400.0));
 
         if frame % 15 == 14 {
             runner.run();
@@ -891,7 +1017,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), frame_size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            frame_size,
+            gfx::Density(2.0),
+        );
     }
     settle(&mut app, &mut surface, 120);
     let mut unsettled = 0;
@@ -900,7 +1031,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        if app.draw_window_sized(app.sole_window(), &surface.canvas(), size) {
+        if app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        ) {
             unsettled += 1;
         }
     }
@@ -910,8 +1046,13 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
     );
 
     for _ in 0..30 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 500.0);
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(250.0));
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     let mut checked_bands = 0;
     app.for_each_plugin_panel(&mut |panel| {
@@ -958,12 +1099,12 @@ fn a_diff_opened_into_a_wide_window_reshapes_and_settles() {
             let live: Vec<(u32, i64)> = document
                 .element_heights(entity.editor())
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             let fresh_heights: Vec<(u32, i64)> = document
                 .fresh_layout_heights(entity.editor(), &store, ui, &theme)
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             assert_eq!(
                 live, fresh_heights,
@@ -996,10 +1137,10 @@ fn dump_pair(app: &Himark) {
             let spacers = document.element_spacers(entity.editor());
             let (pending, viewport, _, _) = document.probe_state(entity.editor());
             eprintln!("[dump] {label} pending={pending:?} viewport={viewport:?}");
-            let mut y = 0f64;
+            let mut y = Pt::ZERO;
             for ((byte, height), spacer) in heights.iter().zip(&spacers) {
                 eprintln!("[dump]   {label} byte {byte} top {y} h {height} spacer {spacer}");
-                y += ((*height + *spacer) as f64).ceil();
+                y += (*height + *spacer).ceil();
             }
         }
     });
@@ -1048,7 +1189,7 @@ fn washes_follow_the_scroll_into_deep_documents() {
         ));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -1056,7 +1197,12 @@ fn washes_follow_the_scroll_into_deep_documents() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 10);
@@ -1101,8 +1247,13 @@ fn washes_follow_the_scroll_into_deep_documents() {
     );
 
     for _ in 0..400 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 2000.0);
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(1000.0));
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         runner.run();
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
@@ -1158,7 +1309,7 @@ fn scrolling_after_a_theme_toggle_converges() {
         assert!(app.add_document(app.sole_window(), document, name.to_string(), false,));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -1166,7 +1317,12 @@ fn scrolling_after_a_theme_toggle_converges() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 10);
@@ -1174,26 +1330,41 @@ fn scrolling_after_a_theme_toggle_converges() {
     settle(&mut app, &mut surface, 30);
     assert_pair_aligned(&app);
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
     for _ in 0..3 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "x");
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
-    workbench_shell::test_driver::click(&mut app, 150.0, 500.0, 1100.0, 800.0);
+    workbench_shell::test_driver::click(&mut app, Pt(75.0), Pt(250.0), Pt(550.0), Pt(400.0));
     for _ in 0..2 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "é");
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
 
     assert!(app.perform_registered(app.sole_window(), "theme.toggle"));
 
     for step in 0..40 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 600.0);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(300.0));
         let _ = workbench_shell::test_driver::animate(
             &mut app,
             imba::anim::AnimationClock::from_millis(step as f64 * 16.0),
         );
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         runner.run();
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
@@ -1202,8 +1373,13 @@ fn scrolling_after_a_theme_toggle_converges() {
     settle(&mut app, &mut surface, 30);
     assert_pair_aligned(&app);
 
-    let _ = workbench_shell::test_driver::scroll(&mut app, -1_000_000.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    let _ = workbench_shell::test_driver::scroll(&mut app, Pt(-1_000_000.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     let cell_focused = |app: &Himark| {
         let info = documents::OpenDocuments::list(app.store(), app.sole_documents())
             .into_iter()
@@ -1223,11 +1399,16 @@ fn scrolling_after_a_theme_toggle_converges() {
         }
     };
     let mut focused = false;
-    'probe: for dy in (0..=10).map(|step| step * 30) {
-        for x in [620, 680, 740, 800, 860, 920, 1000] {
-            let y = 60.0 + dy as f32;
-            workbench_shell::test_driver::click(&mut app, x as f32, y, 1100.0, 800.0);
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    'probe: for dy in (0..=10).map(|step| step * 15) {
+        for x in [310, 340, 370, 400, 430, 460, 500] {
+            let y = Pt(30.0 + dy as f32);
+            workbench_shell::test_driver::click(&mut app, Pt(x as f32), y, Pt(550.0), Pt(400.0));
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             if cell_focused(&app) {
                 focused = true;
                 break 'probe;
@@ -1237,7 +1418,12 @@ fn scrolling_after_a_theme_toggle_converges() {
     assert!(focused, "a table cell took focus post-toggle");
     for _ in 0..6 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "grow the row after the switch ");
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     settle(&mut app, &mut surface, 30);
     assert_pair_aligned(&app);
@@ -1261,12 +1447,12 @@ fn scrolling_after_a_theme_toggle_converges() {
             let live: Vec<(u32, i64)> = document
                 .element_heights(entity.editor())
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             let fresh_heights: Vec<(u32, i64)> = document
                 .fresh_layout_heights(entity.editor(), &store, ui, &light)
                 .into_iter()
-                .map(|(byte, height)| (byte, height as i64))
+                .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
                 .collect();
             assert_eq!(
                 live, fresh_heights,
@@ -1293,7 +1479,7 @@ fn a_repair_captured_before_a_caret_move_discards_itself() {
         .collect();
     let (mut document, _) = himarkdown::markdown_document(&body, &store, &ui, &theme);
     let editor = document.add_editor(
-        360.0,
+        Pt(180.0),
         None,
         editor::document::EditorBuild::Complete,
         &[],
@@ -1313,9 +1499,9 @@ fn a_repair_captured_before_a_caret_move_discards_itself() {
     let _ = perform(
         &mut document,
         editor::editor_view::EditorCommand::Viewport {
-            width: 360.0,
-            top: 0.0,
-            bottom: 400.0,
+            width: Pt(180.0),
+            top: Pt(0.0),
+            bottom: Pt(200.0),
             anchor: 0,
         },
     );
@@ -1323,7 +1509,7 @@ fn a_repair_captured_before_a_caret_move_discards_itself() {
         &mut document,
         editor::editor_view::EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(5.0, 50.0),
+            point: gfx::Point::new(Pt(2.5), Pt(25.0)),
         },
     );
 
@@ -1345,7 +1531,7 @@ fn a_repair_captured_before_a_caret_move_discards_itself() {
         &mut document,
         editor::editor_view::EditorCommand::Click {
             kind: editor::editor_view::ClickKind::Set,
-            point: gfx::Point::new(5.0, 300.0),
+            point: gfx::Point::new(Pt(2.5), Pt(150.0)),
         },
     );
 
@@ -1366,12 +1552,12 @@ fn a_repair_captured_before_a_caret_move_discards_itself() {
     let live: Vec<(u32, i64)> = document
         .element_heights(editor)
         .into_iter()
-        .map(|(byte, height)| (byte, height as i64))
+        .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
         .collect();
     let fresh: Vec<(u32, i64)> = document
         .fresh_layout_heights(editor, &store, &ui, &theme)
         .into_iter()
-        .map(|(byte, height)| (byte, height as i64))
+        .map(|(byte, height)| (byte, (height * 2.0).0 as i64))
         .collect();
     assert_eq!(
         live, fresh,
@@ -1403,7 +1589,7 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
         assert!(app.add_document(app.sole_window(), document, name.to_string(), false,));
     }
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -1411,7 +1597,12 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 10);
@@ -1420,11 +1611,16 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
     assert_pair_aligned(&app);
 
     let mut cell_focused = false;
-    // The table's first rows sit under the column header (104).
-    'probe: for x in [760, 800, 840, 880] {
-        for y in [130, 145, 160, 175, 190] {
-            workbench_shell::test_driver::click(&mut app, x as f32, y as f32, 1100.0, 800.0);
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    // The table's first rows sit under the column header (52).
+    'probe: for x in [380.0, 400.0, 420.0, 440.0] {
+        for y in [65.0, 72.5, 80.0, 87.5, 95.0] {
+            workbench_shell::test_driver::click(&mut app, Pt(x), Pt(y), Pt(550.0), Pt(400.0));
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             let info = documents::OpenDocuments::list(app.store(), app.sole_documents())
                 .into_iter()
                 .find(|(_, info)| info.name() == "right.md")
@@ -1451,7 +1647,7 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
     }
     assert!(cell_focused, "a table cell took focus");
 
-    let table_heights = |app: &Himark, name: &str| -> (f32, f32) {
+    let table_heights = |app: &Himark, name: &str| -> (Pt, Pt) {
         let info = documents::OpenDocuments::list(app.store(), app.sole_documents())
             .into_iter()
             .find(|(_, info)| info.name() == name)
@@ -1463,30 +1659,43 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
 
         let heights = document.element_heights(editor);
         let spacers = document.element_spacers(editor);
-        (heights[0].1, spacers.iter().copied().fold(0.0, f32::max))
+        (
+            heights[0].1,
+            spacers.iter().copied().fold(Pt::ZERO, Pt::max),
+        )
     };
     let (right_table_before, _) = table_heights(&app, "right.md");
 
     for _ in 0..6 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "grow the row ");
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     settle(&mut app, &mut surface, 30);
     let (right_table_after, _) = table_heights(&app, "right.md");
     assert!(
-        right_table_after > right_table_before + 20.0,
+        right_table_after > right_table_before + Pt(10.0),
         "the typed cell must grow its row: {right_table_before} -> {right_table_after}"
     );
     let (_, left_spacer) = table_heights(&app, "left.md");
     assert!(
-        left_spacer > 20.0,
+        left_spacer > Pt(10.0),
         "the left half absorbs the growth with a spacer: max {left_spacer}"
     );
     assert_pair_aligned(&app);
 
     for step in 0..3 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "\n");
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         assert_pair_aligned(&app);
         let mut landed = 0;
         loop {
@@ -1497,7 +1706,12 @@ fn typing_into_a_table_cell_keeps_the_pair_aligned() {
             landed += 1;
             assert!(landed < 300, "enter {step}: landings never quiesce");
             app.perform_batch(vec![command]);
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             assert_pair_aligned(&app);
         }
     }
@@ -1527,17 +1741,18 @@ pub(crate) fn assert_pair_consistent(app: &Himark, expect_pairs: bool) {
             .expect("document");
             let ranges = document.element_byte_ranges(entity.editor());
             let spacers = document.element_spacers(entity.editor());
-            let heights: Vec<f32> = document
+            let heights: Vec<Pt> = document
                 .element_heights(entity.editor())
                 .into_iter()
                 .map(|(_, height)| height)
                 .collect();
 
             let mut tops = std::collections::HashMap::new();
+            // Counted in HALF POINTS, like the layout's vertical metric.
             let mut y = 0f64;
             for ((range, spacer), height) in ranges.iter().zip(&spacers).zip(&heights) {
-                tops.insert(range.start, y + *spacer as f64);
-                y += ((*height + *spacer) as f64).ceil();
+                tops.insert(range.start, y + f64::from((*spacer * 2.0).0));
+                y += f64::from(((*height + *spacer) * 2.0).ceil().0);
             }
             (ranges, spacers, tops)
         });
@@ -1603,11 +1818,11 @@ pub(crate) fn assert_pair_consistent(app: &Himark, expect_pairs: bool) {
         ] {
             for (range, spacer) in ranges.iter().zip(spacers) {
                 assert!(
-                    *spacer >= 0.0,
+                    *spacer >= Pt(0.0),
                     "negative spacer {spacer} at {} (forward {forward}) — rows would overlap",
                     range.start
                 );
-                if *spacer <= 0.5 {
+                if *spacer <= Pt(0.25) {
                     continue;
                 }
                 let boundary = range.start;
@@ -1678,7 +1893,7 @@ fn an_edited_markdown_pair_settles_aligned() {
         false,
     ));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -1686,7 +1901,12 @@ fn an_edited_markdown_pair_settles_aligned() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, 6);
@@ -1697,8 +1917,13 @@ fn an_edited_markdown_pair_settles_aligned() {
     settle(&mut app, &mut surface, 30);
     assert_pair_aligned(&app);
 
-    workbench_shell::test_driver::click(&mut app, 800.0, 300.0, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(&mut app, Pt(400.0), Pt(150.0), Pt(550.0), Pt(400.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     for _ in 0..3 {
         let _ = workbench_shell::test_driver::type_text(&mut app, "x");
         settle(&mut app, &mut surface, 4);
@@ -1728,7 +1953,7 @@ fn dismantle_retracts_editors_and_removes_the_editorless_side() {
         let mut document = himarkdown::document_from_markdown(body, &store, ui, &theme);
         let pane = extra_editor.then(|| {
             document.add_editor(
-                600.0,
+                Pt(300.0),
                 None,
                 editor::document::EditorBuild::Bounded,
                 &[],
@@ -1739,7 +1964,7 @@ fn dismantle_retracts_editors_and_removes_the_editorless_side() {
             )
         });
         let editor = document.add_editor(
-            420.0,
+            Pt(210.0),
             None,
             editor::document::EditorBuild::Bounded,
             &[],
@@ -2017,7 +2242,7 @@ fn a_settled_diff_pane_goes_quiet() {
             false,
         ));
     }
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut himark::app::Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..8 {
@@ -2025,7 +2250,12 @@ fn a_settled_diff_pane_goes_quiet() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -2043,7 +2273,12 @@ fn a_settled_diff_pane_goes_quiet() {
         );
     }
 
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     runner.run();
     let mut landed = 0;
     while arriving.try_recv().is_ok() {
@@ -2093,7 +2328,7 @@ fn the_unified_view_switches_between_split_and_inline() {
         false,
     ));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..4 {
@@ -2101,7 +2336,12 @@ fn the_unified_view_switches_between_split_and_inline() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -2200,8 +2440,19 @@ fn the_unified_view_switches_between_split_and_inline() {
     let header = editor::env::Themes::of(app.store())
         .part(::hikit::chrome::ToolbarChrome::KEY)
         .height;
-    workbench_shell::test_driver::click(&mut app, 550.0, header + 14.0 + hole, 1100.0, 800.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    workbench_shell::test_driver::click(
+        &mut app,
+        Pt(275.0),
+        header + Pt(7.0) + hole,
+        Pt(550.0),
+        Pt(400.0),
+    );
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     {
         let right =
             documents::OpenDocuments::document_ref(app.store(), app.sole_documents(), right_id)
@@ -2278,7 +2529,7 @@ fn inline_diff_paint_cost_is_flat_across_the_document() {
         false,
     ));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..6 {
@@ -2286,7 +2537,12 @@ fn inline_diff_paint_cost_is_flat_across_the_document() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -2306,7 +2562,12 @@ fn inline_diff_paint_cost_is_flat_across_the_document() {
         let mut times = Vec::new();
         for _ in 0..12 {
             let started = std::time::Instant::now();
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             times.push(started.elapsed().as_secs_f64() * 1000.0);
         }
         // The FLOOR, not the median: suite-load contention only ever
@@ -2324,7 +2585,7 @@ fn inline_diff_paint_cost_is_flat_across_the_document() {
 
     // One decisive fling to the very bottom, then let it settle.
     for _ in 0..4 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 10_000_000.0);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(10_000_000.0));
         settle(&mut app, &mut surface);
     }
     let bottom = paint_floor_ms(&mut app, &mut surface);
@@ -2407,7 +2668,7 @@ fn canvas_diff_paint_cost_is_flat_across_the_document() {
         removed: Some(80),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -2426,7 +2687,7 @@ fn canvas_diff_paint_cost_is_flat_across_the_document() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..6 {
@@ -2434,7 +2695,12 @@ fn canvas_diff_paint_cost_is_flat_across_the_document() {
                 &mut *app,
                 imba::anim::AnimationClock::from_millis(0.0),
             );
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -2443,7 +2709,12 @@ fn canvas_diff_paint_cost_is_flat_across_the_document() {
         let mut times = Vec::new();
         for _ in 0..12 {
             let started = std::time::Instant::now();
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             times.push(started.elapsed().as_secs_f64() * 1000.0);
         }
         // The FLOOR, not the median: suite-load contention only ever
@@ -2459,7 +2730,7 @@ fn canvas_diff_paint_cost_is_flat_across_the_document() {
 
     let top = paint_floor_ms(&mut app, &mut surface);
     for _ in 0..4 {
-        let _ = workbench_shell::test_driver::scroll(&mut app, 10_000_000.0);
+        let _ = workbench_shell::test_driver::scroll(&mut app, Pt(10_000_000.0));
         settle(&mut app, &mut surface);
     }
     let bottom = paint_floor_ms(&mut app, &mut surface);
@@ -2540,7 +2811,7 @@ fn folded_squash_paint_cost_is_size_independent() {
             removed: Some(2),
             updated: 0,
         };
-        let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+        let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
         let canvas = {
             let ui = app.ui_ctx();
             let mut store = app.store_mut();
@@ -2559,19 +2830,29 @@ fn folded_squash_paint_cost_is_size_independent() {
         let panel = face_panel(&mut app, canvas);
         assert!(app.open_panel(app.sole_window(), panel));
 
-        let size = gfx::Size::new(1100.0, 800.0);
+        let size = gfx::Size::new(Pt(550.0), Pt(400.0));
         let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
         for _ in 0..6 {
             let _ = workbench_shell::test_driver::animate(
                 &mut app,
                 imba::anim::AnimationClock::from_millis(0.0),
             );
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
         let mut times = Vec::new();
         for _ in 0..10 {
             let started = std::time::Instant::now();
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
             times.push(started.elapsed().as_secs_f64() * 1000.0);
         }
         // The FLOOR, not the median: suite-load contention only ever
@@ -2635,7 +2916,7 @@ fn a_full_click_on_host_text_keeps_host_focus() {
     };
     // A MISMATCHED build width — the real canvas arms at one width
     // and lands after a resize; the rewrap ride reconciles.
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 700.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(350.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -2664,7 +2945,7 @@ fn a_full_click_on_host_text_keeps_host_focus() {
         }),
         Arc::new(|| {}),
     );
-    let size = gfx::Size::new(1100.0, 1500.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(750.0));
     let mut surface = gfx_raster::raster_tuple((1100, 1500)).expect("surface");
     for _ in 0..40 {
         let _ = workbench_shell::test_driver::animate(
@@ -2675,7 +2956,12 @@ fn a_full_click_on_host_text_keeps_host_focus() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
 
     if std::env::var_os("HIMARK_SHOT").is_some() {
@@ -2698,9 +2984,9 @@ fn a_full_click_on_host_text_keeps_host_focus() {
         });
         shot.expect("the built row")
     };
-    let full_click = |app: &mut Himark, y: f32| {
-        let _ = workbench_shell::test_driver::click(app, 550.0, y, 1100.0, 1500.0);
-        let _ = workbench_shell::test_driver::mouse_up(app, 550.0, y);
+    let full_click = |app: &mut Himark, y: Pt| {
+        let _ = workbench_shell::test_driver::click(app, Pt(275.0), y, Pt(550.0), Pt(750.0));
+        let _ = workbench_shell::test_driver::mouse_up(app, Pt(275.0), y);
     };
 
     // REGRESSION (the focus-trace hunt, 2026-09-18): MouseUp is
@@ -2713,9 +2999,9 @@ fn a_full_click_on_host_text_keeps_host_focus() {
     // first host line below it.
     // Re-aimed 2026-10-23 off the band geometry (the typographic
     // redesign: the summary strip and the file band above the body).
-    let body_top = working_band_word(&app, 1100.0, "Side by side").1
+    let body_top = working_band_word(&app, Pt(550.0), "Side by side").1
         + ::canvas::diff_header::file_band_height(app.store()) * 0.5;
-    let (card_y, text_y) = (body_top + 30.0, body_top + 150.0);
+    let (card_y, text_y) = (body_top + Pt(15.0), body_top + Pt(75.0));
     full_click(&mut app, card_y);
     assert!(
         host_focus(&app).starts_with("Inlay"),
@@ -2732,7 +3018,7 @@ fn a_full_click_on_host_text_keeps_host_focus() {
     full_click(&mut app, text_y);
     assert_eq!(host_focus(&app), "Text", "…and stays on EVERY later click");
 
-    let _ = workbench_shell::test_driver::mouse_move(&mut app, 550.0, card_y);
+    let _ = workbench_shell::test_driver::mouse_move(&mut app, Pt(275.0), card_y);
     assert_eq!(host_focus(&app), "Text", "hovering the card moves nothing");
 
     // REGRESSION (2026-09-25): typing in the inline face composes an
@@ -2770,7 +3056,12 @@ fn a_full_click_on_host_text_keeps_host_focus() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     assert_eq!(
         inline_of(&app),
@@ -2829,7 +3120,7 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
         removed: Some(2),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -2848,7 +3139,7 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 1500.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(750.0));
     let mut surface = gfx_raster::raster_tuple((1100, 1500)).expect("surface");
     let mut settle = |app: &mut Himark| {
         for _ in 0..12 {
@@ -2860,15 +3151,20 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app);
 
     let probe = |app: &Himark| -> (
-        Vec<(String, canvas::RowPhase, f32)>,
+        Vec<(String, canvas::RowPhase, Pt)>,
         Vec<(String, editor::unified_diff::DiffLayout)>,
-        f32,
+        Pt,
     ) {
         let store = app.store();
         let mut shot = None;
@@ -2883,14 +3179,17 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
         });
         shot.expect("the canvas panel")
     };
-    let click = |app: &mut Himark, x: f32, y: f32| {
-        let _ = workbench_shell::test_driver::click(app, x, y, 1100.0, 1500.0);
+    let click = |app: &mut Himark, x: Pt, y: Pt| {
+        let _ = workbench_shell::test_driver::click(app, x, y, Pt(550.0), Pt(750.0));
         let _ = workbench_shell::test_driver::mouse_up(app, x, y);
     };
 
     let (rows, layouts, _) = probe(&app);
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].2 > 0.0, "the diff row stands expanded: {rows:?}");
+    assert!(
+        rows[0].2 > Pt(0.0),
+        "the diff row stands expanded: {rows:?}"
+    );
     assert_eq!(
         layouts[0].1,
         editor::unified_diff::DiffLayout::Inline,
@@ -2911,7 +3210,7 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
         let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
         (
             window.code_text_edge,
-            1100.0 - diff.band_pad_right,
+            Pt(550.0) - diff.band_pad_right,
             diff.band_gap,
             ::canvas::diff_header::file_band_height(app.store()),
             ::canvas::diff_summary::strip_height(app.store(), &app.ui_ctx())
@@ -2926,7 +3225,7 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
         right - word("Open source") - gap - word("Open pane") - gap - word(label) * 0.5
     };
     let header_y = chrome_top + strip + band * 0.5;
-    let chevron_x = lead + 4.0;
+    let chevron_x = lead + Pt(2.0);
     let face_x_inline = face_x("Side by side");
     let face_x_split = face_x("Inline");
     let face_x = face_x_inline;
@@ -2945,7 +3244,11 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
     click(&mut app, chevron_x, header_y);
     settle(&mut app);
     let (rows, layouts, _) = probe(&app);
-    assert_eq!(rows[0].2, 0.0, "collapsed: no diff row stands: {rows:?}");
+    assert_eq!(
+        rows[0].2,
+        Pt(0.0),
+        "collapsed: no diff row stands: {rows:?}"
+    );
     assert_eq!(rows[0].1, canvas::RowPhase::Built, "…but the build is kept");
     assert_eq!(layouts.len(), 1, "the parked row still answers probes");
 
@@ -2963,21 +3266,22 @@ fn the_header_folds_toggles_and_answers_from_the_sticky_band() {
     click(&mut app, chevron_x, header_y);
     settle(&mut app);
     let (rows, _, _) = probe(&app);
-    assert!(rows[0].2 > 0.0, "expanded again: {rows:?}");
+    assert!(rows[0].2 > Pt(0.0), "expanded again: {rows:?}");
 
     // Scroll the header behind the top edge: the list PLANTS it, and
     // the planted chevron folds the file exactly like the real one.
-    // Past the commit control above the list, then 400 more.
+    // Past the commit control above the list, then 200 more.
     let past_head = ::canvas::changes_face::composer_band_height(app.store(), &app.ui_ctx());
-    let _ = workbench_shell::test_driver::scroll(&mut app, 400.0 + past_head);
+    let _ = workbench_shell::test_driver::scroll(&mut app, Pt(200.0) + past_head);
     settle(&mut app);
     let (_, _, scrolled) = probe(&app);
-    assert!(scrolled > 0.0, "the canvas scrolled: {scrolled}");
+    assert!(scrolled > Pt(0.0), "the canvas scrolled: {scrolled}");
     click(&mut app, chevron_x, chrome_top + band * 0.5);
     settle(&mut app);
     let (rows, _, _) = probe(&app);
     assert_eq!(
-        rows[0].2, 0.0,
+        rows[0].2,
+        Pt(0.0),
         "the planted header's chevron collapsed the file: {rows:?}"
     );
 
@@ -3065,7 +3369,7 @@ fn a_commit_canvas_header_opens_the_current_file_not_the_blob() {
         side("one\n"),
         file.new.clone(),
         side("One\n"),
-        1100.0,
+        Pt(550.0),
     );
     let canvas = {
         let ui = app.ui_ctx();
@@ -3090,7 +3394,7 @@ fn a_commit_canvas_header_opens_the_current_file_not_the_blob() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 1500.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(750.0));
     let mut surface = gfx_raster::raster_tuple((1100, 1500)).expect("surface");
     let mut settle = |app: &mut Himark| {
         for _ in 0..12 {
@@ -3102,7 +3406,12 @@ fn a_commit_canvas_header_opens_the_current_file_not_the_blob() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app);
@@ -3116,14 +3425,14 @@ fn a_commit_canvas_header_opens_the_current_file_not_the_blob() {
         let brief = hikit::ui::brief(app.store(), &app.ui_ctx());
         let word = brief.shaper.advance(&brief.font, "Open source");
         (
-            1100.0 - diff.band_pad_right - word * 0.5,
+            Pt(550.0) - diff.band_pad_right - word * 0.5,
             theme.part(::hikit::chrome::ToolbarChrome::KEY).height
                 + diff.commit_pad_top
                 + diff.commit_pad_bottom
                 + ::canvas::diff_header::file_band_height(app.store()) * 0.5,
         )
     };
-    let _ = workbench_shell::test_driver::click(&mut app, x, y, 1100.0, 1500.0);
+    let _ = workbench_shell::test_driver::click(&mut app, x, y, Pt(550.0), Pt(750.0));
     let _ = workbench_shell::test_driver::mouse_up(&mut app, x, y);
     settle(&mut app);
 
@@ -3184,7 +3493,7 @@ fn a_landing_row_wears_the_stub_until_the_diff_is_dressed() {
         removed: Some(1),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -3203,7 +3512,7 @@ fn a_landing_row_wears_the_stub_until_the_diff_is_dressed() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let row_height = |app: &Himark| -> f32 {
+    let row_height = |app: &Himark| -> Pt {
         let mut shot = None;
         app.for_each_plugin_panel(&mut |panel| {
             if let Some(canvas) = ::canvas::faces::canvas_of(panel.as_any()) {
@@ -3214,14 +3523,14 @@ fn a_landing_row_wears_the_stub_until_the_diff_is_dressed() {
     };
     let reserved = row_height(&app);
     assert!(
-        reserved > 0.0 && reserved < 600.0,
+        reserved > Pt(0.0) && reserved < Pt(300.0),
         "the landed SEED row stands at the reserved band, \
          not the undressed body: {reserved}"
     );
 
-    let size = gfx::Size::new(1100.0, 1500.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(750.0));
     let mut surface = gfx_raster::raster_tuple((1100, 1500)).expect("surface");
-    let mut trace: Vec<f32> = vec![reserved];
+    let mut trace: Vec<Pt> = vec![reserved];
     for _ in 0..40 {
         let _ = workbench_shell::test_driver::animate(
             &mut app,
@@ -3231,9 +3540,14 @@ fn a_landing_row_wears_the_stub_until_the_diff_is_dressed() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         let height = row_height(&app);
-        if (height - trace.last().copied().unwrap_or(0.0)).abs() > 0.5 {
+        if (height - trace.last().copied().unwrap_or(Pt::ZERO)).abs() > Pt(0.25) {
             trace.push(height);
         }
     }
@@ -3294,7 +3608,7 @@ fn a_diff_height_change_resizes_its_canvas_row_through_sync() {
         removed: Some(0),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -3313,7 +3627,7 @@ fn a_diff_height_change_resizes_its_canvas_row_through_sync() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let draw_settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -3336,12 +3650,17 @@ fn a_diff_height_change_resizes_its_canvas_row_through_sync() {
                     size,
                 )]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     draw_settle(&mut app, &mut surface, 40);
 
-    let row_height = |app: &Himark| -> f32 {
+    let row_height = |app: &Himark| -> Pt {
         let mut shot = None;
         app.for_each_plugin_panel(&mut |panel| {
             if let Some(canvas) = ::canvas::faces::canvas_of(panel.as_any()) {
@@ -3351,7 +3670,10 @@ fn a_diff_height_change_resizes_its_canvas_row_through_sync() {
         shot.expect("the built row")
     };
     let folded = row_height(&app);
-    assert!(folded > 0.0, "the row stands at a folded height: {folded}");
+    assert!(
+        folded > Pt(0.0),
+        "the row stands at a folded height: {folded}"
+    );
 
     // Edit the TARGET document in the identical run: the diff regrows a
     // changed region, so the fold there shrinks and the body grows.
@@ -3384,7 +3706,7 @@ fn a_diff_height_change_resizes_its_canvas_row_through_sync() {
 
     let regrown = row_height(&app);
     assert!(
-        regrown > folded + 10.0,
+        regrown > folded + Pt(5.0),
         "the diff grew but its canvas row did not resize: {folded} -> {regrown}"
     );
 }
@@ -3431,7 +3753,7 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
         removed: Some(2),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -3459,7 +3781,7 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
         }),
         Arc::new(|| {}),
     );
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let mut settle = |app: &mut Himark| {
         for _ in 0..40 {
@@ -3471,7 +3793,12 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app);
@@ -3500,15 +3827,15 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
     assert_eq!(layouts[0].1, editor::unified_diff::DiffLayout::Inline);
     let inline_height = rows[0].2;
     assert!(
-        inline_height < 1200.0,
+        inline_height < Pt(600.0),
         "the inline face folds the 600-line run: {inline_height}"
     );
 
     let chrome_top = editor::env::Themes::of(app.store())
         .part(::hikit::chrome::ToolbarChrome::KEY)
         .height;
-    let (face_x, band_y) = working_band_word(&app, 1100.0, "Side by side");
-    let _ = workbench_shell::test_driver::click(&mut app, face_x, band_y, 1100.0, 800.0);
+    let (face_x, band_y) = working_band_word(&app, Pt(550.0), "Side by side");
+    let _ = workbench_shell::test_driver::click(&mut app, face_x, band_y, Pt(550.0), Pt(400.0));
     let _ = workbench_shell::test_driver::mouse_up(&mut app, face_x, band_y);
     settle(&mut app);
     settle(&mut app);
@@ -3516,25 +3843,25 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
     let (rows, layouts) = probe(&app);
     assert_eq!(layouts[0].1, editor::unified_diff::DiffLayout::Split);
     assert!(
-        rows[0].2 < inline_height + 400.0,
+        rows[0].2 < inline_height + Pt(200.0),
         "the split face folds too — no blank wash of estimated lines \
          (was ~4350px when the halves never healed): {}",
         rows[0].2
     );
     let (left_height, right_height, _, left_width, right_width) = halves(&app)[0];
     assert!(
-        (left_height - right_height).abs() <= 1.0,
+        (left_height - right_height).abs() <= Pt(0.5),
         "the halves stand aligned: {left_height} vs {right_height}"
     );
     assert!(
-        left_width < 700.0 && (left_width - right_width).abs() <= 1.0,
+        left_width < Pt(350.0) && (left_width - right_width).abs() <= Pt(0.5),
         "each half wraps to the HALF-pane width: {left_width}/{right_width}"
     );
 
     // Back to inline: the row-level rewrap returns all editors to the
     // full row width, so the pair sync engages again.
-    let (face_x, band_y) = working_band_word(&app, 1100.0, "Inline");
-    let _ = workbench_shell::test_driver::click(&mut app, face_x, band_y, 1100.0, 800.0);
+    let (face_x, band_y) = working_band_word(&app, Pt(550.0), "Inline");
+    let _ = workbench_shell::test_driver::click(&mut app, face_x, band_y, Pt(550.0), Pt(400.0));
     let _ = workbench_shell::test_driver::mouse_up(&mut app, face_x, band_y);
     settle(&mut app);
     settle(&mut app);
@@ -3542,13 +3869,13 @@ fn the_split_face_folds_and_wraps_to_its_halves() {
     let (rows, layouts) = probe(&app);
     assert_eq!(layouts[0].1, editor::unified_diff::DiffLayout::Inline);
     assert!(
-        (rows[0].2 - inline_height).abs() < 200.0,
+        (rows[0].2 - inline_height).abs() < Pt(100.0),
         "the inline face comes back at its folded height: {} vs {inline_height}",
         rows[0].2
     );
     let (_, _, _, left_width, right_width) = halves(&app)[0];
     assert!(
-        (left_width - right_width).abs() <= 1.0 && left_width > 700.0,
+        (left_width - right_width).abs() <= Pt(0.5) && left_width > Pt(350.0),
         "the halves rewrap to the full row width for the pair sync: \
          {left_width}/{right_width}"
     );
@@ -3592,7 +3919,7 @@ fn reconcile_follows_the_change_set_without_flashing() {
             text::text::Text::from_string_exact(new_body),
             editor::markup::Markup::new(),
         );
-        prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0)
+        prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0))
     };
 
     let file_a = canvas_file("a.md", 1);
@@ -3699,7 +4026,7 @@ fn typing_in_a_canvas_row_updates_its_diff() {
         }),
         Arc::new(|| {}),
     );
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let settle = |app: &mut Himark| {
         for _ in 0..8 {
             let window = app.sole_window();
@@ -3737,7 +4064,7 @@ fn typing_in_a_canvas_row_updates_its_diff() {
         removed: Some(0),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
 
     let view = {
         let ui = app.ui_ctx();
@@ -3873,7 +4200,7 @@ fn an_unfocused_canvas_row_resyncs_from_the_dressing_sweep() {
         removed: Some(1),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -3892,7 +4219,7 @@ fn an_unfocused_canvas_row_resyncs_from_the_dressing_sweep() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface, rounds: usize| {
         for _ in 0..rounds {
@@ -3904,7 +4231,12 @@ fn an_unfocused_canvas_row_resyncs_from_the_dressing_sweep() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     let stale_now = |app: &Himark| -> bool {
@@ -4018,7 +4350,7 @@ fn canvases_sync_is_a_safe_no_op_when_current() {
     };
     let old = make("hello\n");
     let new = make("hello\n");
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0));
 
     let view = {
         let ui = app.ui_ctx();
@@ -4048,7 +4380,7 @@ fn canvases_sync_is_a_safe_no_op_when_current() {
     let window = app.sole_window();
     app.perform_batch(vec![workbench_shell::shell::viewport_resized(
         window,
-        gfx::Size::new(800.0, 600.0),
+        gfx::Size::new(Pt(400.0), Pt(300.0)),
     )]);
 
     // With no live Changes source the sync is a no-op: the row and its
@@ -4200,7 +4532,7 @@ fn releasing_the_last_view_frees_the_rows_documents() {
             text::text::Text::from_string_exact("One\n"),
             editor::markup::Markup::new(),
         );
-        prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0)
+        prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0))
     };
     let commit = changesview::hichanges::CanvasSource::Commit {
         folder: folder.clone(),
@@ -4310,7 +4642,7 @@ fn an_armed_row_prefetches_a_bounded_horizon() {
             text::text::Text::from_string_exact("One\n"),
             editor::markup::Markup::new(),
         );
-        prepared_pair(file.old.clone(), old, file.new.clone(), new, 1100.0)
+        prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(550.0))
     };
 
     let seed = file("seed.md", Some(1), Some(0));
@@ -4345,7 +4677,7 @@ fn an_armed_row_prefetches_a_bounded_horizon() {
 
     // Arming f00 launches ONLY itself and AIMS the queue at the
     // row-capped horizon — speculation is a trickle, never a flood.
-    let launched = view.arm_for_tests(&mut app.store_mut(), &location("f00.md"), 800.0);
+    let launched = view.arm_for_tests(&mut app.store_mut(), &location("f00.md"), Pt(400.0));
     assert_eq!(launched, 1, "the arm launches itself alone");
     let queue = view.probe_prefetch_queue(&app.store());
     assert_eq!(queue.len(), 8, "the queue holds the row-capped horizon");
@@ -4380,7 +4712,7 @@ fn an_armed_row_prefetches_a_bounded_horizon() {
     listing.push(file("h00.md", None, None));
     let launched = view.reconcile_for_tests(&mut app.store_mut(), listing);
     assert_eq!(launched, 0);
-    let launched = view.arm_for_tests(&mut app.store_mut(), &location("f09.md"), 800.0);
+    let launched = view.arm_for_tests(&mut app.store_mut(), &location("f09.md"), Pt(400.0));
     assert_eq!(launched, 1);
     let queue = view.probe_prefetch_queue(&app.store());
     assert_eq!(
@@ -4433,7 +4765,7 @@ fn seeded_working_canvas(
             make(old_body),
             file.new.clone(),
             make(new_body),
-            1100.0,
+            Pt(550.0),
         )
     };
     let view = {
@@ -4497,7 +4829,7 @@ fn a_retired_file_leaves_no_orphan_row() {
             make(o),
             loc(name),
             make(n),
-            1100.0,
+            Pt(550.0),
         )
     };
 
@@ -4832,14 +5164,14 @@ fn navigation_from_a_canvas_diff_stays_in_the_canvas() {
         ::editor::test_document::plain_document(&body("old a")),
         file_a.new.clone(),
         ::editor::test_document::plain_document(&body("new a")),
-        1100.0,
+        Pt(550.0),
     );
     let built_b = prepared_pair(
         file_b.old.clone(),
         ::editor::test_document::plain_document("old b\nfn b() {}\n"),
         file_b.new.clone(),
         ::editor::test_document::plain_document("new b\nfn b() {}\n"),
-        1100.0,
+        Pt(550.0),
     );
     let canvas = {
         let ui = app.ui_ctx();
@@ -4862,7 +5194,7 @@ fn navigation_from_a_canvas_diff_stays_in_the_canvas() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
     let mut settle = |app: &mut Himark| {
         for _ in 0..12 {
@@ -4874,7 +5206,12 @@ fn navigation_from_a_canvas_diff_stays_in_the_canvas() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app);
@@ -5050,7 +5387,7 @@ fn completion_serves_a_canvas_diff_face() {
         ::editor::test_document::plain_document("old "),
         file.new.clone(),
         ::editor::test_document::plain_document("value "),
-        1100.0,
+        Pt(550.0),
     );
     let canvas = {
         let ui = app.ui_ctx();
@@ -5069,7 +5406,7 @@ fn completion_serves_a_canvas_diff_face() {
     };
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
-    let size = gfx::Size::new(1100.0, 1500.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(750.0));
     let mut surface = gfx_raster::raster_tuple((1100, 1500)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..12 {
@@ -5081,7 +5418,12 @@ fn completion_serves_a_canvas_diff_face() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
@@ -5116,11 +5458,11 @@ fn completion_serves_a_canvas_diff_face() {
     // Click the face far right, past "value ": the caret lands at the
     // line end and the face holds the keyboard.
     // (Re-aimed off the band geometry, 2026-10-23.)
-    let face_y = working_band_word(&app, 1100.0, "Side by side").1
+    let face_y = working_band_word(&app, Pt(550.0), "Side by side").1
         + ::canvas::diff_header::file_band_height(app.store()) * 0.5
-        + 90.0;
-    let _ = workbench_shell::test_driver::click(&mut app, 900.0, face_y, 1100.0, 1500.0);
-    let _ = workbench_shell::test_driver::mouse_up(&mut app, 900.0, face_y);
+        + Pt(45.0);
+    let _ = workbench_shell::test_driver::click(&mut app, Pt(450.0), face_y, Pt(550.0), Pt(750.0));
+    let _ = workbench_shell::test_driver::mouse_up(&mut app, Pt(450.0), face_y);
     settle(&mut app, &mut surface);
     let focus = OpenDocuments::document_ref(app.store(), documents, right)
         .expect("right")
@@ -5253,7 +5595,7 @@ fn a_wrapped_canvas_line_stays_off_the_gutter() {
         // reality: the pair is built at the width of the moment and
         // the pane narrows later. The row-level rewrap must re-lay
         // the face at the shown width, ALL of it.
-        1100.0,
+        Pt(550.0),
     );
     let canvas = {
         let ui = app.ui_ctx();
@@ -5272,7 +5614,7 @@ fn a_wrapped_canvas_line_stays_off_the_gutter() {
     };
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
-    let size = gfx::Size::new(430.0, 600.0);
+    let size = gfx::Size::new(Pt(215.0), Pt(300.0));
     let mut surface = gfx_raster::raster_tuple((430, 600)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..16 {
@@ -5284,14 +5626,19 @@ fn a_wrapped_canvas_line_stays_off_the_gutter() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface);
     // Slam the panel's scroller to the clamp: the long line lives at
     // the very tail, past the rewrap's sync budget.
     for _ in 0..6 {
-        let _ = workbench_shell::test_driver::scroll_at(&mut app, 215.0, 300.0, 4000.0);
+        let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(107.5), Pt(150.0), Pt(2000.0));
         settle(&mut app, &mut surface);
     }
     if std::env::var_os("HIMARK_SHOT").is_some() {
@@ -5332,9 +5679,15 @@ fn a_wrapped_canvas_line_stays_off_the_gutter() {
     // split paints the line as ONE indented row — no column-0 rows
     // at all. And nothing BRIGHT ever paints left of the gutter
     // edge: the numbers' column holds no code.
-    let gutter = editor::env::Themes::of(app.store())
-        .part(::editor::theme::EditorGutterChrome::KEY)
-        .width as usize;
+    let grid = gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+    };
+    let gutter = grid
+        .x(editor::env::Themes::of(app.store())
+            .part(::editor::theme::EditorGutterChrome::KEY)
+            .width)
+        .0 as usize;
     let continuations: Vec<(usize, usize)> = starts
         .iter()
         .copied()
@@ -5394,7 +5747,7 @@ fn an_added_file_dresses_despite_a_landing_during_its_first_dressing() {
         ::editor::test_document::plain_document(""),
         file.new.clone(),
         ::editor::test_document::plain_document(&body),
-        1100.0,
+        Pt(550.0),
     );
     let canvas = {
         let ui = app.ui_ctx();
@@ -5481,9 +5834,14 @@ fn an_added_file_dresses_despite_a_landing_during_its_first_dressing() {
     }
     // One draw arms the row; the landing arrives before the dressing
     // could complete.
-    let size = gfx::Size::new(1100.0, 800.0);
+    let size = gfx::Size::new(Pt(550.0), Pt(400.0));
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        size,
+        gfx::Density(2.0),
+    );
     assert!(app.perform_batch(vec![workbench_shell::shell::windowed(
         window,
         Arc::new(Land(documents, right)),
@@ -5505,7 +5863,12 @@ fn an_added_file_dresses_despite_a_landing_during_its_first_dressing() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
         rounds += 1;
     }
     assert!(
@@ -5519,7 +5882,7 @@ fn an_added_file_dresses_despite_a_landing_during_its_first_dressing() {
 /// "Inline" on the split one), mirrored from `FileBand`: the words
 /// trail at the band's right inset — face · Open pane · Open source —
 /// under the summary strip and the window chrome.
-fn working_band_word(app: &Himark, width: f32, label: &str) -> (f32, f32) {
+fn working_band_word(app: &Himark, width: Pt, label: &str) -> (Pt, Pt) {
     let theme = editor::env::Themes::of(app.store());
     let diff = theme.part(::hikit::chrome::DiffChrome::KEY);
     let brief = hikit::ui::brief(app.store(), &app.ui_ctx());
@@ -5631,7 +5994,7 @@ fn dump_commit_canvas_screenshot() {
         removed: Some(35),
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 1400.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(700.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -5661,7 +6024,7 @@ fn dump_commit_canvas_screenshot() {
     );
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(2880.0, 1800.0);
+    let size = gfx::Size::new(Pt(1440.0), Pt(900.0));
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
     for _ in 0..24 {
         let _ = workbench_shell::test_driver::animate(
@@ -5672,7 +6035,12 @@ fn dump_commit_canvas_screenshot() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     let data = surface.snapshot().encode_png().expect("png");
     std::fs::write(format!("{dir}/commit-canvas.png"), &data[..]).expect("write");
@@ -5744,7 +6112,7 @@ fn dump_multi_file_commit_canvas_screenshot() {
             document(old),
             file.new.clone(),
             document(new),
-            1400.0,
+            Pt(700.0),
         )
     };
 
@@ -5793,7 +6161,7 @@ fn dump_multi_file_commit_canvas_screenshot() {
     );
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(2880.0, 1800.0);
+    let size = gfx::Size::new(Pt(1440.0), Pt(900.0));
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
     for _ in 0..24 {
         let _ = workbench_shell::test_driver::animate(
@@ -5804,14 +6172,19 @@ fn dump_multi_file_commit_canvas_screenshot() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     let data = surface.snapshot().encode_png().expect("png");
     std::fs::write(format!("{dir}/multi-file-canvas.png"), &data[..]).expect("write");
 
     // Scrolled into the first diff: the band pins under the chrome,
     // bare — its air is the diff row's tail, not the band's head.
-    let _ = workbench_shell::test_driver::scroll_at(&mut app, 1440.0, 900.0, 700.0);
+    let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(720.0), Pt(450.0), Pt(350.0));
     for _ in 0..12 {
         let _ = workbench_shell::test_driver::animate(
             &mut app,
@@ -5821,7 +6194,12 @@ fn dump_multi_file_commit_canvas_screenshot() {
         while let Ok(command) = arriving.try_recv() {
             app.perform_batch(vec![command]);
         }
-        let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+        let _ = app.draw_window_sized(
+            app.sole_window(),
+            &surface.canvas(),
+            size,
+            gfx::Density(2.0),
+        );
     }
     let data = surface.snapshot().encode_png().expect("png");
     std::fs::write(format!("{dir}/multi-file-canvas-scrolled.png"), &data[..]).expect("write");
@@ -5882,7 +6260,7 @@ fn dump_commit_control_screenshots() {
         removed: None,
         updated: 0,
     };
-    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, 2880.0);
+    let built = prepared_pair(file.old.clone(), old, file.new.clone(), new, Pt(1440.0));
     let canvas = {
         let ui = app.ui_ctx();
         let mut store = app.store_mut();
@@ -5901,7 +6279,7 @@ fn dump_commit_control_screenshots() {
     let panel = face_panel(&mut app, canvas);
     assert!(app.open_panel(app.sole_window(), panel));
 
-    let size = gfx::Size::new(2880.0, 1800.0);
+    let size = gfx::Size::new(Pt(1440.0), Pt(900.0));
     let mut surface = gfx_raster::raster_tuple((2880, 1800)).expect("surface");
     let settle = |app: &mut Himark, surface: &mut gfx_raster::Surface| {
         for _ in 0..12 {
@@ -5913,7 +6291,12 @@ fn dump_commit_control_screenshots() {
             while let Ok(command) = arriving.try_recv() {
                 app.perform_batch(vec![command]);
             }
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     let dump = |surface: &mut gfx_raster::Surface, name: &str| {
@@ -5926,7 +6309,11 @@ fn dump_commit_control_screenshots() {
     // A press beside the byline (under the header and the summary
     // strip) hands the subject the keyboard.
     assert!(workbench_shell::test_driver::click(
-        &mut app, 1200.0, 245.0, 2880.0, 1800.0
+        &mut app,
+        Pt(600.0),
+        Pt(122.5),
+        Pt(1440.0),
+        Pt(900.0)
     ));
     assert!(workbench_shell::test_driver::type_text(
         &mut app,

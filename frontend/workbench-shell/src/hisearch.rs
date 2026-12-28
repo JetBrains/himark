@@ -286,12 +286,13 @@ pub fn toolbar_button() -> ::workbench::toolbar::ToolbarButton {
         label: "Find",
         order: 0.5,
         side: ::workbench::toolbar::ToolbarSide::Right,
-        glyph: Arc::new(|canvas, rect, color| {
+        glyph: Arc::new(|canvas, grid, rect, color| {
+            let rect = grid.rect(rect);
             let mut paint = gfx::Paint::default();
             paint.set_anti_alias(true);
             paint.set_color(color);
             paint.set_style(gfx::paint::Style::Stroke);
-            paint.set_stroke_width((rect.width() * 0.09).max(1.0));
+            paint.set_stroke_width((rect.width() * 0.09).max(gfx::Px(1.0)));
             paint.set_stroke_cap(gfx::paint::Cap::Round);
             let radius = rect.width() * 0.32;
             let center = gfx::Point::new(

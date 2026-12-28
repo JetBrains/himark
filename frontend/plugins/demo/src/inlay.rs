@@ -3,7 +3,7 @@
 
 use std::{ops::Range, sync::OnceLock};
 
-use gfx::{Canvas, Color, Font, FontStyle, Paint, Rect, Size, Typeface};
+use gfx::{Canvas, Color, Font, FontStyle, Grid, Paint, Point, Pt, Rect, Size, Typeface};
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
@@ -305,76 +305,98 @@ impl DemoInlay {
     fn target_size(mode: InlayMode, expanded: bool) -> Size {
         match mode {
             InlayMode::Left | InlayMode::Right => match expanded {
-                true => Size::new(220.0, 56.0),
-                false => Size::new(128.0, 40.0),
+                true => Size::new(Pt(110.0), Pt(28.0)),
+                false => Size::new(Pt(64.0), Pt(20.0)),
             },
             InlayMode::Above | InlayMode::Under => match expanded {
-                true => Size::new(520.0, 96.0),
-                false => Size::new(360.0, 72.0),
+                true => Size::new(Pt(260.0), Pt(48.0)),
+                false => Size::new(Pt(180.0), Pt(36.0)),
             },
             InlayMode::Instead(_) => match expanded {
-                true => Size::new(520.0, 64.0),
-                false => Size::new(430.0, 46.0),
+                true => Size::new(Pt(260.0), Pt(32.0)),
+                false => Size::new(Pt(215.0), Pt(23.0)),
             },
         }
     }
 
     fn size_for(&self, constraints: Constraints) -> Size {
-        let max_width = constraints.max.width.max(1.0);
+        let max_width = constraints.max.width.max(Pt(0.5));
         let size = self.size.value();
         Size::new(size.width.min(max_width), size.height)
     }
 
-    fn paint(&self, canvas: &Canvas<'_>, rect: Rect) {
+    fn paint(&self, canvas: &Canvas<'_>, grid: Grid, rect: Rect) {
         let size = rect.size();
         let palette = palette(self.tone, self.expanded);
         let radius = match self.mode {
-            InlayMode::Instead(_) => 10.0,
-            _ => 7.0,
+            InlayMode::Instead(_) => Pt(5.0),
+            _ => Pt(3.5),
         };
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
 
         paint.set_color(palette.glow);
         canvas.draw_round_rect(
-            Rect::from_xywh(
-                1.0,
-                2.0,
-                (size.width - 2.0).max(1.0),
-                (size.height - 2.0).max(1.0),
-            ),
-            radius + 2.0,
-            radius + 2.0,
+            grid.rect(Rect::from_xywh(
+                Pt(0.5),
+                Pt(1.0),
+                (size.width - Pt(1.0)).max(Pt(0.5)),
+                (size.height - Pt(1.0)).max(Pt(0.5)),
+            )),
+            grid.length(radius + Pt(1.0)),
+            grid.length(radius + Pt(1.0)),
             &paint,
         );
 
         paint.set_color(palette.fill);
         canvas.draw_round_rect(
-            Rect::from_xywh(0.0, 0.0, size.width.max(1.0), (size.height - 1.0).max(1.0)),
-            radius,
-            radius,
+            grid.rect(Rect::from_xywh(
+                Pt::ZERO,
+                Pt::ZERO,
+                size.width.max(Pt(0.5)),
+                (size.height - Pt(0.5)).max(Pt(0.5)),
+            )),
+            grid.length(radius),
+            grid.length(radius),
             &paint,
         );
 
         paint.set_color(palette.accent);
         canvas.draw_round_rect(
-            Rect::from_xywh(7.0, 7.0, 5.0, (size.height - 14.0).max(5.0)),
-            2.5,
-            2.5,
+            grid.rect(Rect::from_xywh(
+                Pt(3.5),
+                Pt(3.5),
+                Pt(2.5),
+                (size.height - Pt(7.0)).max(Pt(2.5)),
+            )),
+            grid.length(Pt(1.25)),
+            grid.length(Pt(1.25)),
             &paint,
         );
-        canvas.draw_circle((size.width - 16.0, 14.0).into(), 3.0, &paint);
+        canvas.draw_circle(
+            grid.point(Point::new(size.width - Pt(8.0), Pt(7.0))),
+            grid.length(Pt(1.5)),
+            &paint,
+        );
         if self.expanded {
-            canvas.draw_circle((size.width - 27.0, size.height - 13.0).into(), 4.0, &paint);
-            canvas.draw_circle((size.width - 40.0, size.height - 13.0).into(), 2.5, &paint);
+            canvas.draw_circle(
+                grid.point(Point::new(size.width - Pt(13.5), size.height - Pt(6.5))),
+                grid.length(Pt(2.0)),
+                &paint,
+            );
+            canvas.draw_circle(
+                grid.point(Point::new(size.width - Pt(20.0), size.height - Pt(6.5))),
+                grid.length(Pt(1.25)),
+                &paint,
+            );
         }
     }
 
     fn title_font(&self) -> Font {
         let font_size = match self.mode {
-            InlayMode::Instead(_) => 18.0,
-            InlayMode::Above | InlayMode::Under => 18.0,
-            InlayMode::Left | InlayMode::Right => 16.0,
+            InlayMode::Instead(_) => Pt(9.0),
+            InlayMode::Above | InlayMode::Under => Pt(9.0),
+            InlayMode::Left | InlayMode::Right => Pt(8.0),
         };
         demo_font(font_size)
     }
@@ -459,7 +481,7 @@ impl<'a> DemoInlayLayout<'a> {
         let DemoInlayLayout { this, ui } = *self;
         let size = this.size_for(constraints);
         let card = imba::leaf::leaf(size.width, size.height)
-            .paint_instead(|_arena, canvas, rect| this.paint(canvas, rect))
+            .paint_instead(|_arena, canvas, grid, rect| this.paint(canvas, grid, rect))
             .event({
                 let animating = this.size.running();
                 move |_arena, event, _size| match event {
@@ -477,14 +499,14 @@ impl<'a> DemoInlayLayout<'a> {
         // The card's TITLE is an `imba::layout::text` over the painted
         // chrome at exact baseline parity (top = the old rounded
         // `baseline(height, mode)` line − ascent, x = the old
-        // 18.0); presses fall through the text to the card leaf
+        // 9.0); presses fall through the text to the card leaf
         // underneath, which keeps the old toggle/clock handling.
         let font = this.title_font();
         let ascent = -font.metrics().1.ascent;
         let mut frame = imba::container::container(arena, size);
-        frame.place(0.0, 0.0, card);
+        frame.place(Pt::ZERO, Pt::ZERO, card);
         frame.place_boxed(
-            18.0,
+            Pt(9.0),
             baseline(size.height, this.mode) - ascent,
             imba::layout::text(
                 ui,
@@ -510,7 +532,7 @@ impl<'a> imba::layout::Layout<'a, <DemoInlay as imba::View>::Command> for DemoIn
     }
 }
 
-fn demo_font(size: f32) -> Font {
+fn demo_font(size: Pt) -> Font {
     static TYPEFACE: OnceLock<Option<Typeface>> = OnceLock::new();
     let typeface = TYPEFACE
         .get_or_init(|| gfx::font::default_typeface(FontStyle::normal()))
@@ -563,10 +585,10 @@ fn mode_label(mode: InlayMode) -> &'static str {
     }
 }
 
-fn baseline(height: f32, mode: InlayMode) -> f32 {
+fn baseline(height: Pt, mode: InlayMode) -> Pt {
     match mode {
-        InlayMode::Instead(_) => (height * 0.5 + 5.0).round(),
-        _ => (height * 0.5 + 4.0).round(),
+        InlayMode::Instead(_) => (height * 0.5 + Pt(2.5)).round(),
+        _ => (height * 0.5 + Pt(2.0)).round(),
     }
 }
 

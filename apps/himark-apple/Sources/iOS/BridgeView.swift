@@ -38,7 +38,6 @@ class HimarkBridgeView: UIView {
     var markedTextStyle: [NSAttributedString.Key: Any]?
     lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
 
-    var pixelScale: CGFloat { metalLayer.contentsScale }
     private var surface: MetalSurface!
     private var link: CADisplayLink?
     private var needsRedraw = true
@@ -129,12 +128,9 @@ class HimarkBridgeView: UIView {
     }
 
     func seatRevealHandler() {
-        engine.onReveal(bridge: bridgeId) { [weak self] pixels, placement in
+        engine.onReveal(bridge: bridgeId) { [weak self] rect, placement in
             guard let self, let onReveal = self.onReveal else { return }
-            let s = self.pixelScale
-            onReveal(CGRect(x: pixels.minX / s, y: pixels.minY / s,
-                            width: pixels.width / s, height: pixels.height / s),
-                     placement)
+            onReveal(rect, placement)
         }
     }
 
@@ -204,9 +200,8 @@ class HimarkBridgeView: UIView {
             let now = CACurrentMediaTime()
             let dt = min(now - lastTick, 1.0 / 30.0)
             lastTick = now
-            let s = Float(metalLayer.contentsScale)
-            let (x, y) = devicePoint(glidePoint)
-            let dy = Float(glide.y * dt) * s
+            let (x, y) = enginePoint(glidePoint)
+            let dy = Float(glide.y * dt)
             send(himark_event_scroll(x, y, 0, -dy, UInt32(HIMARK_SCROLL_PHASE_NONE)))
             let decay = CGFloat(pow(0.998, dt * 1000.0))
             glide.x *= decay
@@ -353,7 +348,8 @@ class HimarkBridgeView: UIView {
             renderOverlaySlice(origin, scale: scale, pixelWidth: w, pixelHeight: h)
         } else {
             switch engine.renderBridge(bridge: bridgeId, into: surface,
-                                       pixelWidth: w, pixelHeight: h, scale: Float(scale)) {
+                                       width: Float(target.width), height: Float(target.height),
+                                       scale: Float(scale)) {
             case .reconciling:
                 needsRedraw = true
             case .painted:
@@ -376,17 +372,16 @@ class HimarkBridgeView: UIView {
         _ origin: CGPoint, scale: CGFloat, pixelWidth w: Int32, pixelHeight h: Int32
     ) {
         let raw = engine.raw
-        guard himark_bridge_layout(
-            raw, bridgeId, Float(bounds.width * scale), Float(bounds.height * scale))
+        guard himark_bridge_layout(raw, bridgeId, Float(bounds.width), Float(bounds.height))
         else { return }
-        let ox = Float(origin.x * scale)
-        let oy = Float(origin.y * scale)
+        let ox = Float(origin.x)
+        let oy = Float(origin.y)
         guard himark_layout_realize(
-            raw, bridgeId, ox, oy, Float(bounds.width * scale), Float(bounds.height * scale))
+            raw, bridgeId, ox, oy, Float(bounds.width), Float(bounds.height))
         else { return }
         let changed = himark_surface_frame_paint(
             raw, bridgeId, surface.raw, ox, oy,
-            Float(bounds.width * scale), Float(bounds.height * scale), Float(scale))
+            Float(bounds.width), Float(bounds.height), Float(scale))
         if OverlayHostView.traceOverlay {
             NSLog("[overlay] slice bridge \(bridgeId.raw): \(w)x\(h) at (\(ox),\(oy)) changed \(changed)")
         }
@@ -403,19 +398,19 @@ class HimarkBridgeView: UIView {
         _ visible: CGRect, scale: CGFloat, pixelWidth w: Int32, pixelHeight h: Int32
     ) -> Bool {
         let raw = engine.raw
-        guard himark_bridge_layout(raw, bridgeId, Float(bounds.width * scale), .infinity)
+        guard himark_bridge_layout(raw, bridgeId, Float(bounds.width), .infinity)
         else { return false }
         var cw: Float = 0
         var ch: Float = 0
         _ = himark_layout_size(raw, bridgeId, &cw, &ch)
 
-        let offsetY = Float(max(visible.minY, 0) * scale)
+        let offsetY = Float(max(visible.minY, 0))
         guard himark_layout_realize(
-            raw, bridgeId, 0, offsetY, Float(visible.width * scale), Float(visible.height * scale))
+            raw, bridgeId, 0, offsetY, Float(visible.width), Float(visible.height))
         else { return false }
         let changed = himark_surface_frame_paint(
             raw, bridgeId, surface.raw, 0, offsetY,
-            Float(visible.width * scale), Float(visible.height * scale), Float(scale))
+            Float(visible.width), Float(visible.height), Float(scale))
         if changed {
             needsRedraw = true
         }
@@ -427,7 +422,7 @@ class HimarkBridgeView: UIView {
         // an outstanding layout would die refused and the band would
         // paint twice per streamed change.
         if ch.isFinite {
-            onContentMeasured?(CGSize(width: bounds.width, height: CGFloat(ch) / scale))
+            onContentMeasured?(CGSize(width: bounds.width, height: CGFloat(ch)))
         }
         return true
     }
@@ -569,10 +564,11 @@ class HimarkBridgeView: UIView {
 
     func documentText() -> String? { engine.documentText(bridge: bridgeId) }
 
-    private func devicePoint(_ p: CGPoint) -> (Float, Float) {
-        let s = Float(metalLayer.contentsScale)
+    /// A point of this view in the engine's coordinates: points,
+    /// from the corner of the content an overlay slice shares.
+    private func enginePoint(_ p: CGPoint) -> (Float, Float) {
         let o = overlayOrigin ?? .zero
-        return (Float(p.x + o.x) * s, Float(p.y + o.y) * s)
+        return (Float(p.x + o.x), Float(p.y + o.y))
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -581,7 +577,7 @@ class HimarkBridgeView: UIView {
 
     @objc private func onTap(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: self)
-        let (x, y) = devicePoint(point)
+        let (x, y) = enginePoint(point)
         // While overlays stand, the ENGINE'S SCRIM owns this pane's
         // taps — the overlay frame shares this pane's coordinates,
         // so the point travels untranslated; the scrim turns it into
@@ -653,9 +649,8 @@ class HimarkBridgeView: UIView {
     private var lastPan: CGPoint = .zero
     @objc private func onPan(_ gesture: UIPanGestureRecognizer) {
         let t = gesture.translation(in: self)
-        let (x, y) = devicePoint(gesture.location(in: self))
-        let s = Float(metalLayer.contentsScale)
-        let (dx, dy) = (Float(t.x - lastPan.x) * s, Float(t.y - lastPan.y) * s)
+        let (x, y) = enginePoint(gesture.location(in: self))
+        let (dx, dy) = (Float(t.x - lastPan.x), Float(t.y - lastPan.y))
         lastPan = gesture.state == .ended ? .zero : t
         if gesture.state == .began { lastPan = .zero; glide = .zero }
         send(himark_event_scroll(x, y, -dx, -dy, UInt32(HIMARK_SCROLL_PHASE_NONE)))

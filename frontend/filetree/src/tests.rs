@@ -259,22 +259,26 @@ fn folders_added_mid_session_join_on_paint() {
     let paint = |view: &SessionTreeView, store: &Store| -> Vec<TreeCommand> {
         let arena = imba::arena::Arena::default();
         let ui = ::editor::test_document::test_ui();
-        let size = gfx::Size::new(400.0, 600.0);
+        let size = gfx::Size::new(Pt(200.0), Pt(300.0));
         let widget = imba::layout::Layout::layout(
             imba::View::display(view, &arena, store, &ui),
             &arena,
             imba::constraints::Constraints::tight(size),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(Pt(200.0), Pt(300.0)));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
             &arena,
             &imba::event::Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: true,
             },
-            gfx::Rect::from_wh(400.0, 600.0),
+            gfx::Rect::from_wh(Pt(200.0), Pt(300.0)),
         )
         .into_commands()
     };
@@ -626,18 +630,22 @@ fn an_unfocused_paint_cancels_the_edit() {
         let widget = imba::layout::Layout::layout(
             imba::View::display(&view, &arena, &store, test_ui),
             &arena,
-            imba::constraints::Constraints::tight(gfx::Size::new(400.0, 600.0)),
+            imba::constraints::Constraints::tight(gfx::Size::new(Pt(200.0), Pt(300.0))),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(Pt(200.0), Pt(300.0)));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
             &arena,
             &imba::event::Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: false,
             },
-            gfx::Rect::from_wh(400.0, 600.0),
+            gfx::Rect::from_wh(Pt(200.0), Pt(300.0)),
         )
         .into_commands()
     };
@@ -695,18 +703,22 @@ fn a_departed_folder_leaves_the_tree_on_paint() {
         let widget = imba::layout::Layout::layout(
             imba::View::display(&view, &arena, &store, test_ui),
             &arena,
-            imba::constraints::Constraints::tight(gfx::Size::new(400.0, 600.0)),
+            imba::constraints::Constraints::tight(gfx::Size::new(Pt(200.0), Pt(300.0))),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(Pt(200.0), Pt(300.0)));
         let mut surface = gfx_raster::raster_tuple((400, 600)).expect("a surface");
         imba::Widget::handle_event(
             &widget,
             &arena,
             &imba::event::Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: true,
             },
-            gfx::Rect::from_wh(400.0, 600.0),
+            gfx::Rect::from_wh(Pt(200.0), Pt(300.0)),
         )
         .into_commands()
     };
@@ -1098,18 +1110,18 @@ fn a_theme_switch_re_resolves_the_selection_style() {
     let commands = {
         let arena = imba::arena::Arena::default();
         let ui = ::editor::test_document::test_ui();
-        let size = gfx::Size::new(400.0, 600.0);
+        let size = gfx::Size::new(Pt(400.0), Pt(600.0));
         let widget = imba::layout::Layout::layout(
             imba::View::display(&view, &arena, &store, &ui),
             &arena,
             imba::constraints::Constraints::tight(size),
         );
-        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(400.0, 600.0));
+        let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(Pt(400.0), Pt(600.0)));
         imba::Widget::handle_event(
             &widget,
             &arena,
             &imba::event::Event::ThemeChanged,
-            gfx::Rect::from_wh(400.0, 600.0),
+            gfx::Rect::from_wh(Pt(400.0), Pt(600.0)),
         )
         .into_commands()
     };

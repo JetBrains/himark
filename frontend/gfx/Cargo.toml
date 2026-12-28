@@ -10,3 +10,5 @@ edition = "2021"
 skrifa = "0.46"
 fontique = { version = "0.12", features = ["system", "fontconfig-dlopen"] }
 unicode-script = "0.5"
+# A theme names its lengths in points.
+serde = { version = "1", features = ["derive"] }

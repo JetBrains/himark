@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gfx::Color;
+use gfx::{Color, Pt};
 use serde::Deserialize;
 
 pub use imba::theme::{parse_color, Key, Rgba, Theme, TypeRole};
@@ -340,7 +340,7 @@ pub struct TextAttributes {
 
     pub font_families: Option<std::sync::Arc<[String]>>,
 
-    pub font_size: Option<f32>,
+    pub font_size: Option<Pt>,
 
     /// A weight on the CSS scale (100..900): a variable family (the
     /// chrome face) instances its axis to it; `bold` stays the static
@@ -358,11 +358,11 @@ pub struct TextAttributes {
 
     pub rule: Option<Color>,
 
-    pub block_gap: Option<f32>,
+    pub block_gap: Option<Pt>,
 
-    pub inset: Option<f32>,
+    pub inset: Option<Pt>,
 
-    pub block_height: Option<f32>,
+    pub block_height: Option<Pt>,
 
     pub alignment: Option<TextAlignment>,
 
@@ -399,7 +399,7 @@ pub fn light() -> Theme {
 }
 
 /// The embedded iOS dark theme — the same inks, the PHONE's metrics:
-/// physical pixels for a 3x screen, rows that are tap targets, the
+/// rows that are tap targets, the
 /// phone's insets (assets/README.md, "The iOS pair").
 pub fn ios() -> Theme {
     static IOS: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
@@ -531,7 +531,7 @@ impl TextAttributes {
             self.rule = over.rule;
         }
         if let Some(inset) = over.inset {
-            self.inset = Some(self.inset.unwrap_or(0.0) + inset);
+            self.inset = Some(self.inset.unwrap_or(Pt::ZERO) + inset);
         }
         if over.block_gap.is_some() {
             self.block_gap = over.block_gap;
@@ -569,18 +569,18 @@ struct RawEntry {
 
     background_height: Option<String>,
     font_families: Option<Vec<String>>,
-    font_size: Option<f32>,
+    font_size: Option<Pt>,
     font_weight: Option<f32>,
     font_width: Option<f32>,
     line_height: Option<f32>,
     gutter: Option<String>,
     rule: Option<String>,
     #[serde(default)]
-    block_gap: Option<f32>,
+    block_gap: Option<Pt>,
     #[serde(default)]
-    inset: Option<f32>,
+    inset: Option<Pt>,
     #[serde(default)]
-    block_height: Option<f32>,
+    block_height: Option<Pt>,
     #[serde(default)]
     alignment: Option<String>,
     #[serde(default)]
@@ -751,94 +751,94 @@ impl Default for TypeChrome {
     fn default() -> Self {
         Self {
             query: TypeRole {
-                size: 88.0,
+                size: Pt(44.0),
                 weight: 300.0,
                 width: 100.0,
-                tracking: -1.76,
+                tracking: Pt(-0.88),
                 line_height: 1.18,
             },
             query_small: TypeRole {
-                size: 88.0,
+                size: Pt(44.0),
                 weight: 300.0,
                 width: 100.0,
-                tracking: -1.76,
+                tracking: Pt(-0.88),
                 line_height: 1.18,
             },
             headline: TypeRole {
-                size: 64.0,
+                size: Pt(32.0),
                 weight: 560.0,
                 width: 88.0,
-                tracking: -1.28,
+                tracking: Pt(-0.64),
                 line_height: 1.08,
             },
             display: TypeRole {
-                size: 48.0,
+                size: Pt(24.0),
                 weight: 560.0,
                 width: 100.0,
-                tracking: -0.72,
+                tracking: Pt(-0.36),
                 line_height: 1.0,
             },
             prompt: TypeRole {
-                size: 44.0,
+                size: Pt(22.0),
                 weight: 520.0,
                 width: 100.0,
-                tracking: -0.44,
+                tracking: Pt(-0.22),
                 line_height: 1.27,
             },
             title: TypeRole {
-                size: 34.0,
+                size: Pt(17.0),
                 weight: 640.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.0,
             },
             subtitle: TypeRole {
-                size: 30.0,
+                size: Pt(15.0),
                 weight: 400.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.0,
             },
             reading: TypeRole {
-                size: 30.0,
+                size: Pt(15.0),
                 weight: 400.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.6,
             },
             row: TypeRole {
-                size: 30.0,
+                size: Pt(15.0),
                 weight: 400.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.86,
             },
             row_strong: TypeRole {
-                size: 30.0,
+                size: Pt(15.0),
                 weight: 560.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.86,
             },
             brief: TypeRole {
-                size: 26.0,
+                size: Pt(13.0),
                 weight: 400.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.0,
             },
             label: TypeRole {
-                size: 22.0,
+                size: Pt(11.0),
                 weight: 600.0,
                 width: 100.0,
-                tracking: 2.2,
+                tracking: Pt(1.1),
                 line_height: 1.0,
             },
             margin: TypeRole {
-                size: 22.0,
+                size: Pt(11.0),
                 weight: 400.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt(0.0),
                 line_height: 1.0,
             },
             mono_family: "JetBrains Mono".to_owned(),
@@ -853,21 +853,21 @@ impl ScrollStripeChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct ScrollStripeChrome {
-    pub width: f32,
+    pub width: Pt,
 
     /// The lane's gap LEFT of the scrollbar's own lane — the marks
     /// and the knob never contend.
-    pub inset: f32,
+    pub inset: Pt,
 
-    pub min_height: f32,
+    pub min_height: Pt,
 }
 
 impl Default for ScrollStripeChrome {
     fn default() -> Self {
         Self {
-            width: 8.0,
-            inset: 6.0,
-            min_height: 6.0,
+            width: Pt(4.0),
+            inset: Pt(3.0),
+            min_height: Pt(3.0),
         }
     }
 }
@@ -879,17 +879,17 @@ impl EditorGutterChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct EditorGutterChrome {
-    pub width: f32,
-    pub number_size: f32,
+    pub width: Pt,
+    pub number_size: Pt,
     pub number_color: Rgba,
 
-    pub pad: f32,
+    pub pad: Pt,
 
-    pub fold_size: f32,
+    pub fold_size: Pt,
 
-    pub stripe_width: f32,
+    pub stripe_width: Pt,
 
-    pub stripe_inset: f32,
+    pub stripe_inset: Pt,
     pub stripe_added: Rgba,
     pub stripe_modified: Rgba,
 
@@ -900,13 +900,13 @@ impl Default for EditorGutterChrome {
     // The dark theme.json values — a part's default IS the dark look.
     fn default() -> Self {
         Self {
-            width: 128.0,
-            number_size: 24.0,
+            width: Pt(64.0),
+            number_size: Pt(12.0),
             number_color: Rgba(Color::new(0xff5d5d66)),
-            pad: 28.0,
-            fold_size: 22.0,
-            stripe_width: 6.0,
-            stripe_inset: 6.0,
+            pad: Pt(14.0),
+            fold_size: Pt(11.0),
+            stripe_width: Pt(3.0),
+            stripe_inset: Pt(3.0),
             stripe_added: Rgba(Color::new(0xcc3ecf6e)),
             stripe_modified: Rgba(Color::new(0xcc4fa3e0)),
             stripe_deleted: Rgba(Color::new(0xcceb5d5d)),
@@ -921,9 +921,9 @@ impl FoldChipChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct FoldChipChrome {
-    pub width: f32,
-    pub height: f32,
-    pub radius: f32,
+    pub width: Pt,
+    pub height: Pt,
+    pub radius: Pt,
     pub fill: Rgba,
     pub dots: Rgba,
 }
@@ -932,9 +932,9 @@ impl Default for FoldChipChrome {
     // The dark theme.json values — a part's default IS the dark look.
     fn default() -> Self {
         Self {
-            width: 46.0,
-            height: 26.0,
-            radius: 8.0,
+            width: Pt(23.0),
+            height: Pt(13.0),
+            radius: Pt(4.0),
             fill: Rgba(Color::new(0x2e9b9b9f)),
             dots: Rgba(Color::new(0xc8aebce0)),
         }
@@ -950,41 +950,41 @@ impl WindowChrome {
 pub struct WindowChrome {
     pub background: Rgba,
     pub divider: Rgba,
-    pub divider_width: f32,
+    pub divider_width: Pt,
 
-    pub divider_inset: f32,
+    pub divider_inset: Pt,
     pub margin_ratio: f32,
-    pub margin_min: f32,
-    pub margin_max: f32,
+    pub margin_min: Pt,
+    pub margin_max: Pt,
     pub top_ratio: f32,
-    pub top_min: f32,
-    pub top_max: f32,
+    pub top_min: Pt,
+    pub top_max: Pt,
 
-    pub content_pad: f32,
+    pub content_pad: Pt,
 
-    pub min_editor_width: f32,
+    pub min_editor_width: Pt,
 
-    pub first_pane_width: f32,
+    pub first_pane_width: Pt,
 
     /// The side column (the dock: History · Files · Find · Changes ·
     /// Comments) at rest, and the drawer (Sessions, Contents).
-    pub side_width: f32,
+    pub side_width: Pt,
 
     /// The chat column never shrinks below this.
-    pub chat_min_width: f32,
+    pub chat_min_width: Pt,
 
     /// The main area keeps at least this much beside the chat column;
     /// below that the chat yields the window.
-    pub main_min_width: f32,
+    pub main_min_width: Pt,
 
     /// Where each column's TEXT EDGE stands — the transcript's prose
     /// (past the voice gutter), the code column (past the line
     /// numbers), the side column (past the rail).
-    pub chat_text_edge: f32,
-    pub code_text_edge: f32,
-    pub side_text_edge: f32,
+    pub chat_text_edge: Pt,
+    pub code_text_edge: Pt,
+    pub side_text_edge: Pt,
     /// The side column's right inset.
-    pub side_trailing: f32,
+    pub side_trailing: Pt,
 }
 
 impl PanelChrome {
@@ -994,13 +994,13 @@ impl PanelChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct PanelChrome {
-    pub header_height: f32,
+    pub header_height: Pt,
     pub header_fill: Rgba,
     pub header_rule: Rgba,
     pub title_color: Rgba,
-    pub title_size: f32,
-    pub title_x: f32,
-    pub title_baseline: f32,
+    pub title_size: Pt,
+    pub title_x: Pt,
+    pub title_baseline: Pt,
 }
 
 impl CaretChrome {
@@ -1013,25 +1013,25 @@ pub struct CaretChrome {
     pub color: Rgba,
 
     pub selection: Rgba,
-    pub width: f32,
+    pub width: Pt,
 
-    pub inset: f32,
-    pub min_height: f32,
+    pub inset: Pt,
+    pub min_height: Pt,
 
     /// An INPUT's caret (a query, a filter, the composer): the LIVE
     /// ink, thicker than the code caret (docs/Design.md).
     #[serde(default = "live_caret_color")]
     pub input_color: Rgba,
     #[serde(default = "live_caret_width")]
-    pub input_width: f32,
+    pub input_width: Pt,
 }
 
 fn live_caret_color() -> Rgba {
     Rgba(Color::new(0xfff2b544))
 }
 
-fn live_caret_width() -> f32 {
-    4.0
+fn live_caret_width() -> Pt {
+    Pt(2.0)
 }
 
 /// The sticky scope band: the enclosing declarations pinned at the
@@ -1064,8 +1064,8 @@ impl CodePanelChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct CodePanelChrome {
-    pub top_offset: f32,
-    pub radius: f32,
+    pub top_offset: Pt,
+    pub radius: Pt,
 }
 
 impl RuleChrome {
@@ -1075,8 +1075,8 @@ impl RuleChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct RuleChrome {
-    pub offset: f32,
-    pub thickness: f32,
+    pub offset: Pt,
+    pub thickness: Pt,
 }
 
 impl GutterChrome {
@@ -1086,9 +1086,9 @@ impl GutterChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct GutterChrome {
-    pub width: f32,
+    pub width: Pt,
 
-    pub inset: f32,
+    pub inset: Pt,
 }
 
 impl ScrollbarChrome {
@@ -1099,13 +1099,13 @@ impl ScrollbarChrome {
 #[serde(default)]
 pub struct ScrollbarChrome {
     pub color: Rgba,
-    pub width: f32,
+    pub width: Pt,
 
-    pub margin: f32,
-    pub radius: f32,
-    pub min_knob: f32,
+    pub margin: Pt,
+    pub radius: Pt,
+    pub min_knob: Pt,
 
-    pub track_inset: f32,
+    pub track_inset: Pt,
 }
 
 impl ScrollbarChrome {
@@ -1131,26 +1131,26 @@ impl SearchChrome {
 #[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct SearchChrome {
-    pub input_height: f32,
-    pub pad: f32,
+    pub input_height: Pt,
+    pub pad: Pt,
 
-    pub input_outset: f32,
+    pub input_outset: Pt,
 
-    pub input_pad_x: f32,
-    pub input_pad_y: f32,
+    pub input_pad_x: Pt,
+    pub input_pad_y: Pt,
     pub input_fill: Rgba,
-    pub group_header: f32,
+    pub group_header: Pt,
     pub group_fill: Rgba,
     pub group_text: Rgba,
-    pub group_text_x: f32,
-    pub group_font_size: f32,
+    pub group_text_x: Pt,
+    pub group_font_size: Pt,
 
     pub group_separator: Rgba,
-    pub group_separator_thickness: f32,
+    pub group_separator_thickness: Pt,
 
     pub row_separator: Rgba,
-    pub row_separator_inset: f32,
-    pub row_separator_thickness: f32,
+    pub row_separator_inset: Pt,
+    pub row_separator_thickness: Pt,
 }
 
 impl Default for WindowChrome {
@@ -1158,24 +1158,24 @@ impl Default for WindowChrome {
         Self {
             background: Rgba(Color::new(0xff0d0d0f)),
             divider: Rgba(Color::new(0xff222226)),
-            divider_width: 1.0,
-            divider_inset: 0.0,
+            divider_width: Pt(0.5),
+            divider_inset: Pt(0.0),
             margin_ratio: 0.0,
-            margin_min: 0.0,
-            margin_max: 0.0,
+            margin_min: Pt(0.0),
+            margin_max: Pt(0.0),
             top_ratio: 0.0,
-            top_min: 0.0,
-            top_max: 0.0,
-            content_pad: 56.0,
-            min_editor_width: 160.0,
-            first_pane_width: 900.0,
-            side_width: 720.0,
-            chat_min_width: 840.0,
-            main_min_width: 1120.0,
-            chat_text_edge: 176.0,
-            code_text_edge: 128.0,
-            side_text_edge: 100.0,
-            side_trailing: 40.0,
+            top_min: Pt(0.0),
+            top_max: Pt(0.0),
+            content_pad: Pt(28.0),
+            min_editor_width: Pt(80.0),
+            first_pane_width: Pt(450.0),
+            side_width: Pt(360.0),
+            chat_min_width: Pt(420.0),
+            main_min_width: Pt(560.0),
+            chat_text_edge: Pt(88.0),
+            code_text_edge: Pt(64.0),
+            side_text_edge: Pt(50.0),
+            side_trailing: Pt(20.0),
         }
     }
 }
@@ -1183,13 +1183,13 @@ impl Default for WindowChrome {
 impl Default for PanelChrome {
     fn default() -> Self {
         Self {
-            header_height: 104.0,
+            header_height: Pt(52.0),
             header_fill: Rgba(Color::new(0xff0d0d0f)),
             header_rule: Rgba(Color::new(0xff222226)),
             title_color: Rgba(Color::new(0xffeceae4)),
-            title_size: 34.0,
-            title_x: 40.0,
-            title_baseline: 66.0,
+            title_size: Pt(17.0),
+            title_x: Pt(20.0),
+            title_baseline: Pt(33.0),
         }
     }
 }
@@ -1199,11 +1199,11 @@ impl Default for CaretChrome {
         Self {
             color: Rgba(Color::new(0xff5ca9ff)),
             selection: Rgba(Color::new(0xff2a4c8f)),
-            width: 2.0,
-            inset: 2.0,
-            min_height: 18.0,
+            width: Pt(1.0),
+            inset: Pt(1.0),
+            min_height: Pt(9.0),
             input_color: Rgba(Color::new(0xfff2b544)),
-            input_width: 4.0,
+            input_width: Pt(2.0),
         }
     }
 }
@@ -1211,8 +1211,8 @@ impl Default for CaretChrome {
 impl Default for CodePanelChrome {
     fn default() -> Self {
         Self {
-            top_offset: 12.0,
-            radius: 12.0,
+            top_offset: Pt(6.0),
+            radius: Pt(6.0),
         }
     }
 }
@@ -1220,8 +1220,8 @@ impl Default for CodePanelChrome {
 impl Default for RuleChrome {
     fn default() -> Self {
         Self {
-            offset: 20.0,
-            thickness: 2.0,
+            offset: Pt(10.0),
+            thickness: Pt(1.0),
         }
     }
 }
@@ -1229,8 +1229,8 @@ impl Default for RuleChrome {
 impl Default for GutterChrome {
     fn default() -> Self {
         Self {
-            width: 4.0,
-            inset: 20.0,
+            width: Pt(2.0),
+            inset: Pt(10.0),
         }
     }
 }
@@ -1239,11 +1239,11 @@ impl Default for ScrollbarChrome {
     fn default() -> Self {
         Self {
             color: Rgba(Color::new(0x805f5d59)),
-            width: 8.0,
-            margin: 10.0,
-            radius: 4.0,
-            min_knob: 28.0,
-            track_inset: 12.0,
+            width: Pt(4.0),
+            margin: Pt(5.0),
+            radius: Pt(2.0),
+            min_knob: Pt(14.0),
+            track_inset: Pt(6.0),
         }
     }
 }
@@ -1251,22 +1251,22 @@ impl Default for ScrollbarChrome {
 impl Default for SearchChrome {
     fn default() -> Self {
         Self {
-            input_height: 104.0,
-            pad: 40.0,
-            input_outset: 0.0,
-            input_pad_x: 0.0,
-            input_pad_y: 0.0,
+            input_height: Pt(52.0),
+            pad: Pt(20.0),
+            input_outset: Pt(0.0),
+            input_pad_x: Pt(0.0),
+            input_pad_y: Pt(0.0),
             input_fill: Rgba(Color::new(0x00000000)),
-            group_header: 52.0,
+            group_header: Pt(26.0),
             group_fill: Rgba(Color::new(0x00000000)),
             group_text: Rgba(Color::new(0xffeceae4)),
-            group_text_x: 100.0,
-            group_font_size: 30.0,
+            group_text_x: Pt(50.0),
+            group_font_size: Pt(15.0),
             group_separator: Rgba(Color::new(0x00000000)),
-            group_separator_thickness: 0.0,
+            group_separator_thickness: Pt(0.0),
             row_separator: Rgba(Color::new(0x00000000)),
-            row_separator_inset: 0.0,
-            row_separator_thickness: 0.0,
+            row_separator_inset: Pt(0.0),
+            row_separator_thickness: Pt(0.0),
         }
     }
 }
@@ -1287,10 +1287,10 @@ pub struct PopupChrome {
     pub text: Rgba,
     pub dim_text: Rgba,
     pub rule: Rgba,
-    pub row_height: f32,
-    pub row_size: f32,
+    pub row_height: Pt,
+    pub row_size: Pt,
     pub accent: Rgba,
-    pub accent_width: f32,
+    pub accent_width: Pt,
 }
 
 impl Default for PopupChrome {
@@ -1301,10 +1301,10 @@ impl Default for PopupChrome {
             text: Rgba(Color::new(0xffeceae4)),
             dim_text: Rgba(Color::new(0xff8a8781)),
             rule: Rgba(Color::new(0xff222226)),
-            row_height: 68.0,
-            row_size: 30.0,
+            row_height: Pt(34.0),
+            row_size: Pt(15.0),
             accent: Rgba(Color::new(0xfff2b544)),
-            accent_width: 0.0,
+            accent_width: Pt(0.0),
         }
     }
 }
@@ -1338,15 +1338,15 @@ pub struct DiffFoldChrome {
     pub spacer_fill: Rgba,
     pub fold_background: Rgba,
     pub fold_text: Rgba,
-    pub fold_text_size: f32,
+    pub fold_text_size: Pt,
     pub fold_button: Rgba,
-    pub fold_edge_height: f32,
-    pub fold_chevron_size: f32,
-    pub fold_chevron_hit: f32,
-    pub fold_chevron_stroke: f32,
-    pub fold_gutter_inset: f32,
-    pub fold_number_gap: f32,
-    pub fold_summary_gap: f32,
+    pub fold_edge_height: Pt,
+    pub fold_chevron_size: Pt,
+    pub fold_chevron_hit: Pt,
+    pub fold_chevron_stroke: Pt,
+    pub fold_gutter_inset: Pt,
+    pub fold_number_gap: Pt,
+    pub fold_summary_gap: Pt,
 }
 
 impl Default for DiffFoldChrome {
@@ -1356,15 +1356,15 @@ impl Default for DiffFoldChrome {
             spacer_fill: Rgba(Color::new(0x10000000)),
             fold_background: Rgba(Color::new(0xff111115)),
             fold_text: Rgba(Color::new(0xff8a8781)),
-            fold_text_size: 25.0,
+            fold_text_size: Pt(12.5),
             fold_button: Rgba(Color::new(0xffb5b2ab)),
-            fold_edge_height: 44.0,
-            fold_chevron_size: 28.0,
-            fold_chevron_hit: 44.0,
-            fold_chevron_stroke: 2.5,
-            fold_gutter_inset: 24.0,
-            fold_number_gap: 8.0,
-            fold_summary_gap: 36.0,
+            fold_edge_height: Pt(22.0),
+            fold_chevron_size: Pt(14.0),
+            fold_chevron_hit: Pt(22.0),
+            fold_chevron_stroke: Pt(1.25),
+            fold_gutter_inset: Pt(12.0),
+            fold_number_gap: Pt(4.0),
+            fold_summary_gap: Pt(18.0),
         }
     }
 }

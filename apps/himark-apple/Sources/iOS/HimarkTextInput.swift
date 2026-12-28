@@ -181,12 +181,10 @@ extension HimarkBridgeView: UITextInput {
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
     private func viewRect(_ rect: HimarkRect) -> CGRect? {
-        let scale = pixelScale
-        guard scale.isFinite, scale > 0 else { return nil }
-        let out = CGRect(x: CGFloat(rect.x) / scale,
-                         y: CGFloat(rect.y) / scale,
-                         width: CGFloat(rect.width) / scale,
-                         height: CGFloat(rect.height) / scale)
+        let out = CGRect(x: CGFloat(rect.x),
+                         y: CGFloat(rect.y),
+                         width: CGFloat(rect.width),
+                         height: CGFloat(rect.height))
         guard out.origin.x.isFinite, out.origin.y.isFinite,
               out.width.isFinite, out.height.isFinite
         else { return nil }
@@ -226,10 +224,9 @@ extension HimarkBridgeView: UITextInput {
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
-        let scale = Float(pixelScale)
         guard let index = engine.charIndex(bridge: bridgeId,
-                                           x: Float(point.x) * scale,
-                                           y: Float(point.y) * scale)
+                                           x: Float(point.x),
+                                           y: Float(point.y))
         else { return nil }
         return HimarkTextPosition(UInt32(clamping: index))
     }

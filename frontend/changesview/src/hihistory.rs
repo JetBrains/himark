@@ -662,22 +662,23 @@ impl imba::View for CommitTip {
             let colors = theme.part(::hikit::chrome::PeekerChrome::KEY);
             let font = hikit::fonts::ui_text_font(ui, chrome.value_size);
             let shaper = imba::layout::TextShaper::of(ui);
-            let pad = 14.0f32;
+            let pad = gfx::Pt(7.0);
             let line_h = chrome.value_size * 1.45;
             let width = self
                 .lines
                 .iter()
                 .map(|(line, _)| shaper.advance(&font, line))
-                .fold(120.0f32, f32::max)
+                .fold(gfx::Pt(60.0), gfx::Pt::max)
                 + pad * 2.0;
             let height = self.lines.len() as f32 * line_h + pad * 2.0;
             let lines = self.lines.clone();
-            imba::leaf::leaf::<Self::Command>(width.min(560.0), height).paint_instead(
-                move |_arena, canvas, rect| {
+            imba::leaf::leaf::<Self::Command>(width.min(gfx::Pt(280.0)), height).paint_instead(
+                move |_arena, canvas, grid, rect| {
                     let mut paint = gfx::Paint::default();
                     paint.set_anti_alias(true);
                     paint.set_color(chrome.menu_fill.0);
-                    canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
+                    let radius = grid.length(gfx::Pt(4.0));
+                    canvas.draw_round_rect(grid.rect(rect), radius, radius, &paint);
                     let mut y = rect.top + pad + chrome.value_size;
                     for (line, dim) in &lines {
                         let color = if *dim {
@@ -685,7 +686,16 @@ impl imba::View for CommitTip {
                         } else {
                             colors.text.0
                         };
-                        shaper.draw(canvas, &font, line, color, 0.0, rect.left + pad, y);
+                        shaper.draw(
+                            canvas,
+                            grid,
+                            &font,
+                            line,
+                            color,
+                            gfx::Pt::ZERO,
+                            rect.left + pad,
+                            y,
+                        );
                         y += line_h;
                     }
                 },

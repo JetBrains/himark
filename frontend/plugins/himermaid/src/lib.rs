@@ -13,7 +13,7 @@ use editor::markup::InlayMode;
 use editor::reparse::SyntaxLanguage;
 use editor::reparse::SyntaxLanguages;
 use editor::reparse::SyntaxTree;
-use gfx::{Canvas, Rect, Size};
+use gfx::{Canvas, Pt, Rect, Size};
 use imba::{arena::Arena, store::Store, svg::SvgView, thunk_ext::ThunkExt, ui::UiCtx, View};
 use text::text::Text;
 
@@ -152,10 +152,8 @@ enum Outcome {
 #[cfg(test)]
 static RENDER_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-const ERROR_STRIP_HEIGHT: f32 = 24.0;
-const DIAGRAM_PAD: f32 = 8.0;
-
-const DIAGRAM_SCALE: f32 = 2.0;
+const ERROR_STRIP_HEIGHT: Pt = Pt(12.0);
+const DIAGRAM_PAD: Pt = Pt(4.0);
 
 impl MermaidView {
     pub fn render(source: &str) -> Self {
@@ -169,8 +167,10 @@ impl MermaidView {
             .with_svg_pipeline(merman::svg::SvgPipeline::resvg_safe());
         let outcome = match renderer.render_svg_sync(source) {
             Ok(Some(svg)) => {
-                let intrinsic = SvgView::intrinsic_size(&svg).unwrap_or(Size::new(320.0, 180.0));
-                Outcome::Diagram(SvgView::new(svg, intrinsic).with_scale_limit(DIAGRAM_SCALE))
+                // One SVG user unit is one point.
+                let intrinsic =
+                    SvgView::intrinsic_size(&svg).unwrap_or(Size::new(Pt(320.0), Pt(180.0)));
+                Outcome::Diagram(SvgView::new(svg, intrinsic))
             }
             Ok(None) => Outcome::Error("mermaid: unrecognized diagram type".into()),
             Err(error) => Outcome::Error(format!("mermaid: {error}").into()),
@@ -190,40 +190,41 @@ impl MermaidView {
         }
     }
 
-    fn scaled(&self, width: f32) -> Size {
+    fn scaled(&self, width: Pt) -> Size {
         match &self.outcome {
             Outcome::Diagram(svg) => {
-                let drawn = svg.scaled((width - DIAGRAM_PAD * 2.0).max(60.0));
+                let drawn = svg.scaled((width - DIAGRAM_PAD * 2.0).max(Pt(30.0)));
                 Size::new(
                     drawn.width + DIAGRAM_PAD * 2.0,
                     drawn.height + DIAGRAM_PAD * 2.0,
                 )
             }
-            Outcome::Error(_) => Size::new(width.max(60.0), ERROR_STRIP_HEIGHT),
+            Outcome::Error(_) => Size::new(width.max(Pt(30.0)), ERROR_STRIP_HEIGHT),
         }
     }
 
-    fn paint(&self, ui: &UiCtx, canvas: &Canvas<'_>, rect: Rect) {
+    fn paint(&self, ui: &UiCtx, canvas: &Canvas<'_>, grid: gfx::Grid, rect: Rect) {
         match &self.outcome {
             Outcome::Diagram(svg) => {
                 let inner = Rect::from_xywh(
                     rect.left + DIAGRAM_PAD,
                     rect.top + DIAGRAM_PAD,
-                    (rect.width() - DIAGRAM_PAD * 2.0).max(1.0),
-                    (rect.height() - DIAGRAM_PAD * 2.0).max(1.0),
+                    (rect.width() - DIAGRAM_PAD * 2.0).max(Pt(0.5)),
+                    (rect.height() - DIAGRAM_PAD * 2.0).max(Pt(0.5)),
                 );
-                svg.paint(canvas, inner);
+                svg.paint(canvas, grid, inner);
             }
             Outcome::Error(message) => {
-                let font = hikit::fonts::ui_text_font(ui, 12.0);
+                let font = hikit::fonts::ui_text_font(ui, Pt(6.0));
                 imba::layout::TextShaper::of(ui).draw(
                     canvas,
+                    grid,
                     &font,
                     message.as_ref(),
                     gfx::Color::from_argb(0xA0, 0x80, 0x80, 0x80),
-                    0.0,
+                    Pt::ZERO,
                     rect.left + DIAGRAM_PAD,
-                    rect.top + ERROR_STRIP_HEIGHT * 0.5 + 4.0,
+                    rect.top + ERROR_STRIP_HEIGHT * 0.5 + Pt(2.0),
                 );
             }
         }
@@ -278,7 +279,7 @@ impl<'a> MermaidViewLayout<'a> {
         let MermaidViewLayout { this, ui } = *self;
         let size = this.scaled(constraints.max.width);
         imba::leaf::leaf(size.width, size.height)
-            .paint_instead(move |_, canvas, rect| this.paint(ui, canvas, rect))
+            .paint_instead(move |_, canvas, grid, rect| this.paint(ui, canvas, grid, rect))
     }
 }
 

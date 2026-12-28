@@ -33,7 +33,7 @@ fn chrome_typeface(ui: &imba::ui::UiCtx, weight: f32, width: f32) -> gfx::Typefa
     face
 }
 
-fn font_of(typeface: gfx::Typeface, size: f32) -> gfx::Font {
+fn font_of(typeface: gfx::Typeface, size: gfx::Pt) -> gfx::Font {
     let mut font = gfx::Font::from_typeface(typeface, size);
     font.set_edging(gfx::font::Edging::AntiAlias);
     font.set_subpixel(true);
@@ -41,7 +41,7 @@ fn font_of(typeface: gfx::Typeface, size: f32) -> gfx::Font {
 }
 
 /// The chrome face at a size, weight and width — the ramp's door.
-pub fn chrome_font(ui: &imba::ui::UiCtx, size: f32, weight: f32, width: f32) -> gfx::Font {
+pub fn chrome_font(ui: &imba::ui::UiCtx, size: gfx::Pt, weight: f32, width: f32) -> gfx::Font {
     font_of(chrome_typeface(ui, weight, width), size)
 }
 
@@ -52,18 +52,18 @@ pub fn role_font(ui: &imba::ui::UiCtx, role: &TypeRole) -> gfx::Font {
 
 /// The TITLE weight of the chrome face at `size` — the role every
 /// emphasized label used to ask for as "bold".
-pub fn ui_font(ui: &imba::ui::UiCtx, size: f32) -> gfx::Font {
+pub fn ui_font(ui: &imba::ui::UiCtx, size: gfx::Pt) -> gfx::Font {
     chrome_font(ui, size, TITLE_WEIGHT, NORMAL_WIDTH)
 }
 
 /// The regular weight of the chrome face at `size`.
-pub fn ui_text_font(ui: &imba::ui::UiCtx, size: f32) -> gfx::Font {
+pub fn ui_text_font(ui: &imba::ui::UiCtx, size: gfx::Pt) -> gfx::Font {
     chrome_font(ui, size, TEXT_WEIGHT, NORMAL_WIDTH)
 }
 
 /// The mono face (the bundled code font) at `size` — keys, tool
 /// invocations, line numbers: the margin register.
-pub fn mono_font(ui: &imba::ui::UiCtx, size: f32) -> gfx::Font {
+pub fn mono_font(ui: &imba::ui::UiCtx, size: gfx::Pt) -> gfx::Font {
     let typeface = ui.env(|| MonoTypeface(editor::embedded_fonts::code_typeface()));
     font_of(typeface.0.clone(), size)
 }
@@ -77,6 +77,7 @@ const NORMAL_WIDTH: f32 = 100.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gfx::Pt;
 
     /// The ramp is real: a label at the title weight shapes WIDER
     /// than the same label at the text weight, through the same
@@ -87,13 +88,13 @@ mod tests {
         let ui = imba::ui::UiCtx::dont_use_too_slow();
         ui.set(editor::parley_line::world());
         let shaper = imba::layout::TextShaper::of(&ui);
-        let regular = ui_text_font(&ui, 34.0);
-        let title = ui_font(&ui, 34.0);
+        let regular = ui_text_font(&ui, Pt(34.0));
+        let title = ui_font(&ui, Pt(34.0));
         assert_eq!(
             regular.typeface().family_name(),
             editor::embedded_fonts::CHROME_FAMILY
         );
-        let narrow = chrome_font(&ui, 34.0, 560.0, 88.0);
+        let narrow = chrome_font(&ui, Pt(34.0), 560.0, 88.0);
         let text = "the document feed is an ordered lane";
         let (thin, bold, condensed) = (
             shaper.advance(&regular, text),
@@ -101,16 +102,16 @@ mod tests {
             shaper.advance(&narrow, text),
         );
         assert!(
-            bold > thin + 4.0,
+            bold > thin + Pt(4.0),
             "title weight is heavier: {thin} vs {bold}"
         );
         assert!(
-            condensed < thin - 4.0,
+            condensed < thin - Pt(4.0),
             "wdth 88 is narrower: {thin} vs {condensed}"
         );
         // Stable identity: the same rung answers the same typeface.
         assert_eq!(
-            ui_font(&ui, 34.0).typeface().unique_id(),
+            ui_font(&ui, Pt(34.0)).typeface().unique_id(),
             title.typeface().unique_id()
         );
     }

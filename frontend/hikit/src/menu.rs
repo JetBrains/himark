@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::{
     effect::Effects,
     layout::LayoutExt,
@@ -71,11 +72,11 @@ impl MenuView {
         self.list().is_empty()
     }
 
-    pub fn widest(&self, store: &Store, ui: &UiCtx) -> f32 {
+    pub fn widest(&self, store: &Store, ui: &UiCtx) -> Pt {
         self.list()
             .rows()
             .map(|item| measured(&item, store, ui).width)
-            .fold(0.0f32, f32::max)
+            .fold(Pt::ZERO, Pt::max)
     }
 
     /// The picked item's id, when this command is the pick.
@@ -126,25 +127,28 @@ impl View for MenuView {
         {
             let chrome = editor::env::Themes::of(store).part(crate::chrome::ComboChrome::KEY);
             let width = self.widest(store, ui).max(chrome.menu_min_width);
-            let height = self.len() as f32 * chrome.menu_row_height + 2.0;
+            let height = self.len() as f32 * chrome.menu_row_height + Pt(1.0);
             let fill = chrome.menu_fill.0;
             let border = chrome.menu_border.0;
-            // The frame is one pixel inside the menu's own bounds.
+            // The frame is a hairline inside the menu's own bounds.
             self.rows
                 .display(arena, store, ui)
                 .map_layout(|command| MenuCommand::Rows(Box::new(command)))
-                .pad(1.0)
+                .pad(Pt(0.5))
                 .backdrop(
                     move |_arena: &imba::arena::Arena,
                           canvas: &gfx::Canvas<'_>,
+                          grid: gfx::Grid,
                           rect: gfx::Rect| {
                         let mut paint = gfx::Paint::default();
                         paint.set_color(fill);
+                        let rect = grid.rect(rect);
                         canvas.draw_rect(rect, &paint);
+                        let stroke = grid.length(Pt(0.5));
                         paint.set_stroke(true);
-                        paint.set_stroke_width(1.0);
+                        paint.set_stroke_width(stroke);
                         paint.set_color(border);
-                        canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
+                        canvas.draw_rect(rect.with_inset((stroke * 0.5, stroke * 0.5)), &paint);
                     },
                 )
                 .prefer_width(width)

@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 use imba::arena::Arena;
 use imba::constraints::Constraints;
 use imba::store::Store;
@@ -36,10 +36,10 @@ pub(crate) fn projected_overlays<'a>(
     if !markups.has_inlays() {
         return Vec::new();
     }
-    let width = data.layout_width.max(1.0);
+    let width = data.layout_width.max(Pt(0.5));
     let constraints = Constraints {
         min: Size::default(),
-        max: Size::new(width, f32::MAX),
+        max: Size::new(width, Pt::MAX),
     };
     let mut overlays = Vec::new();
     for line in &data.lines {
@@ -71,7 +71,7 @@ pub(crate) fn projected_overlays<'a>(
                     under_y += size.height;
                     y
                 }
-                _ => content_top + (content_height - size.height).max(0.0) * 0.5,
+                _ => content_top + (content_height - size.height).max(Pt::ZERO) * 0.5,
             };
             let Some((host, projection)) = interval.inlay.overlay else {
                 continue;
@@ -84,12 +84,12 @@ pub(crate) fn projected_overlays<'a>(
                 // The anchor's left edge is the MINTING EDITOR's left
                 // edge (0 here; translations on the way up carry it
                 // into host coordinates).
-                anchor: Rect::from_xywh(0.0, origin.y + y, width, size.height.max(1.0)),
+                anchor: Rect::from_xywh(Pt::ZERO, origin.y + y, width, size.height.max(Pt(0.5))),
                 content: Box::new(move |host_size: Size, anchor: Rect| {
                     use crate::markup::InlayProjection;
                     let left = match projection {
-                        InlayProjection::Span => 0.0,
-                        InlayProjection::Aligned => anchor.left.max(0.0),
+                        InlayProjection::Span => Pt::ZERO,
+                        InlayProjection::Aligned => anchor.left.max(Pt::ZERO),
                     };
                     // A real THUNK, not a pre-built widget: the host
                     // realizes it with its own clipped viewport
@@ -99,7 +99,7 @@ pub(crate) fn projected_overlays<'a>(
                     // deferring PopupWidget re-laid per ask and had
                     // to invent a full-extent viewport for
                     // `focus_data` (the DiffCanvas.trace lesson).
-                    let size = Size::new((host_size.width - left).max(1.0), anchor.height());
+                    let size = Size::new((host_size.width - left).max(Pt(0.5)), anchor.height());
                     // The inlay moves into the arena so the thunk it
                     // lays can borrow it for the frame's lifetime.
                     let inlay: &Inlay = arena.alloc(inlay);

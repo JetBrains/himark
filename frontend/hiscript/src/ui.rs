@@ -14,7 +14,7 @@ use editor::before_inlay::BeforeCommand;
 use editor::document::Document;
 use editor::editor_view::{EditorCommand, EditorView};
 use editor::env::Themes;
-use gfx::Size;
+use gfx::{Pt, Size};
 use imba::arena::Arena;
 use imba::constraints::Constraints;
 use imba::dyn_view::{DynCommand, DynView};
@@ -415,12 +415,12 @@ pub(crate) fn child_layout<'a, Command: 'a>(
     child.view().display_dyn(arena, store, ui).map_layout(wrap)
 }
 
-fn spacing(member: Member, key: &str) -> Result<f32, String> {
+fn spacing(member: Member, key: &str) -> Result<Pt, String> {
     use hikit::ui::space;
     match member {
         Member::Json(serde_json::Value::Null) => Ok(space::M),
         Member::Json(serde_json::Value::String(name)) => match name.as_str() {
-            "none" => Ok(0.0),
+            "none" => Ok(Pt::ZERO),
             "xs" => Ok(space::XS),
             "s" => Ok(space::S),
             "m" => Ok(space::M),
@@ -432,10 +432,10 @@ fn spacing(member: Member, key: &str) -> Result<f32, String> {
     }
 }
 
-fn spacing_name(value: f32) -> &'static str {
+fn spacing_name(value: Pt) -> &'static str {
     use hikit::ui::space;
     match value {
-        v if v == 0.0 => "none",
+        v if v == Pt::ZERO => "none",
         v if v == space::XS => "xs",
         v if v == space::S => "s",
         v if v == space::L => "l",
@@ -599,7 +599,7 @@ impl std::fmt::Display for ChildCommand {
 pub struct StackView {
     horizontal: bool,
     children: rpds::VectorSync<Arc<dyn ScriptView>>,
-    gap: f32,
+    gap: Pt,
     /// The child the user last acted on: the keyboard goes to it.
     focused: Option<usize>,
 }
@@ -756,7 +756,7 @@ impl ScriptView for StackView {
 #[derive(Clone)]
 pub struct PadView {
     child: Arc<dyn ScriptView>,
-    space: f32,
+    space: Pt,
 }
 
 impl PadView {
@@ -933,7 +933,7 @@ pub struct ScriptEditor {
 pub enum ScriptEditorCommand {
     Editor(EditorCommand),
     /// Wrap the text at a new width.
-    Resize(f32),
+    Resize(Pt),
 }
 
 impl std::fmt::Display for ScriptEditorCommand {
@@ -948,9 +948,9 @@ impl std::fmt::Display for ScriptEditorCommand {
 impl ScriptEditor {
     /// The width an editor is laid at before its first paint tells
     /// the width it has.
-    const FIRST_WIDTH: f32 = 400.0;
+    const FIRST_WIDTH: Pt = Pt(200.0);
 
-    fn of_text(text: &str, width: f32, cx: &BuildContext<'_>) -> Self {
+    fn of_text(text: &str, width: Pt, cx: &BuildContext<'_>) -> Self {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let document = Document::new(
             text::text::Text::from_string_exact(text),
@@ -1046,14 +1046,14 @@ impl<'a> ScriptEditorLayout<'a> {
     ) -> impl imba::Thunk<'a, <ScriptEditor as imba::View>::Command> + 'a {
         let ScriptEditorLayout { this, store, ui } = *self;
         let width = constraints.max.width;
-        let resize = ((this.view.layout_width() - width).abs() > 1.0).then_some(width);
+        let resize = ((this.view.layout_width() - width).abs() > Pt(0.5)).then_some(width);
         this.view
             .display(arena, store, ui)
             .layout(
                 arena,
                 Constraints {
-                    min: Size::new(width, 0.0),
-                    max: Size::new(width, f32::MAX),
+                    min: Size::new(width, Pt::ZERO),
+                    max: Size::new(width, Pt::MAX),
                 },
             )
             .map(ScriptEditorCommand::Editor)
@@ -1079,7 +1079,7 @@ impl<'a> imba::layout::Layout<'a, <ScriptEditor as imba::View>::Command>
 /// editor is laid at another width than it is given.
 struct ResizeOnPaint<Inner> {
     inner: Inner,
-    resize: Option<f32>,
+    resize: Option<Pt>,
 }
 
 impl<'a, Inner: Widget<'a, ScriptEditorCommand>> Widget<'a, ScriptEditorCommand>

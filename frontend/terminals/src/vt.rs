@@ -12,7 +12,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gfx::Color;
+use gfx::{Color, Pt};
 use ghostty_sys::*;
 
 /// The terminal's colors, from the theme part. The palette's 16 seats
@@ -143,7 +143,7 @@ const MAX_HOLD: Duration = Duration::from_millis(1000);
 const SCROLLBACK_MAX_LINES: usize = 10_000;
 // Bound memory per terminal; wide or heavily styled rows may hit this first.
 const SCROLLBACK_MAX_BYTES: usize = 10_000_000;
-/// Units per pixel for selection gestures (see `select`).
+/// Units per point for selection gestures (see `select`).
 const SUBPIXEL: f32 = 64.0;
 
 pub struct Vt {
@@ -477,7 +477,7 @@ impl Vt {
         }
     }
 
-    /// Feeds one mouse step of a selection gesture (cell + pixel position in the grid).
+    /// Feeds one mouse step of a selection gesture (cell + position in the grid, in points).
     /// Applies the resulting selection; a plain click clears it.
     #[allow(clippy::too_many_arguments)]
     pub fn select(
@@ -485,11 +485,13 @@ impl Vt {
         step: Select,
         col: u16,
         row: u16,
-        x: f32,
-        y: f32,
-        cell_w: f32,
-        height: f32,
+        x: Pt,
+        y: Pt,
+        cell_w: Pt,
+        height: Pt,
     ) {
+        // Ghostty's numbers from here on.
+        let (x, y, cell_w, height) = (x.0, y.0, cell_w.0, height.0);
         unsafe {
             let mut r = GhosttyGridRef {
                 size: std::mem::size_of::<GhosttyGridRef>(),
@@ -541,7 +543,7 @@ impl Vt {
                         &now as *const _ as *const c_void,
                     );
                     let interval = 500_000_000u64;
-                    let distance = f64::from(4.0 * SUBPIXEL);
+                    let distance = f64::from(2.0 * SUBPIXEL);
                     ghostty_selection_gesture_event_set(
                         e,
                         GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS,
@@ -1003,17 +1005,17 @@ impl Vt {
         }
     }
 
-    /// Encodes a mouse event for a program that tracks the mouse. Positions are in pixels.
+    /// Encodes a mouse event for a program that tracks the mouse. Positions are in points.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_mouse(
         &mut self,
         action: GhosttyMouseAction,
         button: Option<GhosttyMouseButton>,
         mods: imba::event::Modifiers,
-        x: f32,
-        y: f32,
-        // (columns, rows, cell width, cell height), cells in px.
-        size: (u32, u32, f32, f32),
+        x: Pt,
+        y: Pt,
+        // (columns, rows, cell width, cell height), cells in points.
+        size: (u32, u32, Pt, Pt),
         any_pressed: bool,
     ) -> Vec<u8> {
         // Ghostty takes whole-pixel cells; at zoom a cell is 11.7 px, and
@@ -1021,7 +1023,9 @@ impl Vt {
         // (2 cells by mid-line). So the position moves into a grid of whole
         // cells: same column and row exactly, pixels (SGR-pixels mode) within
         // a few percent.
-        let (cols, rows, cw, ch) = size;
+        // Ghostty's numbers from here on.
+        let (cols, rows, cw, ch) = (size.0, size.1, size.2 .0, size.3 .0);
+        let (x, y) = (x.0, y.0);
         let (cwi, chi) = (cw.round().max(1.0), ch.round().max(1.0));
         let (x, y) = (x / cw.max(1.0) * cwi, y / ch.max(1.0) * chi);
         unsafe {
@@ -1277,14 +1281,14 @@ mod tests {
         let mut vt = vt(80, 2);
         vt.write(b"\x1b[?1000h\x1b[?1006h");
         assert!(vt.mouse_tracking());
-        let (cw, ch) = (11.7, 30.0);
-        let x = 39.0 * cw + 5.0; // inside column 39 (1-based 40)
+        let (cw, ch) = (Pt(11.7), Pt(30.0));
+        let x = 39.0 * cw + Pt(5.0); // inside column 39 (1-based 40)
         let bytes = vt.encode_mouse(
             GHOSTTY_MOUSE_ACTION_PRESS,
             Some(GHOSTTY_MOUSE_BUTTON_LEFT),
             Modifiers::default(),
             x,
-            10.0,
+            Pt(10.0),
             (80, 2, cw, ch),
             false,
         );
@@ -1294,7 +1298,7 @@ mod tests {
     #[test]
     fn mouse_hover_tracks_only_changed_cells_and_respects_button_mode() {
         let mut vt = vt(80, 2);
-        let size = (80, 2, 10.0, 20.0);
+        let size = (80, 2, Pt(10.0), Pt(20.0));
         let plain = Modifiers::default();
         vt.write(b"\x1b[?1003h\x1b[?1006h");
         assert_eq!(
@@ -1302,8 +1306,8 @@ mod tests {
                 GHOSTTY_MOUSE_ACTION_MOTION,
                 None,
                 plain,
-                15.0,
-                5.0,
+                Pt(15.0),
+                Pt(5.0),
                 size,
                 false
             ),
@@ -1314,8 +1318,8 @@ mod tests {
                 GHOSTTY_MOUSE_ACTION_MOTION,
                 None,
                 plain,
-                16.0,
-                5.0,
+                Pt(16.0),
+                Pt(5.0),
                 size,
                 false
             )
@@ -1326,8 +1330,8 @@ mod tests {
                 GHOSTTY_MOUSE_ACTION_MOTION,
                 None,
                 plain,
-                35.0,
-                5.0,
+                Pt(35.0),
+                Pt(5.0),
                 size,
                 false
             )
@@ -1337,8 +1341,8 @@ mod tests {
                 GHOSTTY_MOUSE_ACTION_MOTION,
                 Some(GHOSTTY_MOUSE_BUTTON_LEFT),
                 plain,
-                35.0,
-                5.0,
+                Pt(35.0),
+                Pt(5.0),
                 size,
                 true
             ),
@@ -1351,12 +1355,12 @@ mod tests {
         let mut vt = vt(30, 3);
         vt.write(b"hello world\r\nsecond line");
         for (x, expected) in [
-            (12.0, None),
-            (14.0, Some("hello")),
-            (13.0, Some("hello world")),
+            (Pt(12.0), None),
+            (Pt(14.0), Some("hello")),
+            (Pt(13.0), Some("hello world")),
         ] {
-            vt.select(Select::Press, 1, 0, x, 5.0, 10.0, 60.0);
-            vt.select(Select::Release, 1, 0, x, 5.0, 10.0, 60.0);
+            vt.select(Select::Press, 1, 0, x, Pt(5.0), Pt(10.0), Pt(60.0));
+            vt.select(Select::Release, 1, 0, x, Pt(5.0), Pt(10.0), Pt(60.0));
             assert_eq!(vt.selection_text().as_deref(), expected);
         }
     }
@@ -1365,9 +1369,9 @@ mod tests {
     fn dragging_selects_and_copies_text() {
         let mut vt = vt(20, 3);
         vt.write(b"hello world\r\nsecond");
-        vt.select(Select::Press, 0, 0, 2.0, 5.0, 10.0, 60.0);
-        vt.select(Select::Drag, 4, 0, 46.0, 5.0, 10.0, 60.0);
-        vt.select(Select::Release, 4, 0, 46.0, 5.0, 10.0, 60.0);
+        vt.select(Select::Press, 0, 0, Pt(2.0), Pt(5.0), Pt(10.0), Pt(60.0));
+        vt.select(Select::Drag, 4, 0, Pt(46.0), Pt(5.0), Pt(10.0), Pt(60.0));
+        vt.select(Select::Release, 4, 0, Pt(46.0), Pt(5.0), Pt(10.0), Pt(60.0));
         assert_eq!(vt.selection_text().as_deref(), Some("hello"));
         let frame = vt.frame();
         assert_eq!(frame.rows[0][0].bg, Some(Colors::default().selection));

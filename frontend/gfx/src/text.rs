@@ -12,7 +12,7 @@
 use std::any::Any;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use crate::Point;
+use crate::{Point, Px};
 
 /// A face the process has seen: bytes, collection index, and the
 /// variation coordinates parley instanced it at. Interned once;
@@ -97,7 +97,7 @@ pub struct GlyphRun {
     pub embolden: bool,
     /// Faux italic: a horizontal shear on each glyph.
     pub skew_x: f32,
-    pub glyphs: Vec<(u16, Point)>,
+    pub glyphs: Vec<(u16, Point<Px>)>,
 }
 
 /// Positioned glyphs, shaped upstream. Cheap to clone — lines cache

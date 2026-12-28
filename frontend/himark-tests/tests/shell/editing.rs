@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 #[allow(unused_imports)]
+use gfx::Pt;
 use workbench_shell::app::WorkbenchShell as _;
 #[allow(unused_imports)]
 use workbench_shell::app_ext::AppExt as _;
@@ -10,7 +11,7 @@ use super::*;
 
 #[test]
 fn typing_and_backspace_keep_utf8_text_and_layout_in_sync() {
-    let mut pane = TestPane::new(plain_document(""), 420.0);
+    let mut pane = TestPane::new(plain_document(""), Pt(210.0));
 
     pane.perform(EditorCommand::InsertText {
         text: "aβc".to_owned(),
@@ -25,12 +26,12 @@ fn typing_and_backspace_keep_utf8_text_and_layout_in_sync() {
     assert_eq!(pane.gathered().caret_byte(), 1);
     assert_eq!(pane.document().text().byte_count(), 2);
     assert!(!pane.gathered().document_layout().is_empty());
-    assert!(pane.gathered().document_layout().height() > 0.0);
+    assert!(pane.gathered().document_layout().height() > Pt(0.0));
 }
 
 #[test]
 fn view_refresh_matches_committed_store() {
-    let mut pane = TestPane::new(plain_document("hello"), 420.0);
+    let mut pane = TestPane::new(plain_document("hello"), Pt(210.0));
 
     pane.perform(EditorCommand::InsertText {
         text: "well, ".to_owned(),
@@ -53,7 +54,7 @@ fn editors_sharing_a_document_see_each_others_edits() {
     let mut store = Store::new();
     let mut document = plain_document("shared alpha beta gamma delta epsilon");
     let left_editor = document.add_editor(
-        420.0,
+        Pt(210.0),
         None,
         ::editor::document::EditorBuild::Complete,
         &[],
@@ -63,7 +64,7 @@ fn editors_sharing_a_document_see_each_others_edits() {
         &mut imba::effect::Batch::new().effects(),
     );
     let right_editor = document.add_editor(
-        200.0,
+        Pt(100.0),
         None,
         ::editor::document::EditorBuild::Complete,
         &[],
@@ -106,12 +107,12 @@ fn editors_sharing_a_document_see_each_others_edits() {
 
     let fresh = EditorView::complete(
         right_view.document.clone(),
-        200.0,
+        Pt(100.0),
         &store,
         ui,
         &::editor::theme::embedded(),
     );
-    assert!(right_view.document_layout().height() > 0.0);
+    assert!(right_view.document_layout().height() > Pt(0.0));
     assert_eq!(
         right_view.document_layout().height(),
         fresh.content_height()
@@ -126,7 +127,7 @@ fn editors_sharing_a_document_see_each_others_edits() {
 #[test]
 fn typing_in_code_block_with_emoji_keeps_layout_ranges_valid() {
     let source = "```rust\nlet x = \"😀😀😀😀😀\"; abcdefghijklmnopqrstuvwxyz\n```\n\noutside";
-    let mut pane = TestPane::new(fenced_code_document(source), 220.0);
+    let mut pane = TestPane::new(fenced_code_document(source), Pt(110.0));
     pane.set_caret(
         source
             .find("abcdefghijklmnopqrstuvwxyz")
@@ -143,7 +144,7 @@ fn typing_in_code_block_with_emoji_keeps_layout_ranges_valid() {
 #[test]
 fn repeated_typing_at_softline_start_repairs_as_fresh_layout() {
     let source = "- [x] alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu\n";
-    let width = 180.0;
+    let width = Pt(90.0);
     let mut pane = TestPane::new(list_document(source), width);
     let second_line_start = layout_line_starts(&pane)
         .get(1)
@@ -164,39 +165,39 @@ fn repeated_typing_at_softline_start_repairs_as_fresh_layout() {
 
 #[test]
 fn inlay_command_updates_interval_view_and_repairs_layout() {
-    let mut pane = TestPane::new(plain_document("abc"), 420.0);
+    let mut pane = TestPane::new(plain_document("abc"), Pt(210.0));
     let base_height = pane.gathered().content_height();
     let inlay = Inlay::new(
         InlayMode::Under,
         TestInlay {
-            width: 40.0,
-            height: 20.0,
+            width: Pt(20.0),
+            height: Pt(10.0),
         },
     );
 
     pane.replace_inlay(pane.inlay_key(7), 1..2, inlay);
     let inlay_height = pane.gathered().content_height();
 
-    assert!(inlay_height >= base_height + 20.0);
+    assert!(inlay_height >= base_height + Pt(10.0));
 
     pane.perform(EditorCommand::Inlay {
         key: pane.inlay_key(7),
         command: imba::dyn_view::DynCommand::new(TestInlayCommand::Grow),
     });
 
-    assert!(pane.gathered().content_height() >= inlay_height + 10.0);
+    assert!(pane.gathered().content_height() >= inlay_height + Pt(5.0));
 }
 
 #[test]
 fn inline_inlay_height_change_repairs_layout() {
     let source = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
-    let width = 260.0;
+    let width = Pt(130.0);
     let mut pane = TestPane::new(plain_document(source), width);
     let inlay = Inlay::new(
         InlayMode::Left,
         TestInlay {
-            width: 40.0,
-            height: 80.0,
+            width: Pt(20.0),
+            height: Pt(40.0),
         },
     );
 
@@ -217,7 +218,7 @@ fn inline_inlay_height_change_repairs_layout() {
 #[test]
 fn under_inlay_height_change_repairs_end_anchor_line() {
     let source = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
-    let width = 180.0;
+    let width = Pt(90.0);
     let mut pane = TestPane::new(plain_document(source), width);
     assert!(
         layout_element_count(&pane) > 1,
@@ -226,8 +227,8 @@ fn under_inlay_height_change_repairs_end_anchor_line() {
     let inlay = Inlay::new(
         InlayMode::Under,
         TestInlay {
-            width: 40.0,
-            height: 80.0,
+            width: Pt(20.0),
+            height: Pt(40.0),
         },
     );
 
@@ -248,13 +249,13 @@ fn under_inlay_height_change_repairs_end_anchor_line() {
 #[test]
 fn inline_inlay_width_change_rewraps_layout() {
     let source = "alpha beta gamma delta epsilon";
-    let width = 360.0;
+    let width = Pt(180.0);
     let mut pane = TestPane::new(plain_document(source), width);
     let inlay = Inlay::new(
         InlayMode::Left,
         TestInlay {
-            width: 8.0,
-            height: 20.0,
+            width: Pt(4.0),
+            height: Pt(10.0),
         },
     );
 
@@ -274,8 +275,8 @@ fn inline_inlay_width_change_rewraps_layout() {
 
 #[test]
 fn resizing_an_empty_document_leaves_nothing_pending() {
-    let mut pane = TestPane::new(plain_document(""), 420.0);
-    let effects = pane.resize(300.0, 0);
+    let mut pane = TestPane::new(plain_document(""), Pt(210.0));
+    let effects = pane.resize(Pt(150.0), 0);
 
     assert!(
         pane.gathered().document_layout().repair_pending().is_none(),
@@ -288,7 +289,7 @@ fn resizing_an_empty_document_leaves_nothing_pending() {
 
 #[test]
 fn deleting_all_text_leaves_nothing_pending() {
-    let mut pane = TestPane::new(plain_document("abc"), 420.0);
+    let mut pane = TestPane::new(plain_document("abc"), Pt(210.0));
     pane.set_caret(3);
     for _ in 0..3 {
         pane.perform(EditorCommand::Backspace);
@@ -304,7 +305,7 @@ fn deleting_all_text_leaves_nothing_pending() {
 fn typing_deep_in_a_giant_paragraph_repairs_to_completion() {
     let ui = ::editor::test_document::test_ui();
     let source = "word ".repeat(12_000);
-    let mut pane = TestPane::new(plain_document(&source), 200.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(100.0));
     pane.set_caret((source.len() / 2) as u32);
 
     pane.perform(EditorCommand::InsertText {
@@ -318,7 +319,7 @@ fn typing_deep_in_a_giant_paragraph_repairs_to_completion() {
     );
     let fresh = EditorView::complete(
         view.document.clone(),
-        200.0,
+        Pt(100.0),
         &pane.store,
         ui,
         &::editor::theme::embedded(),
@@ -329,7 +330,7 @@ fn typing_deep_in_a_giant_paragraph_repairs_to_completion() {
 #[test]
 fn repairs_for_a_repointed_entity_discard_themselves() {
     let source_a = "alpha ".repeat(12_000);
-    let mut pane = TestPane::new(plain_document(&source_a), 200.0);
+    let mut pane = TestPane::new(plain_document(&source_a), Pt(100.0));
 
     let stale = {
         let mut batch = imba::effect::Batch::new();
@@ -365,7 +366,7 @@ fn repairs_for_a_repointed_entity_discard_themselves() {
         &pane.store,
         ::editor::test_document::test_ui(),
         &mut document_b,
-        200.0,
+        Pt(100.0),
         None,
         &[],
         &mut fresh.effects(),
@@ -407,7 +408,7 @@ fn repairs_for_a_repointed_entity_discard_themselves() {
 fn stale_repairs_discard_and_the_fresh_one_converges() {
     let ui = ::editor::test_document::test_ui();
     let source = "word ".repeat(4_000);
-    let mut pane = TestPane::new(plain_document(&source), 200.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(100.0));
 
     let first = {
         let mut batch = imba::effect::Batch::new();
@@ -473,12 +474,12 @@ fn stale_repairs_discard_and_the_fresh_one_converges() {
     assert!(view.document_layout().repair_pending().is_none());
     let fresh = EditorView::complete(
         view.document.clone(),
-        200.0,
+        Pt(100.0),
         &pane.store,
         ui,
         &::editor::theme::embedded(),
     );
-    assert!(view.document_layout().height() > 0.0);
+    assert!(view.document_layout().height() > Pt(0.0));
     assert_eq!(view.document_layout().height(), fresh.content_height());
 }
 
@@ -487,15 +488,15 @@ fn focus_moves_between_text_and_inlays() {
     use gfx::Point;
     use imba::event::EventResult;
 
-    let mut pane = TestPane::new(plain_document("abc"), 420.0);
+    let mut pane = TestPane::new(plain_document("abc"), Pt(210.0));
     pane.replace_inlay(
         pane.inlay_key(7),
         1..2,
         Inlay::new(
             InlayMode::Under,
             TestInlay {
-                width: 40.0,
-                height: 20.0,
+                width: Pt(20.0),
+                height: Pt(10.0),
             },
         ),
     );
@@ -527,7 +528,7 @@ fn focus_moves_between_text_and_inlays() {
 
     pane.perform(EditorCommand::Click {
         kind: editor::editor_view::ClickKind::Set,
-        point: Point::new(5.0, 5.0),
+        point: Point::new(Pt(2.5), Pt(2.5)),
     });
     assert_eq!(pane.gathered().focus(), EditorFocus::Text);
 
@@ -575,7 +576,7 @@ fn an_inlay_paints_focused_only_while_it_holds_the_editors_focus() {
     use imba::event::{Event, EventResult};
     use imba::Widget;
 
-    let mut pane = TestPane::new(plain_document("abc def ghi"), 420.0);
+    let mut pane = TestPane::new(plain_document("abc def ghi"), Pt(210.0));
     let key = pane.inlay_key(7);
     pane.replace_inlay(key, 1..2, Inlay::new(InlayMode::Under, FocusProbe));
 
@@ -598,17 +599,21 @@ fn an_inlay_paints_focused_only_while_it_holds_the_editors_focus() {
             &arena,
             Constraints {
                 min: gfx::Size::default(),
-                max: gfx::Size::new(420.0, f32::MAX),
+                max: gfx::Size::new(Pt(210.0), Pt::MAX),
             },
         );
         let mut surface = gfx_raster::raster_tuple((420, 600)).expect("a surface");
-        let viewport = gfx::Rect::from_wh(420.0, 600.0);
+        let viewport = gfx::Rect::from_wh(Pt(210.0), Pt(300.0));
         let widget = imba::Thunk::realize(widget, &arena, viewport);
         widget
             .handle_event(
                 &arena,
                 &Event::Paint {
                     canvas: &surface.canvas(),
+                    grid: gfx::Grid {
+                        density: gfx::Density(2.0),
+                        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                    },
                     focused: true,
                 },
                 viewport,
@@ -626,7 +631,7 @@ fn an_inlay_paints_focused_only_while_it_holds_the_editors_focus() {
 
     pane.perform(EditorCommand::Click {
         kind: editor::editor_view::ClickKind::Set,
-        point: gfx::Point::new(5.0, 5.0),
+        point: gfx::Point::new(Pt(2.5), Pt(2.5)),
     });
     assert_eq!(focus(&pane), EditorFocus::Text);
 
@@ -641,18 +646,18 @@ fn an_inlay_paints_focused_only_while_it_holds_the_editors_focus() {
 fn resize_repairs_the_viewport_synchronously_and_the_rest_as_an_effect() {
     let ui = ::editor::test_document::test_ui();
     let source = "word ".repeat(4_000);
-    let mut pane = TestPane::new(plain_document(&source), 200.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(100.0));
 
     let reference = EditorView::complete(
         plain_document(&source),
-        420.0,
+        Pt(210.0),
         &pane.store,
         ui,
         &::editor::theme::embedded(),
     );
 
     let anchor = (source.len() / 2) as u32;
-    let effects = pane.resize(420.0, anchor);
+    let effects = pane.resize(Pt(210.0), anchor);
     assert_eq!(
         effects.len(),
         1,
@@ -661,9 +666,9 @@ fn resize_repairs_the_viewport_synchronously_and_the_rest_as_an_effect() {
 
     pane.finish(effects);
 
-    assert_eq!(pane.gathered().layout_width(), 420.0);
+    assert_eq!(pane.gathered().layout_width(), Pt(210.0));
     assert!(
-        (pane.gathered().content_height() - reference.content_height()).abs() < 0.5,
+        (pane.gathered().content_height() - reference.content_height()).abs() < Pt(0.25),
         "the repaired layout converges to a from-scratch layout at 420px"
     );
 }
@@ -671,7 +676,7 @@ fn resize_repairs_the_viewport_synchronously_and_the_rest_as_an_effect() {
 #[test]
 fn a_repair_from_before_a_resize_discards_itself() {
     let source = "word ".repeat(4_000);
-    let mut pane = TestPane::new(plain_document(&source), 200.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(100.0));
 
     let edit_effects = {
         let mut batch = imba::effect::Batch::new();
@@ -687,7 +692,7 @@ fn a_repair_from_before_a_resize_discards_itself() {
     };
     assert_eq!(edit_effects.len(), 1);
 
-    let _ = pane.resize(420.0, 0);
+    let _ = pane.resize(Pt(210.0), 0);
 
     let before = pane.gathered().document_layout().height();
     for effect in workbench_shell::test_support::surviving_launches(edit_effects) {
@@ -729,7 +734,7 @@ fn opening_a_document_lays_out_the_viewport_and_repairs_the_rest() {
         &store,
         &ui,
         &mut document,
-        200.0,
+        Pt(100.0),
         None,
         &[],
         &mut open_batch.effects(),
@@ -739,7 +744,7 @@ fn opening_a_document_lays_out_the_viewport_and_repairs_the_rest() {
 
     let reference = EditorView::complete(
         document.clone(),
-        200.0,
+        Pt(100.0),
         &store,
         ui,
         &::editor::theme::embedded(),
@@ -788,7 +793,7 @@ fn opening_a_document_lays_out_the_viewport_and_repairs_the_rest() {
 
     let opened = node.gathered(&store).expect("entity");
     assert!(
-        (opened.content_height() - reference.content_height()).abs() < 0.5,
+        (opened.content_height() - reference.content_height()).abs() < Pt(0.25),
         "the background repair converges to the complete layout"
     );
 }
@@ -801,7 +806,7 @@ fn ime_composition_reaches_the_focused_editor() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let set = app.with_ime_client(app.sole_origin(), |client| {
         client.set_marked_text("\u{306B}\u{307B}", (2, 0), None);
@@ -839,11 +844,11 @@ fn ime_hit_test_answers_only_over_the_focused_text() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let _ = app.with_ime_client(app.sole_origin(), |client| {
         client.insert_text("hello", None);
     });
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let (x, y, _, height) = app
         .with_ime_client(app.sole_origin(), |client| client.first_rect(0, 0))
@@ -851,21 +856,21 @@ fn ime_hit_test_answers_only_over_the_focused_text() {
         .expect("a caret rect");
     let inside = app
         .with_ime_client(app.sole_origin(), |client| {
-            client.char_index_at(x + 1.0, y + height * 0.5)
+            client.char_index_at(x + Pt(0.5), y + height * 0.5)
         })
         .expect("focused");
     assert!(inside.is_some(), "the caret's own point hits text");
 
     let below = app
         .with_ime_client(app.sole_origin(), |client| {
-            client.char_index_at(x + 1.0, y + 4000.0)
+            client.char_index_at(x + Pt(0.5), y + Pt(2000.0))
         })
         .expect("focused");
     assert!(below.is_none(), "past the painted band is not text");
 
     let left = app
         .with_ime_client(app.sole_origin(), |client| {
-            client.char_index_at(-64.0, y + height * 0.5)
+            client.char_index_at(Pt(-32.0), y + height * 0.5)
         })
         .expect("focused");
     assert!(left.is_none(), "the gutter is not text");
@@ -879,12 +884,12 @@ fn ime_selection_sets_reads_back_and_answers_rects() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let _ = app.with_ime_client(app.sole_origin(), |client| {
         client.insert_text("hello brave world", None);
     });
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let length = app
         .with_ime_client(app.sole_origin(), |client| client.document_length())
         .expect("focused");
@@ -914,13 +919,16 @@ fn ime_selection_sets_reads_back_and_answers_rects() {
         "a one-line selection is one rect: {rects:?}"
     );
     let (x, y, width, height) = rects[0];
-    assert!(width > 0.0 && height > 0.0, "a real rect: {rects:?}");
+    assert!(
+        width > Pt(0.0) && height > Pt(0.0),
+        "a real rect: {rects:?}"
+    );
     let caret = app
         .with_ime_client(app.sole_origin(), |client| client.first_rect(6, 0))
         .expect("focused")
         .expect("the caret rect");
     assert!(
-        (x - caret.0).abs() < 2.0,
+        (x - caret.0).abs() < Pt(1.0),
         "the rect starts at the selection's caret x: {x} vs {}",
         caret.0
     );
@@ -944,17 +952,17 @@ fn ime_popup_positions_in_window_coordinates_and_hides() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let mut text = String::new();
     for line in 0..80 {
         text.push_str(&format!("line {line} with some words on it\n"));
     }
     assert!(workbench_shell::test_driver::type_text(&mut app, &text));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
-    let _ = workbench_shell::test_driver::scroll_at(&mut app, 400.0, 300.0, -100_000.0);
-    app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(200.0), Pt(150.0), Pt(-100_000.0));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     // At the text's start (past the gutter and the content inset),
     // under the header band.
     let (click_x, click_y) = {
@@ -963,12 +971,12 @@ fn ime_popup_positions_in_window_coordinates_and_hides() {
         let window = theme.part(::editor::theme::WindowChrome::KEY);
         let toolbar = theme.part(::hikit::chrome::ToolbarChrome::KEY);
         (
-            gutter.width + window.content_pad + 8.0,
-            toolbar.height + 60.0,
+            gutter.width + window.content_pad + Pt(4.0),
+            toolbar.height + Pt(30.0),
         )
     };
-    let _ = workbench_shell::test_driver::click(&mut app, click_x, click_y, 800.0, 600.0);
-    app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = workbench_shell::test_driver::click(&mut app, click_x, click_y, Pt(400.0), Pt(300.0));
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     let _ = app.with_ime_client(app.sole_origin(), |client| {
         client.set_marked_text("\u{306B}", (1, 0), None);
@@ -978,10 +986,13 @@ fn ime_popup_positions_in_window_coordinates_and_hides() {
         .expect("the clicked editor answers the IME")
         .expect("the composition has a caret rect");
     let (x, y, _w, h) = rect;
-    assert!(h > 4.0 && h < 120.0, "a line-sized caret rect, got {h}");
+    assert!(
+        h > Pt(2.0) && h < Pt(60.0),
+        "a line-sized caret rect, got {h}"
+    );
 
     assert!(
-        (x - click_x).abs() < 40.0,
+        (x - click_x).abs() < Pt(20.0),
         "the popup x must sit at the click (window coords): rect x {x}, clicked {click_x}"
     );
 
@@ -990,17 +1001,20 @@ fn ime_popup_positions_in_window_coordinates_and_hides() {
         "the click must fall inside the caret line (window coords): rect y {y} h {h}, clicked {click_y}"
     );
 
-    let delta = 120.0;
+    let delta = Pt(60.0);
     assert!(workbench_shell::test_driver::scroll_at(
-        &mut app, 400.0, 300.0, delta
+        &mut app,
+        Pt(200.0),
+        Pt(150.0),
+        delta
     ));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let scrolled = app
         .with_ime_client(app.sole_origin(), |client| client.first_rect(0, 1))
         .expect("still focused")
         .expect("still composing");
     assert!(
-        ((y - scrolled.1) - delta).abs() < 2.0,
+        ((y - scrolled.1) - delta).abs() < Pt(1.0),
         "the rect follows the scroll: was y {y}, now {}, scrolled by {delta}",
         scrolled.1
     );
@@ -1025,7 +1039,7 @@ fn accent_popup_replaces_the_held_character() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     assert!(workbench_shell::test_driver::type_text(&mut app, "so"));
     assert!(workbench_shell::test_driver::type_text(&mut app, "u"));
@@ -1053,7 +1067,7 @@ fn typing_into_the_empty_startup_document_inserts() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(
         app.with_ime_client(app.sole_origin(), |_| ()).is_some(),
         "the startup editor should have text focus"
@@ -1071,7 +1085,7 @@ fn retheme_reshapes_the_viewport_synchronously_and_the_tail_in_repairs() {
     let source: String = (0..2500)
         .map(|index| format!("paragraph {index} with a handful of words in it\n"))
         .collect();
-    let mut pane = TestPane::new(plain_document(&source), 420.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(210.0));
     let light = ::editor::theme::light();
 
     let entity = pane.view;
@@ -1081,9 +1095,9 @@ fn retheme_reshapes_the_viewport_synchronously_and_the_tail_in_repairs() {
         .unwrap()
         .height();
     let top = total_dark * 0.5;
-    let bottom = top + 600.0;
+    let bottom = top + Pt(300.0);
     pane.perform(EditorCommand::Viewport {
-        width: 420.0,
+        width: Pt(210.0),
         top,
         bottom,
         anchor: 0,
@@ -1128,16 +1142,16 @@ fn retheme_reshapes_the_viewport_synchronously_and_the_tail_in_repairs() {
         "the reshape is BOUNDED: work past the viewport stays pending"
     );
 
-    let fresh_light = EditorView::complete(document.clone(), 420.0, &pane.store, ui, &light);
+    let fresh_light = EditorView::complete(document.clone(), Pt(210.0), &pane.store, ui, &light);
     let switched_band = band(document.document_layout(entity.editor()).unwrap(), &visible);
     let fresh_band = band(fresh_light.document_layout(), &visible);
     assert!(
-        (switched_band - fresh_band).abs() < 0.5,
+        (switched_band - fresh_band).abs() < Pt(0.25),
         "the visible band is light-shaped immediately: {switched_band} vs fresh {fresh_band}"
     );
 
     assert!(
-        (switched_band - dark_band).abs() < 0.5,
+        (switched_band - dark_band).abs() < Pt(0.25),
         "identical geometry across themes ({switched_band} vs {dark_band})"
     );
 
@@ -1162,7 +1176,7 @@ fn retheme_reshapes_the_viewport_synchronously_and_the_tail_in_repairs() {
     let layout = converged.document_layout(entity.editor()).unwrap();
     assert!(layout.repair_pending().is_none(), "the tail repaired");
     assert!(
-        (layout.height() - fresh_light.document_layout().height()).abs() < 0.5,
+        (layout.height() - fresh_light.document_layout().height()).abs() < Pt(0.25),
         "the repaired document IS the fresh light layout: {} vs {}",
         layout.height(),
         fresh_light.document_layout().height()
@@ -1182,14 +1196,14 @@ fn a_stale_theme_repair_landing_discards_itself() {
             )
         })
         .collect();
-    let mut pane = TestPane::new(plain_document(&source), 420.0);
+    let mut pane = TestPane::new(plain_document(&source), Pt(210.0));
     let light = ::editor::theme::light();
     let entity = pane.view;
 
     pane.perform(EditorCommand::Viewport {
-        width: 420.0,
-        top: 0.0,
-        bottom: 600.0,
+        width: Pt(210.0),
+        top: Pt(0.0),
+        bottom: Pt(300.0),
         anchor: 0,
     });
     ::editor::env::Themes::set(&mut pane.store, light.clone());
@@ -1199,8 +1213,8 @@ fn a_stale_theme_repair_landing_discards_itself() {
             &mut pane.store,
             ::editor::test_document::test_ui(),
             EditorCommand::Retheme {
-                top: 0.0,
-                bottom: 600.0,
+                top: Pt(0.0),
+                bottom: Pt(300.0),
                 anchor: 0,
             },
             &mut batch.effects(),
@@ -1262,10 +1276,15 @@ fn a_stale_theme_repair_landing_discards_itself() {
     let layout = converged.document_layout(entity.editor()).unwrap();
     assert!(layout.repair_pending().is_none(), "the tail repaired");
     assert_eq!(layout.shaped_theme(), "light");
-    let fresh =
-        ::editor::editor_view::EditorView::complete(converged.clone(), 420.0, &store, ui, &light);
+    let fresh = ::editor::editor_view::EditorView::complete(
+        converged.clone(),
+        Pt(210.0),
+        &store,
+        ui,
+        &light,
+    );
     assert!(
-        (layout.height() - fresh.document_layout().height()).abs() < 0.5,
+        (layout.height() - fresh.document_layout().height()).abs() < Pt(0.25),
         "the repaired document IS the fresh light layout: {} vs {}",
         layout.height(),
         fresh.document_layout().height()
@@ -1280,14 +1299,14 @@ fn theme_toggle_swaps_the_theme_and_reshapes_the_view() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(workbench_shell::test_driver::type_text(
         &mut app,
         "# A title\n\nSome body text to shape, long enough to wrap around.",
     ));
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let height_dark = app.focused_pane_content_height();
-    assert!(height_dark > 0.0);
+    assert!(height_dark > Pt(0.0));
 
     assert!(app.perform_registered(app.sole_window(), "theme.toggle"));
     assert_eq!(
@@ -1295,19 +1314,19 @@ fn theme_toggle_swaps_the_theme_and_reshapes_the_view() {
         "light",
         "the store's theme swapped"
     );
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let height_light = app.focused_pane_content_height();
 
     assert!(
-        (height_light - height_dark).abs() < 0.5,
+        (height_light - height_dark).abs() < Pt(0.25),
         "identical geometry across themes: {height_light} vs {height_dark}"
     );
 
     assert!(app.perform_registered(app.sole_window(), "theme.toggle"));
     assert_eq!(::editor::env::Themes::of(app.store()).name(), "dark");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert!(
-        (app.focused_pane_content_height() - height_dark).abs() < 0.5,
+        (app.focused_pane_content_height() - height_dark).abs() < Pt(0.25),
         "toggling back restores the dark geometry"
     );
 }
@@ -1339,8 +1358,8 @@ fn caret_commands_glide_the_pane_to_the_caret() {
         true
     ));
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
-    assert_eq!(app.focused_pane_scroll_y(), 0.0);
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    assert_eq!(app.focused_pane_scroll_y(), Pt(0.0));
 
     assert!(test_driver::key(
         &mut app,
@@ -1358,7 +1377,7 @@ fn caret_commands_glide_the_pane_to_the_caret() {
             app.perform_batch(vec![command]);
         }
         let busy = test_driver::animate(&mut app, AnimationClock::from_millis(tick as f64 * 16.0));
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
         if busy {
             moved_ticks += 1;
         } else if tick > 0 {
@@ -1404,7 +1423,7 @@ fn a_manual_scroll_cancels_the_reveal_in_flight() {
         true
     ));
     let mut surface = gfx_raster::raster_tuple((900, 700)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
     assert!(test_driver::key(
         &mut app,
@@ -1421,11 +1440,11 @@ fn a_manual_scroll_cancels_the_reveal_in_flight() {
             app.perform_batch(vec![command]);
         }
         test_driver::animate(&mut app, AnimationClock::from_millis(tick as f64 * 16.0));
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
-    assert!(app.focused_pane_scroll_y() > 0.0, "the glide started");
+    assert!(app.focused_pane_scroll_y() > Pt(0.0), "the glide started");
 
-    assert!(test_driver::scroll(&mut app, -200.0));
+    assert!(test_driver::scroll(&mut app, Pt(-100.0)));
     let after_wheel = app.focused_pane_scroll_y();
     for tick in 3..40 {
         runner.run();
@@ -1433,10 +1452,10 @@ fn a_manual_scroll_cancels_the_reveal_in_flight() {
             app.perform_batch(vec![command]);
         }
         test_driver::animate(&mut app, AnimationClock::from_millis(tick as f64 * 16.0));
-        app.draw_window(app.sole_window(), &surface.canvas());
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
     assert!(
-        (app.focused_pane_scroll_y() - after_wheel).abs() < 1.0,
+        (app.focused_pane_scroll_y() - after_wheel).abs() < Pt(0.5),
         "the reveal never fought the wheel (scroll {} vs {after_wheel})",
         app.focused_pane_scroll_y()
     );
@@ -1510,8 +1529,8 @@ fn clipboard_reaches_the_focused_editor() {
     let _ = app.add_window();
     let window = app.sole_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(window, &surface.canvas());
-    let size = gfx::Size::new(800.0, 600.0);
+    app.draw_window(window, &surface.canvas(), gfx::Density(2.0));
+    let size = gfx::Size::new(Pt(400.0), Pt(300.0));
 
     app.dispatch(
         window,
@@ -1592,14 +1611,14 @@ fn double_and_triple_click_select_word_and_line() {
     };
 
     let text = "alpha  beta gamma\nsecond line\n";
-    let mut pane = TestPane::new(plain_document(text), 420.0);
+    let mut pane = TestPane::new(plain_document(text), Pt(210.0));
     let theme = ::editor::theme::embedded();
     let point_at = |pane: &TestPane, byte: u32| -> Point {
         let document = pane.document();
         let (x, y, _, h) = document
             .caret_content_rect(pane.view.editor(), byte, &store, ui, &theme)
             .expect("a caret rect for the byte");
-        Point::new(x + 1.0, y + h / 2.0)
+        Point::new(x + Pt(0.5), y + h / 2.0)
     };
     let primary = |pane: &TestPane| pane.document().carets(pane.view.editor()).primary();
 
@@ -1651,12 +1670,12 @@ fn double_and_triple_click_select_word_and_line() {
             imba::layout::Layout::layout(
                 pane.view.display(&arena, &pane.store, &ui),
                 &arena,
-                Constraints::tight(Size::new(420.0, 400.0)),
+                Constraints::tight(Size::new(Pt(210.0), Pt(200.0))),
             ),
             &arena,
-            Rect::from_wh(420.0, 400.0),
+            Rect::from_wh(Pt(210.0), Pt(200.0)),
         )
-        .handle_event(&arena, &mut event, Rect::from_wh(420.0, 400.0))
+        .handle_event(&arena, &mut event, Rect::from_wh(Pt(210.0), Pt(200.0)))
         .into_command()
         {
             Some(EditorCommand::Click { kind, .. }) => Some(kind),
@@ -1685,14 +1704,14 @@ fn drag_extends_selection_by_the_press_unit() {
     use editor::editor_view::ClickKind;
     use gfx::Point;
     let text = "alpha  beta gamma\nsecond line\n";
-    let mut pane = TestPane::new(plain_document(text), 420.0);
+    let mut pane = TestPane::new(plain_document(text), Pt(210.0));
     let theme = ::editor::theme::embedded();
     let point_at = |pane: &TestPane, byte: u32| -> Point {
         let document = pane.document();
         let (x, y, _, h) = document
             .caret_content_rect(pane.view.editor(), byte, &store, ui, &theme)
             .expect("a caret rect for the byte");
-        Point::new(x + 1.0, y + h / 2.0)
+        Point::new(x + Pt(0.5), y + h / 2.0)
     };
     let primary = |pane: &TestPane| pane.document().carets(pane.view.editor()).primary();
 
@@ -1775,17 +1794,18 @@ fn ime_hit_test_covers_an_empty_document() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert_eq!(
         app.with_ime_client(app.sole_origin(), |client| client.document_length()),
         Some(0),
         "the startup document is empty"
     );
 
-    // Below the column header (the band is 104 physical px now).
-    for y in [150.0, 300.0, 500.0] {
+    // Below the column header (the band is 52 points now).
+    for y in [Pt(75.0), Pt(150.0), Pt(250.0)] {
         assert_eq!(
-            app.with_ime_client(app.sole_origin(), |client| client.char_index_at(400.0, y))
+            app.with_ime_client(app.sole_origin(), |client| client
+                .char_index_at(Pt(200.0), y))
                 .expect("focused"),
             Some(0),
             "the empty pane is editable at y={y}"
@@ -1794,7 +1814,7 @@ fn ime_hit_test_covers_an_empty_document() {
 
     assert!(app
         .with_ime_client(app.sole_origin(), |client| client
-            .char_index_at(60.0, 300.0))
+            .char_index_at(Pt(30.0), Pt(150.0)))
         .expect("focused")
         .is_none());
 }
@@ -1807,7 +1827,7 @@ fn ime_hit_test_rejects_chrome_over_a_scrolled_pane() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let mut text = String::new();
     for line in 0..80 {
         text.push_str(&format!("line number {line}\n"));
@@ -1815,23 +1835,25 @@ fn ime_hit_test_rejects_chrome_over_a_scrolled_pane() {
     let _ = app.with_ime_client(app.sole_origin(), |client| {
         client.insert_text(&text, None);
     });
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
 
-    let hit = |app: &mut Himark, y: f32| {
-        app.with_ime_client(app.sole_origin(), |client| client.char_index_at(400.0, y))
-            .expect("focused")
+    let hit = |app: &mut Himark, y: Pt| {
+        app.with_ime_client(app.sole_origin(), |client| {
+            client.char_index_at(Pt(200.0), y)
+        })
+        .expect("focused")
     };
-    for scroll in [-100_000.0, 900.0] {
-        let _ = workbench_shell::test_driver::scroll_at(&mut app, 400.0, 300.0, scroll);
-        app.draw_window(app.sole_window(), &surface.canvas());
-        for y in [10.0, 30.0, 60.0] {
+    for scroll in [Pt(-100_000.0), Pt(450.0)] {
+        let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(200.0), Pt(150.0), scroll);
+        app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+        for y in [Pt(5.0), Pt(15.0), Pt(30.0)] {
             assert!(
                 hit(&mut app, y).is_none(),
                 "the toolbar strip is chrome at y={y} (scroll {scroll})"
             );
         }
         assert!(
-            hit(&mut app, 300.0).is_some(),
+            hit(&mut app, Pt(150.0)).is_some(),
             "the pane's own text still answers (scroll {scroll})"
         );
     }
@@ -1847,10 +1869,15 @@ fn a_window_resize_keeps_the_top_visible_line() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((1100, 800)).expect("surface");
-    let wide = gfx::Size::new(1100.0, 800.0);
-    let narrow = gfx::Size::new(700.0, 800.0);
+    let wide = gfx::Size::new(Pt(550.0), Pt(400.0));
+    let narrow = gfx::Size::new(Pt(350.0), Pt(400.0));
 
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), wide);
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        wide,
+        gfx::Density(2.0),
+    );
     // A long, WRAPPING document: every paragraph long enough that a
     // narrower window changes its row count.
     for index in 0..120 {
@@ -1865,14 +1892,19 @@ fn a_window_resize_keeps_the_top_visible_line() {
                 app,
                 imba::anim::AnimationClock::from_millis(tick as f64 * 16.0),
             );
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, wide);
 
     // Scroll deep enough that wrap changes above the viewport move
     // the pixel prefix.
-    let _ = workbench_shell::test_driver::scroll(&mut app, -2000.0);
+    let _ = workbench_shell::test_driver::scroll(&mut app, Pt(-1000.0));
     settle(&mut app, &mut surface, wide);
     let before = app
         .focused_top_visible_line()
@@ -1910,9 +1942,14 @@ fn a_live_resize_drags_the_width_through_many_steps_and_the_top_line_holds() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((1300, 800)).expect("surface");
-    let wide = gfx::Size::new(1300.0, 800.0);
+    let wide = gfx::Size::new(Pt(650.0), Pt(400.0));
 
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), wide);
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        wide,
+        gfx::Density(2.0),
+    );
     for index in 0..120 {
         let _ = workbench_shell::test_driver::type_text(
             &mut app,
@@ -1925,29 +1962,35 @@ fn a_live_resize_drags_the_width_through_many_steps_and_the_top_line_holds() {
                 app,
                 imba::anim::AnimationClock::from_millis(tick as f64 * 16.0),
             );
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, wide);
-    let _ = workbench_shell::test_driver::scroll(&mut app, -2000.0);
+    let _ = workbench_shell::test_driver::scroll(&mut app, Pt(-1000.0));
     settle(&mut app, &mut surface, wide);
     let before = app
         .focused_top_visible_line()
         .expect("a top line before the resize");
     assert!(before > 0, "the scroll moved off the top");
 
-    // The drag: 1300 -> 700 in 8px steps, ONE draw per step — the
+    // The drag: 650 -> 350 in 4pt steps, ONE draw per step — the
     // live-resize cadence, no settles in between.
-    let mut width = 1300.0_f32;
-    while width > 700.0 {
-        width -= 8.0;
+    let mut width = Pt(650.0);
+    while width > Pt(350.0) {
+        width -= Pt(4.0);
         let _ = app.draw_window_sized(
             app.sole_window(),
             &surface.canvas(),
-            gfx::Size::new(width, 800.0),
+            gfx::Size::new(width, Pt(400.0)),
+            gfx::Density(2.0),
         );
     }
-    settle(&mut app, &mut surface, gfx::Size::new(width, 800.0));
+    settle(&mut app, &mut surface, gfx::Size::new(width, Pt(400.0)));
     let after = app
         .focused_top_visible_line()
         .expect("a top line after the drag");
@@ -1961,7 +2004,8 @@ fn a_live_resize_drags_the_width_through_many_steps_and_the_top_line_holds() {
         let _ = app.draw_window_sized(
             app.sole_window(),
             &surface.canvas(),
-            gfx::Size::new(width, 800.0 - step as f32 * 10.0),
+            gfx::Size::new(width, Pt(400.0) - Pt(5.0) * step as f32),
+            gfx::Density(2.0),
         );
     }
     let shrunk = app.focused_top_visible_line().expect("a top line");
@@ -1981,8 +2025,13 @@ fn a_markdown_pane_resize_keeps_the_top_visible_line() {
     let mut app = workbench_shell::app::workbench_app(AppFonts::embedded());
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((1300, 900)).expect("surface");
-    let wide = gfx::Size::new(1300.0, 900.0);
-    let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), wide);
+    let wide = gfx::Size::new(Pt(650.0), Pt(450.0));
+    let _ = app.draw_window_sized(
+        app.sole_window(),
+        &surface.canvas(),
+        wide,
+        gfx::Density(2.0),
+    );
     let window = app.sole_window();
     let source: String = (0..80)
         .map(|index| {
@@ -2013,11 +2062,16 @@ fn a_markdown_pane_resize_keeps_the_top_visible_line() {
                 app,
                 imba::anim::AnimationClock::from_millis(tick as f64 * 16.0),
             );
-            let _ = app.draw_window_sized(app.sole_window(), &surface.canvas(), size);
+            let _ = app.draw_window_sized(
+                app.sole_window(),
+                &surface.canvas(),
+                size,
+                gfx::Density(2.0),
+            );
         }
     };
     settle(&mut app, &mut surface, wide);
-    let _ = workbench_shell::test_driver::scroll_at(&mut app, 660.0, 450.0, 2000.0);
+    let _ = workbench_shell::test_driver::scroll_at(&mut app, Pt(330.0), Pt(225.0), Pt(1000.0));
     settle(&mut app, &mut surface, wide);
     let before = app
         .focused_top_visible_line()
@@ -2025,16 +2079,17 @@ fn a_markdown_pane_resize_keeps_the_top_visible_line() {
 
     assert!(before > 0, "the scroll moved off the top");
 
-    let mut width = 1300.0_f32;
-    while width > 700.0 {
-        width -= 8.0;
+    let mut width = Pt(650.0);
+    while width > Pt(350.0) {
+        width -= Pt(4.0);
         let _ = app.draw_window_sized(
             app.sole_window(),
             &surface.canvas(),
-            gfx::Size::new(width, 900.0),
+            gfx::Size::new(width, Pt(450.0)),
+            gfx::Density(2.0),
         );
     }
-    settle(&mut app, &mut surface, gfx::Size::new(width, 900.0));
+    settle(&mut app, &mut surface, gfx::Size::new(width, Pt(450.0)));
     let after = app
         .focused_top_visible_line()
         .expect("a top line after the drag");

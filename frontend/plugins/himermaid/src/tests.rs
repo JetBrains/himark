@@ -107,11 +107,11 @@ fn a_mermaid_fence_carries_the_diagram_under_it() {
             interval
                 .inlay
                 .view_as::<MermaidView>()
-                .map(|view| view.scaled(600.0))
+                .map(|view| view.scaled(Pt(300.0)))
         })
         .expect("inlay size");
     assert!(
-        size.height > 20.0,
+        size.height > Pt(10.0),
         "the diagram takes real height: {size:?}"
     );
 }
@@ -241,7 +241,7 @@ fn the_diagram_paints_real_pixels() {
     settle(&mut document, &registry);
     let mut quiet = imba::effect::Batch::new();
     let editor = document.add_editor(
-        600.0,
+        Pt(300.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],
@@ -258,7 +258,11 @@ fn the_diagram_paints_real_pixels() {
     document.paint(
         editor,
         canvas,
-        gfx::Rect::from_xywh(0.0, 0.0, 600.0, 800.0),
+        gfx::Grid {
+            density: gfx::Density(2.0),
+            origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+        },
+        gfx::Rect::from_xywh(Pt::ZERO, Pt::ZERO, Pt(300.0), Pt(400.0)),
         false,
         store,
         ui,
@@ -273,7 +277,7 @@ fn the_diagram_paints_real_pixels() {
         .count();
     eprintln!("[mermaid-pixels] inked {inked} of {}", bytes.len() / 4);
     assert!(
-        height > 80.0,
+        height > Pt(40.0),
         "the fence plus diagram take real height: {height}"
     );
     assert!(

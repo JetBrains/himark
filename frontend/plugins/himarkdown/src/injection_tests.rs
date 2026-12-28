@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use gfx::Pt;
 
 fn test_theme() -> editor::theme::Theme {
     editor::theme::embedded()
@@ -73,7 +74,7 @@ fn fenced_blocks_highlight_through_one_hierarchical_reparse() {
     let toy_languages = std::sync::Arc::new(markdown_languages(languages));
     let mut document = document_from_markdown(source, store, ui, &test_theme());
     let _editor = document.add_editor(
-        400.0,
+        Pt(200.0),
         None,
         editor::document::EditorBuild::Bounded,
         &[],

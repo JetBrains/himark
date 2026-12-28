@@ -5,6 +5,7 @@
 //! as the editor's own overlay above it. Who answers the ask is the
 //! host's business (`HoverEffect`).
 
+use gfx::Pt;
 use imba::effect::{CancellationToken, Effects};
 use imba::store::Store;
 use imba::thunk_ext::ThunkExt;
@@ -229,8 +230,8 @@ fn word_range(document: &Document, byte: u32) -> Option<std::ops::Range<u32>> {
     Some(line_start + start as u32..line_start + end as u32)
 }
 
-const CARD_WIDTH: f32 = 560.0;
-const CARD_PAD: f32 = 10.0;
+const CARD_WIDTH: Pt = Pt(280.0);
+const CARD_PAD: Pt = Pt(5.0);
 
 /// The card: the answer's markdown, rendered by an editor of its own.
 #[derive(Clone)]
@@ -290,7 +291,9 @@ impl imba::View for HoverView {
             let fill = theme.part(crate::theme::HoverSheet::KEY).menu_fill.0;
             let document = &self.view.document;
 
-            let inner_width = document.max_width(self.view.editor).clamp(60.0, CARD_WIDTH);
+            let inner_width = document
+                .max_width(self.view.editor)
+                .clamp(Pt(30.0), CARD_WIDTH);
             let inner_height = document.content_height(self.view.editor);
             let width = inner_width + CARD_PAD * 2.0;
             let height = inner_height + CARD_PAD * 2.0;
@@ -299,19 +302,20 @@ impl imba::View for HoverView {
                 arena,
                 imba::constraints::Constraints {
                     min: gfx::Size::new(inner_width, inner_height),
-                    max: gfx::Size::new(inner_width, f32::MAX),
+                    max: gfx::Size::new(inner_width, Pt::MAX),
                 },
             );
             let mut card = imba::container::container(arena, gfx::Size::new(width, height));
             card.place(
-                0.0,
-                0.0,
+                Pt::ZERO,
+                Pt::ZERO,
                 imba::leaf::leaf::<Self::Command>(width, height).paint_instead(
-                    move |_arena, canvas, rect| {
+                    move |_arena, canvas, grid, rect| {
                         let mut paint = gfx::Paint::default();
                         paint.set_anti_alias(true);
                         paint.set_color(fill);
-                        canvas.draw_round_rect(rect, 8.0, 8.0, &paint);
+                        let radius = grid.length(Pt(4.0));
+                        canvas.draw_round_rect(grid.rect(rect), radius, radius, &paint);
                     },
                 ),
             );

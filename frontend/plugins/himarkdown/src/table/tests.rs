@@ -140,10 +140,13 @@ fn resize_relayout_round_trips_through_the_effect() {
     let theme = editor::theme::embedded();
     let source = "| title | body |\n| --- | --- |\n| a | some long prose that wraps at narrow widths and keeps wrapping |";
     let mut editor = editor_over(source);
-    editor.relay_all(600.0, store, ui, &theme);
-    assert!(!editor.needs_relay(600.0), "just laid — nothing to report");
+    editor.relay_all(Pt(300.0), store, ui, &theme);
     assert!(
-        editor.needs_relay(280.0),
+        !editor.needs_relay(Pt(300.0)),
+        "just laid — nothing to report"
+    );
+    assert!(
+        editor.needs_relay(Pt(140.0)),
         "a narrower pane moves the columns"
     );
 
@@ -154,7 +157,7 @@ fn resize_relayout_round_trips_through_the_effect() {
         &mut editor,
         &mut store,
         &ui,
-        TableCommand::Relayout { width: 280.0 },
+        TableCommand::Relayout { width: Pt(140.0) },
         &mut batch.effects(),
     );
     let launched = workbench_shell::test_support::surviving_launches(batch);
@@ -165,7 +168,7 @@ fn resize_relayout_round_trips_through_the_effect() {
         &mut editor,
         &mut store,
         &ui,
-        TableCommand::Relayout { width: 280.0 },
+        TableCommand::Relayout { width: Pt(140.0) },
         &mut repeat.effects(),
     );
     assert!(
@@ -190,7 +193,7 @@ fn resize_relayout_round_trips_through_the_effect() {
     let relaid = block_on(Box::pin(async move { handler.handle(*effect).await }));
 
     let mut expected = editor.clone();
-    expected.relay_all(280.0, &store, &ui, &theme);
+    expected.relay_all(Pt(140.0), &store, &ui, &theme);
     imba::View::perform(
         &mut editor,
         &mut store,
@@ -203,7 +206,7 @@ fn resize_relayout_round_trips_through_the_effect() {
         expected.laid_widths(),
         "the landing adopted the worker's lay"
     );
-    assert!(!editor.needs_relay(280.0), "settled at the new width");
+    assert!(!editor.needs_relay(Pt(140.0)), "settled at the new width");
 }
 
 #[test]
@@ -215,11 +218,11 @@ fn a_relaid_landing_over_moved_content_discards_itself() {
     let source =
         "| a | b |\n| --- | --- |\n| one | a very long cell that wraps when squeezed hard |";
     let mut editor = editor_over(source);
-    editor.relay_all(600.0, store, ui, &theme);
+    editor.relay_all(Pt(300.0), store, ui, &theme);
 
     let stale = {
         let mut clone = editor.clone();
-        clone.relay_all(300.0, store, ui, &theme);
+        clone.relay_all(Pt(150.0), store, ui, &theme);
         clone
     };
     editor.write_through_insert(0, 0, "typed");
@@ -254,14 +257,14 @@ fn paint_reports_relayout_while_the_width_lags() {
     let theme = editor::theme::embedded();
     let source = "| a | b |\n| --- | --- |\n| x | prose long enough that no pane fits it unwrapped, and then some more of it |";
     let mut editor = editor_over(source);
-    editor.relay_all(600.0, store, ui, &theme);
+    editor.relay_all(Pt(300.0), store, ui, &theme);
 
     let arena = Arena::default();
     let store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
     let constraints = Constraints {
         min: Size::default(),
-        max: Size::new(900.0, f32::MAX),
+        max: Size::new(Pt(450.0), Pt::MAX),
     };
     let mut surface = gfx_raster::raster_tuple((1024, 768)).expect("a surface");
     let paint_commands = |editor: &TableEditor, surface: &mut gfx_raster::Surface| {
@@ -277,6 +280,10 @@ fn paint_reports_relayout_while_the_width_lags() {
             &arena,
             &Event::Paint {
                 canvas: &surface.canvas(),
+                grid: gfx::Grid {
+                    density: gfx::Density(2.0),
+                    origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                },
                 focused: false,
             },
             viewport,
@@ -284,15 +291,15 @@ fn paint_reports_relayout_while_the_width_lags() {
         result.into_commands()
     };
 
-    let strip = editor.chrome.control_size + 6.0;
-    let trailing = editor.chrome.control_size * 0.5 + 2.0;
-    let expected = (900.0 - strip - trailing).max(60.0);
+    let strip = editor.chrome.control_size + Pt(3.0);
+    let trailing = editor.chrome.control_size * 0.5 + Pt(1.0);
+    let expected = (Pt(450.0) - strip - trailing).max(Pt(30.0));
     assert!(
         paint_commands(&editor, &mut surface)
             .iter()
             .any(|command| matches!(
                 command,
-                TableCommand::Relayout { width } if (width - expected).abs() < 0.5
+                TableCommand::Relayout { width } if (*width - expected).abs() < Pt(0.25)
             )),
         "a painted frame at a lagging width reports the relayout"
     );
@@ -311,20 +318,23 @@ fn stretches_to_fill_when_everything_fits() {
     let widths = column_widths(
         &[
             ColumnIntrinsics {
-                min: 40.0,
-                max: 100.0,
+                min: Pt(40.0),
+                max: Pt(100.0),
             },
             ColumnIntrinsics {
-                min: 40.0,
-                max: 200.0,
+                min: Pt(40.0),
+                max: Pt(200.0),
             },
         ],
-        620.0,
+        Pt(620.0),
         &editor::theme::embedded().part(crate::chrome::TableChrome::KEY),
     );
 
-    let total: f32 = widths.iter().sum();
-    assert!((total - 620.0).abs() < 0.5, "fills the width: {total}");
+    let total: Pt = widths.iter().copied().sum();
+    assert!(
+        (total - Pt(620.0)).abs() < Pt(0.5),
+        "fills the width: {total}"
+    );
 
     assert!(
         (widths[1] / widths[0] - 2.0).abs() < 0.05,
@@ -336,26 +346,26 @@ fn stretches_to_fill_when_everything_fits() {
 fn squeeze_distributes_by_compressibility() {
     let columns = [
         ColumnIntrinsics {
-            min: 100.0,
-            max: 200.0,
+            min: Pt(100.0),
+            max: Pt(200.0),
         },
         ColumnIntrinsics {
-            min: 100.0,
-            max: 400.0,
+            min: Pt(100.0),
+            max: Pt(400.0),
         },
     ];
     let chrome = editor::theme::embedded().part(crate::chrome::TableChrome::KEY);
-    let widths = column_widths(&columns, 400.0, &chrome);
+    let widths = column_widths(&columns, Pt(400.0), &chrome);
 
-    let total: f32 = widths.iter().sum();
+    let total: Pt = widths.iter().copied().sum();
     assert!(
-        (total - 400.0).abs() <= chrome.quantum * 2.0,
+        (total - Pt(400.0)).abs() <= chrome.quantum * 2.0,
         "total {total}"
     );
 
     for (width, column) in widths.iter().zip(&columns) {
         assert!(*width >= column.min - chrome.quantum);
-        assert!(*width <= column.max.min(400.0 * chrome.column_cap) + chrome.quantum);
+        assert!(*width <= column.max.min(Pt(400.0) * chrome.column_cap) + chrome.quantum);
     }
 
     assert!(widths[1] > widths[0]);
@@ -366,20 +376,20 @@ fn hard_squeeze_falls_back_to_minimums() {
     let widths = column_widths(
         &[
             ColumnIntrinsics {
-                min: 300.0,
-                max: 500.0,
+                min: Pt(300.0),
+                max: Pt(500.0),
             },
             ColumnIntrinsics {
-                min: 300.0,
-                max: 500.0,
+                min: Pt(300.0),
+                max: Pt(500.0),
             },
         ],
-        400.0,
+        Pt(400.0),
         &editor::theme::embedded().part(crate::chrome::TableChrome::KEY),
     );
     assert_eq!(
         widths,
-        vec![240.0, 240.0],
+        vec![Pt(240.0), Pt(240.0)],
         "mins, capped at 60% of available"
     );
 }
@@ -389,20 +399,26 @@ fn floor_applies_and_the_cap_bounds_dominance() {
     let chrome = editor::theme::embedded().part(crate::chrome::TableChrome::KEY);
     let widths = column_widths(
         &[
-            ColumnIntrinsics { min: 2.0, max: 4.0 },
             ColumnIntrinsics {
-                min: 10.0,
-                max: 10_000.0,
+                min: Pt(2.0),
+                max: Pt(4.0),
+            },
+            ColumnIntrinsics {
+                min: Pt(10.0),
+                max: Pt(10_000.0),
             },
         ],
-        620.0,
+        Pt(620.0),
         &chrome,
     );
 
     assert!(widths[0] >= chrome.column_floor);
 
-    let total: f32 = widths.iter().sum();
-    assert!((total - 620.0).abs() < 0.5, "fills the width: {total}");
+    let total: Pt = widths.iter().copied().sum();
+    assert!(
+        (total - Pt(620.0)).abs() < Pt(0.5),
+        "fills the width: {total}"
+    );
     assert!(widths[1] > widths[0]);
     assert!(
         widths[0] > chrome.column_floor,

@@ -71,7 +71,7 @@ fn the_panel_reconciles_its_grid_and_routes_focused_input() {
 
     let mut surface = gfx_raster::raster_tuple((1600, 900)).expect("surface");
     assert!(app.new_scratch(app.sole_window()));
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let home = app.sole_window_session();
     let terminals =
         ahp_session::session::state::Hosts::ensure_state(&mut app.store_mut(), &home).terminals();
@@ -83,8 +83,8 @@ fn the_panel_reconciles_its_grid_and_routes_focused_input() {
     ));
     session.output(b"$ echo himark\r\n\x1b[32mhimark\x1b[0m\r\n$ ");
 
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let resizes = recorder.resizes.lock().unwrap().clone();
     assert_eq!(
         resizes.len(),
@@ -124,7 +124,7 @@ fn dump_terminal_screenshot() {
     let session = Session::new(Box::new(Recorder::default()));
     assert!(app.new_scratch(app.sole_window()));
     let mut surface = gfx_raster::raster_tuple((1600, 900)).expect("surface");
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let home = app.sole_window_session();
     let terminals =
         ahp_session::session::state::Hosts::ensure_state(&mut app.store_mut(), &home).terminals();
@@ -134,7 +134,7 @@ fn dump_terminal_screenshot() {
         app.sole_window(),
         Box::new(TerminalView::new(terminals, id))
     ));
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     session.output(
         b"$ cargo test -p terminal\r\n\
 \x1b[1;32m   Compiling\x1b[0m terminal v0.1.0\r\n\
@@ -142,8 +142,8 @@ fn dump_terminal_screenshot() {
 \x1b[7m inverse \x1b[0m \x1b[33myellow\x1b[0m \x1b[34mblue\x1b[0m \x1b[45m magenta bg \x1b[0m\r\n\
 $ \xf0\x9f\x91\xbb wide \xe6\xbc\xa2\xe5\xad\x97 chars\r\n$ ",
     );
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let image = surface.snapshot();
     let data = image.encode_png().expect("png encode");
     std::fs::write(dir.join("terminal-panel.png"), &data[..]).expect("write screenshot");

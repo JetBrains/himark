@@ -36,7 +36,7 @@ pub enum Join {
 pub struct Paint {
     color: Color,
     style: Style,
-    stroke_width: f32,
+    stroke_width: crate::Px,
     stroke_cap: Cap,
     stroke_join: Join,
     anti_alias: bool,
@@ -47,7 +47,7 @@ impl Default for Paint {
         Self {
             color: Color::BLACK,
             style: Style::Fill,
-            stroke_width: 0.0,
+            stroke_width: crate::Px::ZERO,
             stroke_cap: Cap::Butt,
             stroke_join: Join::Miter,
             anti_alias: false,
@@ -87,12 +87,12 @@ impl Paint {
         self
     }
 
-    pub fn set_stroke_width(&mut self, width: f32) -> &mut Self {
+    pub fn set_stroke_width(&mut self, width: crate::Px) -> &mut Self {
         self.stroke_width = width;
         self
     }
 
-    pub fn stroke_width(&self) -> f32 {
+    pub fn stroke_width(&self) -> crate::Px {
         self.stroke_width
     }
 

@@ -4,7 +4,7 @@
 use crate::theme::ThemeStyles as _;
 use std::{ops::Range, str};
 
-use gfx::{Canvas, Rect};
+use gfx::{Canvas, Grid, Pt, Rect};
 
 use imba::shape::{BoxAlign, DecorationSpec, InlineBoxSpec, ParleyLine, ShapeSpec, SpanStyle};
 use text::text_view::TextView;
@@ -25,8 +25,8 @@ pub(crate) struct DisplayText {
 pub(crate) struct ParagraphPlaceholder {
     pub(crate) byte: u32,
     pub(crate) range: Range<usize>,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
+    pub(crate) width: Pt,
+    pub(crate) height: Pt,
     pub(crate) align: crate::markup::InlayAlignment,
 }
 
@@ -316,7 +316,7 @@ pub(crate) fn display_byte_of(excisions: &[Excision], shape_byte: usize) -> usiz
 pub(crate) struct ShapeInputs {
     pub(crate) text: String,
     pub(crate) families: Vec<String>,
-    pub(crate) size: f32,
+    pub(crate) size: Pt,
     pub(crate) line_height: Option<f32>,
     pub(crate) spans: Vec<SpanStyle>,
     pub(crate) ink: Vec<DecorationSpec>,
@@ -326,7 +326,7 @@ pub(crate) struct ShapeInputs {
 }
 
 impl ShapeInputs {
-    pub(crate) fn shape(&self, ui: &imba::ui::UiCtx, max_width: Option<f32>) -> ParleyLine {
+    pub(crate) fn shape(&self, ui: &imba::ui::UiCtx, max_width: Option<Pt>) -> ParleyLine {
         let families: Vec<&str> = self.families.iter().map(String::as_str).collect();
         let mut spec = ShapeSpec::new(&self.text, &families, self.size);
         spec.line_height = self.line_height;
@@ -348,7 +348,7 @@ struct RunStyle {
     weight: Option<f32>,
     width: Option<f32>,
     italic: bool,
-    size: f32,
+    size: Pt,
     families: Option<Vec<String>>,
     line_height: Option<f32>,
     underline: bool,
@@ -398,7 +398,7 @@ pub(crate) fn shape_inputs(
     theme: &crate::theme::Theme,
 ) -> ShapeInputs {
     let text = display.as_str();
-    let base_size = resolved.font_size.unwrap_or(14.0);
+    let base_size = resolved.font_size.unwrap_or(Pt(7.0));
     let base_color = resolved.color.unwrap_or(gfx::Color::BLACK);
     let base_families: Vec<String> = resolved
         .font_families
@@ -503,7 +503,7 @@ pub(crate) fn shape_inputs(
                 color: run.color,
                 bold: run.bold,
                 italic: run.italic,
-                size: ((run.size - base_size).abs() > f32::EPSILON).then_some(run.size),
+                size: ((run.size - base_size).abs() > Pt(f32::EPSILON)).then_some(run.size),
                 families: run
                     .families
                     .clone()
@@ -586,7 +586,7 @@ pub(crate) fn shape_inputs(
 pub(crate) struct ShapedLine {
     byte_start: u32,
     byte_size: u32,
-    x: f32,
+    x: Pt,
     display: DisplayText,
     excisions: Vec<Excision>,
     line: ParleyLine,
@@ -594,10 +594,10 @@ pub(crate) struct ShapedLine {
 
     backgrounds: Vec<Band>,
 
-    extent_left: f32,
-    extent_right: f32,
+    extent_left: Pt,
+    extent_right: Pt,
 
-    first_baseline: Option<f32>,
+    first_baseline: Option<Pt>,
 
     /// The visual rows (shape-byte ranges + verticals), snapshotted
     /// at shape time for lines that carry bands. Empty when there
@@ -616,7 +616,7 @@ impl ShapedLine {
         hidden: &[Range<u32>],
         theme: &crate::theme::Theme,
         measure: crate::markup::InlayMeasure<'_>,
-        document_x: f32,
+        document_x: Pt,
         map_utf16: bool,
     ) -> Self {
         let layout_width = measure.width;
@@ -742,8 +742,8 @@ impl ShapedLine {
         color: gfx::Color,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-        layout_width: f32,
-        document_x: f32,
+        layout_width: Pt,
+        document_x: Pt,
     ) -> Self {
         let block = match style {
             Some(id) => BlockStyle::with(id),
@@ -777,22 +777,23 @@ impl ShapedLine {
         }
     }
 
-    pub(crate) fn paint(&self, canvas: &Canvas<'_>, top: f32) {
-        self.paint_in_slot(canvas, top, top, top + self.line.content_height());
+    pub(crate) fn paint(&self, canvas: &Canvas<'_>, grid: Grid, top: Pt) {
+        self.paint_in_slot(canvas, grid, top, top, top + self.line.content_height());
     }
 
     pub(crate) fn paint_in_slot(
         &self,
         canvas: &Canvas<'_>,
-        slot_top: f32,
-        top: f32,
-        slot_bottom: f32,
+        grid: Grid,
+        slot_top: Pt,
+        top: Pt,
+        slot_bottom: Pt,
     ) {
         if !self.backgrounds.is_empty() {
             let mut paint = gfx::Paint::default();
             let display_end = self.line_text_len();
 
-            let gap_below = (slot_bottom - top - self.line.content_height()).max(0.0);
+            let gap_below = (slot_bottom - top - self.line.content_height()).max(Pt::ZERO);
             // The line's own rects can stand TALLER than the layout
             // slot (shrunk line heights, mixed metrics); a
             // translucent band bleeding into the next row doubles up
@@ -802,7 +803,7 @@ impl ShapedLine {
             // the line's ABOVE inlays, never to its wash.)
             let _ = slot_top;
             let clamped = |rect: Rect| {
-                let rect = rect.with_offset((0.0, top));
+                let rect = rect.with_offset((Pt::ZERO, top));
                 Rect::new(
                     rect.left,
                     rect.top,
@@ -820,10 +821,10 @@ impl ShapedLine {
             let seamless = |rect: Rect| {
                 let local_top = rect.top;
                 let mut out = clamped(rect);
-                if local_top < 1.0 {
+                if local_top < Pt(0.5) {
                     out.top = top;
                 }
-                if (out.bottom - slot_bottom).abs() < 1.5 {
+                if (out.bottom - slot_bottom).abs() < Pt(0.75) {
                     out.bottom = slot_bottom;
                 }
                 out
@@ -835,24 +836,28 @@ impl ShapedLine {
                         for rect in self.band_rects(band.range.clone(), band.height) {
                             let rect = clamped(rect);
                             if rect.bottom > rect.top {
-                                canvas.draw_rect(rect, &paint);
+                                canvas.draw_rect(grid.rect(rect), &paint);
                             }
                         }
                     }
                     crate::theme::BackgroundExtent::ToLineEnd
                     | crate::theme::BackgroundExtent::WholeLine => {
-                        let gap = if band.through_end { gap_below } else { 0.0 };
+                        let gap = if band.through_end {
+                            gap_below
+                        } else {
+                            Pt::ZERO
+                        };
                         self.extended_bands(band, display_end, gap, |rect| {
                             let rect = seamless(rect);
                             if rect.bottom > rect.top {
-                                canvas.draw_rect(rect, &paint);
+                                canvas.draw_rect(grid.rect(rect), &paint);
                             }
                         });
                     }
                 }
             }
         }
-        self.line.paint(canvas, (self.x, top));
+        self.line.paint(canvas, grid, (self.x, top));
     }
 
     fn line_text_len(&self) -> usize {
@@ -864,13 +869,13 @@ impl ShapedLine {
                 .sum::<usize>()
     }
 
-    pub(crate) fn layout_height(&self, theme: &crate::theme::Theme) -> f32 {
+    pub(crate) fn layout_height(&self, theme: &crate::theme::Theme) -> Pt {
         let text_height = self
             .line
             .rows()
             .first()
-            .map(|row| (row.bottom - row.top).ceil().max(1.0))
-            .unwrap_or(0.0);
+            .map(|row| (row.bottom - row.top).ceil().max(Pt(0.5)))
+            .unwrap_or(Pt::ZERO);
         text_height + block_gap(theme.styles().base())
     }
 
@@ -878,7 +883,7 @@ impl ShapedLine {
         shape_byte_of(&self.excisions, self.display.display_byte_at_raw(local))
     }
 
-    pub(crate) fn caret_geometry(&self, byte: u32) -> (f32, f32, f32) {
+    pub(crate) fn caret_geometry(&self, byte: u32) -> (Pt, Pt, Pt) {
         let local = byte.saturating_sub(self.byte_start).min(self.byte_size);
         let shape_byte = self.shape_byte_at_raw(local);
         let (x, top, height) = self.line.caret_geometry(shape_byte);
@@ -887,20 +892,20 @@ impl ShapedLine {
 
     /// TEST SUPPORT for the parley parity meter.
     #[doc(hidden)]
-    pub fn extent_for_test(&self) -> (f32, f32) {
+    pub fn extent_for_test(&self) -> (Pt, Pt) {
         (self.extent_left, self.extent_right)
     }
 
-    pub(crate) fn first_baseline(&self) -> Option<f32> {
+    pub(crate) fn first_baseline(&self) -> Option<Pt> {
         self.first_baseline
     }
 
     #[cfg(test)]
-    pub(crate) fn queried_first_baseline(&self) -> Option<f32> {
+    pub(crate) fn queried_first_baseline(&self) -> Option<Pt> {
         self.line.first_baseline()
     }
 
-    pub(crate) fn x_at_byte(&self, byte: u32) -> f32 {
+    pub(crate) fn x_at_byte(&self, byte: u32) -> Pt {
         let local = byte.saturating_sub(self.byte_start).min(self.byte_size);
         self.x + self.line.caret_x(self.shape_byte_at_raw(local))
     }
@@ -928,7 +933,7 @@ impl ShapedLine {
         &self,
         band: &Band,
         display_end: usize,
-        gap_below: f32,
+        gap_below: Pt,
         mut draw: impl FnMut(Rect),
     ) {
         let whole_line = band.extent == crate::theme::BackgroundExtent::WholeLine;
@@ -936,7 +941,7 @@ impl ShapedLine {
             if band.through_end || whole_line {
                 draw(Rect::new(
                     self.extent_left,
-                    0.0,
+                    Pt::ZERO,
                     self.extent_right,
                     self.line.content_height() + gap_below,
                 ));
@@ -970,7 +975,7 @@ impl ShapedLine {
             let stretch = if last_line && covers_end {
                 gap_below
             } else {
-                0.0
+                Pt::ZERO
             };
             for rect in rects {
                 draw(Rect::new(
@@ -1032,8 +1037,8 @@ impl ShapedLine {
         }
     }
 
-    pub(crate) fn byte_at_point(&self, x: f32, y: f32) -> u32 {
-        let paragraph_x = (x - self.x).max(0.0);
+    pub(crate) fn byte_at_point(&self, x: Pt, y: Pt) -> u32 {
+        let paragraph_x = (x - self.x).max(Pt::ZERO);
         let shape_byte = self.line.byte_at_point(paragraph_x, y);
         let display_byte = display_byte_of(&self.excisions, shape_byte);
         let local = self.display.raw_byte_at_display_byte(display_byte);
@@ -1062,25 +1067,25 @@ struct InlinePlaceholderRect {
     rect: Rect,
 }
 
-pub(crate) fn block_gap(resolved: &crate::theme::TextAttributes) -> f32 {
-    resolved.block_gap.unwrap_or(0.0)
+pub(crate) fn block_gap(resolved: &crate::theme::TextAttributes) -> Pt {
+    resolved.block_gap.unwrap_or(Pt::ZERO)
 }
 
-pub(crate) fn line_text_x(document_x: f32, resolved: &crate::theme::TextAttributes) -> f32 {
-    document_x + resolved.inset.unwrap_or(0.0)
+pub(crate) fn line_text_x(document_x: Pt, resolved: &crate::theme::TextAttributes) -> Pt {
+    document_x + resolved.inset.unwrap_or(Pt::ZERO)
 }
 
 fn horizontal_geometry(
-    document_x: f32,
+    document_x: Pt,
     resolved: &crate::theme::TextAttributes,
     alignment: crate::theme::TextAlignment,
-    longest_line: f32,
-    layout_width: f32,
-) -> (f32, f32, f32) {
-    let aligned_box = (layout_width - resolved.inset.unwrap_or(0.0) * 2.0).max(60.0);
-    let slack = (aligned_box - longest_line).max(0.0);
+    longest_line: Pt,
+    layout_width: Pt,
+) -> (Pt, Pt, Pt) {
+    let aligned_box = (layout_width - resolved.inset.unwrap_or(Pt::ZERO) * 2.0).max(Pt(30.0));
+    let slack = (aligned_box - longest_line).max(Pt::ZERO);
     let aligned_x = match alignment {
-        crate::theme::TextAlignment::Left => 0.0,
+        crate::theme::TextAlignment::Left => Pt::ZERO,
         crate::theme::TextAlignment::Center => slack / 2.0,
         crate::theme::TextAlignment::Right => slack,
     };

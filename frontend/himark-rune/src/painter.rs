@@ -13,7 +13,10 @@ use std::collections::HashMap;
 use rune::render::{Instance, KIND_GLYPH, KIND_RECT, KIND_SEGMENT};
 use rune::text::TextSystem;
 
-use gfx::{Color, Paint, PaintStyle, Point, Rect, Size};
+use gfx::{Color, Paint, PaintStyle, Px};
+
+type Point = gfx::Point<Px>;
+type Rect = gfx::Rect<Px>;
 
 #[derive(Clone, Copy)]
 struct State {
@@ -38,7 +41,6 @@ pub(crate) struct Recorder<'a> {
     /// The slot's device-pixel rect — the local origin and the
     /// base-layer size himark asks about.
     slot: [f32; 4],
-    device_scale: f32,
 }
 
 impl<'a> Recorder<'a> {
@@ -47,7 +49,6 @@ impl<'a> Recorder<'a> {
         slot: [f32; 4],
         clip: [f32; 4],
         srgb: bool,
-        device_scale: f32,
     ) -> Self {
         Self {
             text: RefCell::new(text),
@@ -67,7 +68,6 @@ impl<'a> Recorder<'a> {
             faces: RefCell::new(HashMap::new()),
             srgb,
             slot,
-            device_scale,
         }
     }
 
@@ -83,19 +83,27 @@ impl<'a> Recorder<'a> {
             .expect("the recorder's base state")
     }
 
+    // The boundary to rune: its `Instance`s are bare device-pixel
+    // floats, so these three unwrap the pixel types.
+
     fn point(&self, p: Point) -> [f32; 2] {
         let s = self.state();
-        [p.x * s.sx + s.tx, p.y * s.sy + s.ty]
+        [p.x.0 * s.sx + s.tx, p.y.0 * s.sy + s.ty]
     }
 
     fn rect(&self, r: Rect) -> [f32; 4] {
         let s = self.state();
         [
-            r.left * s.sx + s.tx,
-            r.top * s.sy + s.ty,
-            (r.right - r.left) * s.sx,
-            (r.bottom - r.top) * s.sy,
+            r.left.0 * s.sx + s.tx,
+            r.top.0 * s.sy + s.ty,
+            r.width().0 * s.sx,
+            r.height().0 * s.sy,
         ]
+    }
+
+    /// Widths, radii, sigmas: a local scalar to device pixels.
+    fn len(&self, length: Px) -> f32 {
+        length.0 * self.state().sx
     }
 
     fn color(&self, color: Color, opacity: f32) -> [f32; 4] {
@@ -130,8 +138,8 @@ impl<'a> Recorder<'a> {
         let fill = self.color(paint.color(), 1.0);
         let (fill, border, width) = match paint.style() {
             PaintStyle::Fill => (fill, [0.0; 4], 0.0),
-            PaintStyle::Stroke => ([0.0; 4], fill, paint.stroke_width() * s.sx),
-            PaintStyle::StrokeAndFill => (fill, fill, paint.stroke_width() * s.sx),
+            PaintStyle::Stroke => ([0.0; 4], fill, self.len(paint.stroke_width())),
+            PaintStyle::StrokeAndFill => (fill, fill, self.len(paint.stroke_width())),
         };
         self.push(Instance {
             rect,
@@ -199,11 +207,11 @@ impl gfx::Painter for Recorder<'_> {
         }
     }
 
-    fn translate(&self, dx: f32, dy: f32) {
+    fn translate(&self, dx: Px, dy: Px) {
         let mut stack = self.stack.borrow_mut();
         let top = stack.last_mut().expect("state");
-        top.tx += dx * top.sx;
-        top.ty += dy * top.sy;
+        top.tx += dx.0 * top.sx;
+        top.ty += dy.0 * top.sy;
     }
 
     fn scale(&self, sx: f32, sy: f32) {
@@ -239,20 +247,22 @@ impl gfx::Painter for Recorder<'_> {
             return None;
         }
         Some(Rect::new(
-            (s.clip[0] - s.tx) / s.sx,
-            (s.clip[1] - s.ty) / s.sy,
-            (s.clip[2] - s.tx) / s.sx,
-            (s.clip[3] - s.ty) / s.sy,
+            Px((s.clip[0] - s.tx) / s.sx),
+            Px((s.clip[1] - s.ty) / s.sy),
+            Px((s.clip[2] - s.tx) / s.sx),
+            Px((s.clip[3] - s.ty) / s.sy),
         ))
     }
 
-    fn base_layer_size(&self) -> Size {
-        Size::new(self.slot[2], self.slot[3])
+    fn base_layer_size(&self) -> gfx::Size<Px> {
+        gfx::Size::new(Px(self.slot[2]), Px(self.slot[3]))
     }
 
     fn device_scale(&self) -> f32 {
+        // Local space is device pixels already; only a canvas
+        // `scale` stands between the two.
         let s = self.state();
-        (s.sx.abs().max(s.sy.abs())) * self.device_scale
+        s.sx.abs().max(s.sy.abs())
     }
 
     fn clear(&self, color: Color) {
@@ -277,16 +287,14 @@ impl gfx::Painter for Recorder<'_> {
         self.rect_instance(self.rect(rect), [0.0; 4], paint, 0.0);
     }
 
-    fn draw_round_rect(&self, rect: Rect, rx: f32, _ry: f32, paint: &Paint) {
-        let s = self.state();
-        let r = rx * s.sx;
+    fn draw_round_rect(&self, rect: Rect, rx: Px, _ry: Px, paint: &Paint) {
+        let r = self.len(rx);
         self.rect_instance(self.rect(rect), [r; 4], paint, 0.0);
     }
 
-    fn draw_circle(&self, center: Point, radius: f32, paint: &Paint) {
-        let s = self.state();
+    fn draw_circle(&self, center: Point, radius: Px, paint: &Paint) {
         let c = self.point(center);
-        let r = radius * s.sx;
+        let r = self.len(radius);
         self.rect_instance([c[0] - r, c[1] - r, 2.0 * r, 2.0 * r], [r; 4], paint, 0.0);
     }
 
@@ -294,7 +302,7 @@ impl gfx::Painter for Recorder<'_> {
         let s = self.state();
         let a = self.point(from);
         let b = self.point(to);
-        let half = (paint.stroke_width().max(1.0) * s.sx) / 2.0;
+        let half = self.len(paint.stroke_width().max(Px(1.0))) / 2.0;
         let rect = [
             a[0].min(b[0]) - half,
             a[1].min(b[1]) - half,
@@ -320,7 +328,6 @@ impl gfx::Painter for Recorder<'_> {
     fn draw_text_blob(&self, blob: &gfx::TextBlob, origin: Point, paint: &Paint) {
         let s = self.state();
         let fill = self.color(paint.color(), 1.0);
-        let base = self.point(origin);
         for run in blob.runs() {
             let entry = gfx::face(run.face);
             if !entry.coords.is_empty() {
@@ -329,13 +336,12 @@ impl gfx::Painter for Recorder<'_> {
             let font = self.font_data(run.face);
             let px = run.size * s.sy;
             for (glyph, position) in run.glyphs.iter() {
-                let at = [base[0] + position.x * s.sx, base[1] + position.y * s.sy];
-                self.glyph(&font, *glyph, px, at, fill);
+                self.glyph(&font, *glyph, px, self.point(origin + *position), fill);
             }
         }
     }
 
-    fn draw_str(&self, text: &str, origin: Point, font: &gfx::Font, paint: &Paint) {
+    fn draw_str(&self, text: &str, origin: Point, font: &gfx::Font<Px>, paint: &Paint) {
         let s = self.state();
         let fill = self.color(paint.color(), 1.0);
         let typeface = font.typeface();
@@ -346,7 +352,9 @@ impl gfx::Painter for Recorder<'_> {
             return;
         };
         let charmap = font_ref.charmap();
-        let glyph_metrics = font_ref.glyph_metrics(&[]).scale(font.size() * s.sy);
+        // The font size leaves the pixel type for swash and rune.
+        let px = font.size().0 * s.sy;
+        let glyph_metrics = font_ref.glyph_metrics(&[]).scale(px);
         let face_id = gfx::register_face(gfx::FaceEntry {
             data: data.clone(),
             index: typeface.index(),
@@ -354,7 +362,6 @@ impl gfx::Painter for Recorder<'_> {
             family: None,
         });
         let parley_font = self.font_data(face_id);
-        let px = font.size() * s.sy;
         let mut pen = self.point(origin);
         for ch in text.chars() {
             let glyph = charmap.map(ch);
@@ -383,10 +390,9 @@ impl gfx::Painter for Recorder<'_> {
         warn_once("draw_image_rect");
     }
 
-    fn draw_blurred_round_rect(&self, rect: Rect, rx: f32, _ry: f32, sigma: f32, color: Color) {
-        let s = self.state();
+    fn draw_blurred_round_rect(&self, rect: Rect, rx: Px, _ry: Px, sigma: Px, color: Color) {
         let mut paint = Paint::default();
         paint.set_color(color);
-        self.rect_instance(self.rect(rect), [rx * s.sx; 4], &paint, sigma * s.sx);
+        self.rect_instance(self.rect(rect), [self.len(rx); 4], &paint, self.len(sigma));
     }
 }

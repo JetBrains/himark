@@ -32,8 +32,8 @@ https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque
 
 `theme-ios.json` / `theme-ios-light.json` are the phone's themes:
 the desktop pair's inks and sections, with the PHONE's metrics —
-physical pixels for a 3x iPhone screen (a 17pt title is `51.0`, a
-44pt row `132.0`), rows that are tap targets, the phone artboards'
+points, as in the desktop pair (a 17pt title is `17.0`, a
+44pt row `44.0`), rows that are tap targets, the phone artboards'
 insets (no voice gutter in the chat, a 20pt text edge, a 36pt
 line-number margin). The engine picks the pair when the shell
 declares the phone form (`himark_set_form`, `HIMARK_FORM_PHONE`);

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::hichanges::{ChangeSets, Changes};
 use crate::hihistory::History;
 use editor::location::ResourceLocation;
-use gfx::Size;
+use gfx::{Pt, Size};
 use hikit::{
     forest::ForestList, forest::ForestNode, forest::ForestSearcher, list_keyboard::ListKeyCommand,
     list_keyboard::ListKeyboardController, modal::ModalRequest, tree_item::TreeListCommand,
@@ -243,9 +243,9 @@ impl ChangesView {
     /// and how tall it is — the working copies' head band, then the
     /// rows above it as the list measured them.
     #[doc(hidden)]
-    pub fn row_span(&self, store: &Store, index: usize) -> (f32, f32) {
+    pub fn row_span(&self, store: &Store, index: usize) -> (Pt, Pt) {
         let band = match self.sets {
-            ViewSets::History => 0.0,
+            ViewSets::History => Pt::ZERO,
             ViewSets::WorkingCopies => {
                 editor::env::Themes::of(store)
                     .part(crate::chrome::HistoryChrome::KEY)
@@ -253,8 +253,8 @@ impl ChangesView {
             }
         };
         let list = self.list.inner().list();
-        let above: f32 = (0..index).filter_map(|at| list.height_at(at)).sum();
-        (band + above, list.height_at(index).unwrap_or(0.0))
+        let above: Pt = (0..index).filter_map(|at| list.height_at(at)).sum();
+        (band + above, list.height_at(index).unwrap_or(Pt::ZERO))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -553,13 +553,13 @@ impl<'a> ChangesViewLayout<'a> {
         // working copies' first row takes the same top.
         let theme = editor::env::Themes::of(store);
         let band = match this.sets {
-            ViewSets::History => 0.0,
+            ViewSets::History => Pt::ZERO,
             ViewSets::WorkingCopies => theme.part(crate::chrome::HistoryChrome::KEY).header_top,
         };
         let rows = imba::layout::Layout::layout(
             this.list.display(arena, store, ui),
             arena,
-            constraints.reserve(Size::new(0.0, band)),
+            constraints.reserve(Size::new(Pt(0.0), band)),
         );
         let rows = match this.sets {
             ViewSets::History => crate::dock_rows::railed(
@@ -583,7 +583,7 @@ impl<'a> ChangesViewLayout<'a> {
         let laid = imba::Thunk::size(&rows);
         let content = constraints.constrain(Size::new(laid.width, laid.height + band));
         let mut section = container(arena, content);
-        section.place(0.0, band, rows);
+        section.place(Pt(0.0), band, rows);
 
         // The key table lives in the controller's own overlay;
         // the surface keeps only its dismissal.
@@ -597,7 +597,7 @@ impl<'a> ChangesViewLayout<'a> {
                 _ => EventResult::Ignored,
             },
         );
-        section.place(0.0, 0.0, keymap);
+        section.place(Pt(0.0), Pt(0.0), keymap);
 
         // The load-more probe reads the VIEWPORT it is handed —
         // nearness to the tail is the mounting scroller's truth,
@@ -641,7 +641,7 @@ struct GrowShell<Inner> {
     inner: Inner,
 
     pageable: bool,
-    total_height: f32,
+    total_height: Pt,
 }
 
 impl<'a, Inner: imba::Widget<'a, ChangesViewCommand>> imba::Widget<'a, ChangesViewCommand>

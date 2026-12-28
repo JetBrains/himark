@@ -46,7 +46,7 @@ impl Mat {
 struct Frame {
     matrix: Mat,
     /// The intersected clip, in device pixels.
-    clip: Option<crate::Rect>,
+    clip: Option<crate::Rect<crate::Px>>,
 }
 
 struct State {
@@ -95,10 +95,10 @@ impl Transform {
         }
     }
 
-    pub fn translate(&self, dx: f32, dy: f32) {
+    pub fn translate(&self, dx: crate::Px, dy: crate::Px) {
         self.concat(Mat {
-            e: dx,
-            f: dy,
+            e: dx.0,
+            f: dy.0,
             ..Mat::IDENTITY
         });
     }
@@ -119,7 +119,7 @@ impl Transform {
         });
     }
 
-    pub fn rotate(&self, degrees: f32, pivot: Option<crate::Point>) {
+    pub fn rotate(&self, degrees: f32, pivot: Option<crate::Point<crate::Px>>) {
         let (sin, cos) = degrees.to_radians().sin_cos();
         let rotation = Mat {
             a: cos,
@@ -131,14 +131,14 @@ impl Transform {
         };
         self.concat(match pivot {
             Some(p) => Mat {
-                e: p.x,
-                f: p.y,
+                e: p.x.0,
+                f: p.y.0,
                 ..Mat::IDENTITY
             }
             .concat(rotation)
             .concat(Mat {
-                e: -p.x,
-                f: -p.y,
+                e: -p.x.0,
+                f: -p.y.0,
                 ..Mat::IDENTITY
             }),
             None => rotation,
@@ -160,10 +160,15 @@ impl Transform {
 
     /// A local rect in device pixels — exact while the matrix is
     /// axis-aligned; under rotation or skew callers go through paths.
-    pub fn rect(&self, rect: crate::Rect) -> crate::Rect {
-        let (left, top) = self.point(rect.left, rect.top);
-        let (right, bottom) = self.point(rect.right, rect.bottom);
-        crate::Rect::new(left, top, right, bottom)
+    pub fn rect(&self, rect: crate::Rect<crate::Px>) -> crate::Rect<crate::Px> {
+        let (left, top) = self.point(rect.left.0, rect.top.0);
+        let (right, bottom) = self.point(rect.right.0, rect.bottom.0);
+        crate::Rect::<crate::Px>::new(
+            crate::Px(left),
+            crate::Px(top),
+            crate::Px(right),
+            crate::Px(bottom),
+        )
     }
 
     /// Translation and positive scale only — the fast lane where a
@@ -181,34 +186,36 @@ impl Transform {
 
     /// The app clips to rects under translation only; under a rare
     /// rotated frame the transformed bounds over-approximate.
-    pub fn clip_rect(&self, rect: crate::Rect) {
+    pub fn clip_rect(&self, rect: crate::Rect<crate::Px>) {
         let bounds = self.rect(rect);
         let mut state = self.0.borrow_mut();
         state.current.clip = Some(match state.current.clip {
             Some(clip) => clip
                 .intersect(&bounds)
-                .unwrap_or(crate::Rect::new(clip.left, clip.top, clip.left, clip.top)),
+                .unwrap_or(crate::Rect::<crate::Px>::new(
+                    clip.left, clip.top, clip.left, clip.top,
+                )),
             None => bounds,
         });
     }
 
     /// The intersected clip in device pixels.
-    pub fn clip(&self) -> Option<crate::Rect> {
+    pub fn clip(&self) -> Option<crate::Rect<crate::Px>> {
         self.0.borrow().current.clip
     }
 
     /// The clip back in local coordinates.
-    pub fn local_clip_bounds(&self) -> Option<crate::Rect> {
+    pub fn local_clip_bounds(&self) -> Option<crate::Rect<crate::Px>> {
         let clip = self.clip()?;
         if !self.axis_aligned() {
             return None;
         }
         let m = self.matrix_now();
-        Some(crate::Rect::new(
-            (clip.left - m.e) / m.a,
-            (clip.top - m.f) / m.d,
-            (clip.right - m.e) / m.a,
-            (clip.bottom - m.f) / m.d,
+        Some(crate::Rect::<crate::Px>::new(
+            crate::Px((clip.left.0 - m.e) / m.a),
+            crate::Px((clip.top.0 - m.f) / m.d),
+            crate::Px((clip.right.0 - m.e) / m.a),
+            crate::Px((clip.bottom.0 - m.f) / m.d),
         ))
     }
 }

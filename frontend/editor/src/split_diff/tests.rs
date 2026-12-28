@@ -125,7 +125,7 @@ fn normalize(view: &mut SplitDiffView) {
     drain(view, effects);
 }
 
-fn pair(left: &str, right: &str, width: f32) -> SplitDiffView {
+fn pair(left: &str, right: &str, width: Pt) -> SplitDiffView {
     let store = &imba::store::Store::new();
     let ui = crate::test_document::test_ui();
     let theme = crate::theme::embedded();
@@ -161,7 +161,7 @@ fn pair(left: &str, right: &str, width: f32) -> SplitDiffView {
             editor: left_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         EditorView {
@@ -169,7 +169,7 @@ fn pair(left: &str, right: &str, width: f32) -> SplitDiffView {
             editor: right_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         state,
@@ -215,9 +215,9 @@ fn assert_aligned(view: &SplitDiffView) {
             continue;
         };
         aligned += 1;
-        let left_top = left_layout.height_before(boundary) as i64 + spacers[index] as i64;
-        let right_top = right_layout.height_before(mapped) as i64
-            + right_layout.element_spacers()[right_index] as i64;
+        let left_top = left_layout.height_before(boundary) + spacers[index];
+        let right_top =
+            right_layout.height_before(mapped) + right_layout.element_spacers()[right_index];
         assert_eq!(left_top, right_top, "boundary {boundary}↔{mapped}");
     }
     assert!(aligned > 0, "some boundaries must pair");
@@ -231,7 +231,7 @@ fn assert_aligned(view: &SplitDiffView) {
             .into_iter()
             .zip(layout.element_spacers())
         {
-            if spacer <= 0.5 {
+            if spacer <= Pt(0.5) {
                 continue;
             }
             let boundary = range.start;
@@ -273,7 +273,7 @@ fn a_fresh_pair_settles_aligned_with_marks() {
     let mut view = pair(
         "shared one\nshared two\nleft-only paragraph long enough to wrap when the width narrows below its natural extent\nshared tail\n",
         "shared one\nshared two\nshared tail\nadded on the right\n",
-        260.0,
+        Pt(260.0),
     );
     let mut store = Store::new();
 
@@ -294,7 +294,7 @@ fn settling_without_changes_leaves_the_markup_generation_alone() {
     let mut view = pair(
         "alpha\nbeta\ngamma\n",
         "alpha\nBETA changed\ngamma\n",
-        240.0,
+        Pt(240.0),
     );
     let mut store = Store::new();
     let _ = perform_collect(
@@ -333,7 +333,7 @@ fn typing_and_landings_keep_the_pair_aligned() {
     let mut view = pair(
         "alpha\nbeta\ngamma\n",
         "alpha\nBETA changed\ngamma\n",
-        240.0,
+        Pt(240.0),
     );
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
@@ -400,7 +400,7 @@ fn typing_and_landings_keep_the_pair_aligned() {
 #[test]
 fn typing_across_boundaries_never_leaves_stale_spacers() {
     let source = "one\ntwo\nthree\nfour\nfive\nsix\n";
-    let mut view = pair(source, source, 240.0);
+    let mut view = pair(source, source, Pt(240.0));
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
 
@@ -410,7 +410,7 @@ fn typing_across_boundaries_never_leaves_stale_spacers() {
         &ui,
         SplitDiffCommand::Right(EditorCommand::Click {
             kind: crate::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 40.0),
+            point: gfx::Point::new(Pt(1.0), Pt(40.0)),
         }),
     );
     for text in [
@@ -440,15 +440,15 @@ fn a_stale_repair_landing_must_not_revert_spacers() {
     let block_at = left_source.find("line number 30\n").unwrap() as u32;
     let (head, tail) = left_source.split_at(block_at as usize);
     let right_source = format!("{head}added A\nadded B\nadded C\n{tail}");
-    let mut view = pair(&left_source, &right_source, 240.0);
+    let mut view = pair(&left_source, &right_source, Pt(240.0));
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
     let background_layout = test_workshop();
 
     let viewport = || EditorCommand::Viewport {
-        width: 240.0,
-        top: 0.0,
-        bottom: 400.0,
+        width: Pt(240.0),
+        top: Pt(0.0),
+        bottom: Pt(400.0),
         anchor: 0,
     };
     let _ = perform_collect(
@@ -474,7 +474,7 @@ fn a_stale_repair_landing_must_not_revert_spacers() {
         &ui,
         SplitDiffCommand::Left(EditorCommand::Click {
             kind: crate::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, left_end - 5.0),
+            point: gfx::Point::new(Pt(1.0), left_end - Pt(5.0)),
         }),
     );
     let filler = "filler line\n".repeat(150);
@@ -502,7 +502,7 @@ fn a_stale_repair_landing_must_not_revert_spacers() {
         &ui,
         SplitDiffCommand::Right(EditorCommand::Click {
             kind: crate::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, block_y + 5.0),
+            point: gfx::Point::new(Pt(1.0), block_y + Pt(5.0)),
         }),
     );
     let _ = perform_collect(
@@ -534,7 +534,7 @@ fn scrolling_derives_marks_for_the_revealed_window_only_once() {
     // tints, and a modified word is what mints them.
     let right_source =
         left_source.replace("paragraph number 1599 with", "paragraph number 1599 WITH");
-    let mut view = pair(&left_source, &right_source, 240.0);
+    let mut view = pair(&left_source, &right_source, Pt(240.0));
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
 
@@ -552,17 +552,17 @@ fn scrolling_derives_marks_for_the_revealed_window_only_once() {
     let bottom = view.right.document.editors[&view.right.editor]
         .layout
         .height_before(u32::MAX);
-    let scroll = |top: f32| EditorCommand::Viewport {
-        width: 240.0,
+    let scroll = |top: Pt| EditorCommand::Viewport {
+        width: Pt(240.0),
         top,
-        bottom: top + 400.0,
+        bottom: top + Pt(400.0),
         anchor: 0,
     };
     let effects = perform_collect(
         &mut view,
         &mut store,
         &ui,
-        SplitDiffCommand::Right(scroll(bottom - 400.0)),
+        SplitDiffCommand::Right(scroll(bottom - Pt(400.0))),
     );
     drain(&mut view, effects);
     let revealed_generation = view.right.document.markup_generation();
@@ -575,7 +575,7 @@ fn scrolling_derives_marks_for_the_revealed_window_only_once() {
         &mut view,
         &mut store,
         &ui,
-        SplitDiffCommand::Right(scroll(bottom - 400.0)),
+        SplitDiffCommand::Right(scroll(bottom - Pt(400.0))),
     );
     drain(&mut view, effects);
     assert_eq!(
@@ -588,7 +588,7 @@ fn scrolling_derives_marks_for_the_revealed_window_only_once() {
 #[test]
 fn a_line_typed_before_a_shared_paragraph_aligns_that_paragraph() {
     let source = "alpha alpha\nbeta beta\ngamma gamma\n";
-    let mut view = pair(source, source, 240.0);
+    let mut view = pair(source, source, Pt(240.0));
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
 
@@ -602,7 +602,7 @@ fn a_line_typed_before_a_shared_paragraph_aligns_that_paragraph() {
         &ui,
         SplitDiffCommand::Right(EditorCommand::Click {
             kind: crate::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, beta_y + 5.0),
+            point: gfx::Point::new(Pt(1.0), beta_y + Pt(5.0)),
         }),
     );
     let _ = perform_collect(
@@ -621,7 +621,7 @@ fn a_line_typed_before_a_shared_paragraph_aligns_that_paragraph() {
         .element_byte_ranges()
         .into_iter()
         .zip(left_layout.element_spacers())
-        .filter(|(_, spacer)| *spacer > 0.5)
+        .filter(|(_, spacer)| *spacer > Pt(0.5))
         .collect();
     let ops: Vec<_> = view.state.diff().iter().collect();
     assert_eq!(spacers.len(), 1, "one filler: {spacers:?} diff {ops:?}");
@@ -633,10 +633,10 @@ fn a_line_typed_before_a_shared_paragraph_aligns_that_paragraph() {
 
 #[test]
 fn clicking_a_half_takes_focus_from_the_other() {
-    let mut view = pair("alpha\nbeta\n", "alpha\nBETA\n", 240.0);
+    let mut view = pair("alpha\nbeta\n", "alpha\nBETA\n", Pt(240.0));
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
-    let click = |x: f32, y: f32| EditorCommand::Click {
+    let click = |x: Pt, y: Pt| EditorCommand::Click {
         kind: crate::editor_view::ClickKind::Set,
         point: gfx::Point::new(x, y),
     };
@@ -644,7 +644,7 @@ fn clicking_a_half_takes_focus_from_the_other() {
         &mut view,
         &mut store,
         &ui,
-        SplitDiffCommand::Right(click(2.0, 5.0)),
+        SplitDiffCommand::Right(click(Pt(2.0), Pt(5.0))),
     );
     assert_eq!(view.right.focus(), crate::editor_view::EditorFocus::Text);
     assert_eq!(view.left.focus(), crate::editor_view::EditorFocus::None);
@@ -653,7 +653,7 @@ fn clicking_a_half_takes_focus_from_the_other() {
         &mut view,
         &mut store,
         &ui,
-        SplitDiffCommand::Left(click(2.0, 5.0)),
+        SplitDiffCommand::Left(click(Pt(2.0), Pt(5.0))),
     );
     assert_eq!(
         view.left.focus(),
@@ -672,7 +672,7 @@ fn height_only_commands_resync_without_rediffing() {
     let mut view = pair(
         "head\nmiddle one\nmiddle two\ntail\n",
         "head\nmiddle one changed\nmiddle two\ntail\n",
-        240.0,
+        Pt(240.0),
     );
     let mut store = Store::new();
     let ui = UiCtx::dont_use_too_slow();
@@ -681,9 +681,9 @@ fn height_only_commands_resync_without_rediffing() {
         &mut store,
         &ui,
         SplitDiffCommand::Right(EditorCommand::Viewport {
-            width: 240.0,
-            top: 0.0,
-            bottom: 300.0,
+            width: Pt(240.0),
+            top: Pt(0.0),
+            bottom: Pt(300.0),
             anchor: 0,
         }),
     );
@@ -750,7 +750,11 @@ fn fuzzed_editing_keeps_the_pair_aligned() {
         }
         let right_source = format!("{}\n", right_lines.join("\n"));
 
-        let mut view = pair(&left_source, &right_source, 160.0 + (next() % 120) as f32);
+        let mut view = pair(
+            &left_source,
+            &right_source,
+            Pt(160.0 + (next() % 120) as f32),
+        );
         let mut store = Store::new();
         let mut pending: Vec<imba::effect::AnyEffect<SplitDiffCommand>> = Vec::new();
 
@@ -765,7 +769,7 @@ fn fuzzed_editing_keeps_the_pair_aligned() {
             .values()
             .next()
             .map(|editor| editor.layout.height_before(u32::MAX))
-            .unwrap_or(0.0);
+            .unwrap_or(Pt(0.0));
             let command = match next() % 6 {
                 0 | 1 => {
                     let text = match next() % 4 {
@@ -780,14 +784,14 @@ fn fuzzed_editing_keeps_the_pair_aligned() {
                 3 => EditorCommand::Click {
                     kind: crate::editor_view::ClickKind::Set,
                     point: gfx::Point::new(
-                        (next() % 150) as f32,
-                        (next() as f32 / u64::MAX as f32) * height.max(1.0),
+                        Pt((next() % 150) as f32),
+                        (next() as f32 / u64::MAX as f32) * height.max(Pt(1.0)),
                     ),
                 },
                 4 => EditorCommand::Viewport {
                     width: view.left.document.layout_width(view.left.editor),
-                    top: (next() % 300) as f32,
-                    bottom: 300.0 + (next() % 300) as f32,
+                    top: Pt((next() % 300) as f32),
+                    bottom: Pt(300.0 + (next() % 300) as f32),
                     anchor: 0,
                 },
                 _ => EditorCommand::Move {
@@ -833,7 +837,7 @@ fn fuzzed_editing_keeps_the_pair_aligned() {
                 let right_layout = &mut right_state.layout;
 
                 let left_layout = unsafe { &mut *left_layout };
-                if (left_layout.layout_width() - right_layout.layout_width()).abs() <= 1.0 {
+                if (left_layout.layout_width() - right_layout.layout_width()).abs() <= Pt(1.0) {
                     super::align::sync_spacers(
                         left_layout,
                         right_layout,
@@ -873,7 +877,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
     let theme = crate::theme::embedded();
     let mut a = crate::test_document::plain_document("alpha\nbeta\ngamma\n");
     let editor_a = a.add_editor(
-        360.0,
+        Pt(360.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -884,7 +888,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
     );
     let mut b = crate::test_document::plain_document("alpha\nBETA\ngamma\n");
     let editor_b1 = b.add_editor(
-        360.0,
+        Pt(360.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -894,7 +898,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
         &mut imba::effect::Batch::new().effects(),
     );
     let editor_b2 = b.add_editor(
-        360.0,
+        Pt(360.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -905,7 +909,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
     );
     let mut c = crate::test_document::plain_document("alpha\nBETA\nGAMMA\n");
     let editor_c = c.add_editor(
-        360.0,
+        Pt(360.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -930,7 +934,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
             editor: editor_a,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         EditorView {
@@ -938,7 +942,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
             editor: editor_b1,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         state1,
@@ -958,7 +962,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
             editor: editor_b2,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         EditorView {
@@ -966,7 +970,7 @@ fn two_diffs_share_a_document_without_clobbering_washes() {
             editor: editor_c,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         state2,
@@ -1023,7 +1027,7 @@ fn the_plain_repair_lane_skips_pair_managed_halves() {
 
     let mut discarded = imba::effect::Batch::new();
     let pane = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1033,7 +1037,7 @@ fn the_plain_repair_lane_skips_pair_managed_halves() {
         &mut discarded.effects(),
     );
     let half = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1046,7 +1050,7 @@ fn the_plain_repair_lane_skips_pair_managed_halves() {
 
     let mut batch = imba::effect::Batch::new();
     let third = document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Bounded,
         &[],
@@ -1081,7 +1085,7 @@ fn the_plain_repair_lane_skips_pair_managed_halves() {
 #[test]
 fn a_typing_storm_holds_one_pair_repair_in_flight() {
     use imba::effect::Message;
-    let mut view = pair("alpha\nbeta\n", "alpha\ngamma\n", 400.0);
+    let mut view = pair("alpha\nbeta\n", "alpha\ngamma\n", Pt(400.0));
     let ui = UiCtx::dont_use_too_slow();
     let mut store = Store::new();
 
@@ -1129,7 +1133,7 @@ fn folds_derive_on_the_marks_worker_and_adjust_in_lockstep() {
     let middle: Vec<String> = (0..34).map(|n| format!("same {n}")).collect();
     let left_source = format!("LEFT HEAD\n{}\nLEFT TAIL\n", middle.join("\n"));
     let right_source = format!("RIGHT HEAD\n{}\nRIGHT TAIL\n", middle.join("\n"));
-    let mut view = pair(&left_source, &right_source, 240.0);
+    let mut view = pair(&left_source, &right_source, Pt(240.0));
 
     let strips = |document: &crate::document::Document,
                   marks: crate::markup::MarkupId|
@@ -1219,7 +1223,7 @@ fn folds_derive_on_the_marks_worker_and_adjust_in_lockstep() {
             break;
         };
         assert!(
-            layout.height_before(next) > layout.height_before(at) + 0.5,
+            layout.height_before(next) > layout.height_before(at) + Pt(0.5),
             "the released line at {at} regained height"
         );
         at = next;
@@ -1231,7 +1235,7 @@ fn folds_derive_on_the_marks_worker_and_adjust_in_lockstep() {
         &ui,
         SplitDiffCommand::Left(EditorCommand::Click {
             kind: crate::editor_view::ClickKind::Set,
-            point: gfx::Point::new(1.0, 1.0),
+            point: gfx::Point::new(Pt(1.0), Pt(1.0)),
         }),
     );
     drain(&mut view, effects);
@@ -1348,7 +1352,7 @@ fn a_seeded_attach_starts_settled_and_owes_no_marks_job() {
     );
 
     let left_editor = left_document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Complete,
         &[left_marks],
@@ -1358,7 +1362,7 @@ fn a_seeded_attach_starts_settled_and_owes_no_marks_job() {
         &mut imba::effect::Batch::new().effects(),
     );
     let right_editor = right_document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Complete,
         &[hunks, right_marks],
@@ -1369,9 +1373,9 @@ fn a_seeded_attach_starts_settled_and_owes_no_marks_job() {
     );
     let height = left_document.editors[&left_editor].layout.height();
     assert!(
-        height < 3_000.0,
+        height < Pt(1_500.0),
         "the first build collapsed the unchanged middle behind strips \
-         (got {height}px for 300+ lines — unfolded would be ~10000px)"
+         (got {height}pt for 300+ lines — unfolded would be ~5000pt)"
     );
 
     assert!(
@@ -1399,7 +1403,7 @@ fn a_seeded_attach_starts_settled_and_owes_no_marks_job() {
             editor: left_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         EditorView {
@@ -1407,7 +1411,7 @@ fn a_seeded_attach_starts_settled_and_owes_no_marks_job() {
             editor: right_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         state,
@@ -1440,7 +1444,7 @@ fn a_width_mismatched_pane_idles_instead_of_livelocking() {
     let theme = crate::theme::embedded();
     let mut left_document = crate::test_document::plain_document("alpha\nbeta\n");
     let left_editor = left_document.add_editor(
-        400.0,
+        Pt(400.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1451,7 +1455,7 @@ fn a_width_mismatched_pane_idles_instead_of_livelocking() {
     );
     let mut right_document = crate::test_document::plain_document("alpha\ngamma\n");
     let right_editor = right_document.add_editor(
-        520.0,
+        Pt(520.0),
         None,
         crate::document::EditorBuild::Complete,
         &[],
@@ -1467,7 +1471,7 @@ fn a_width_mismatched_pane_idles_instead_of_livelocking() {
             editor: left_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         EditorView {
@@ -1475,7 +1479,7 @@ fn a_width_mismatched_pane_idles_instead_of_livelocking() {
             editor: right_editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         },
         state,
@@ -1513,7 +1517,7 @@ fn folds_at_the_end_of_the_diff_survive_every_edge_command() {
     let tail: Vec<String> = (0..20).map(|n| format!("same {n}")).collect();
     let left_source = format!("LEFT HEAD\n{}\n", tail.join("\n"));
     let right_source = format!("RIGHT HEAD\n{}\n", tail.join("\n"));
-    let mut view = pair(&left_source, &right_source, 240.0);
+    let mut view = pair(&left_source, &right_source, Pt(240.0));
     let (lm, _) = view.state.mark_markups();
     let strip = view
         .left
@@ -1570,7 +1574,7 @@ fn a_removed_fold_survives_rederivation() {
     let run: Vec<String> = (0..20).map(|n| format!("same {n}")).collect();
     let left_source = format!("LEFT HEAD\n{}\nLEFT TAIL\n", run.join("\n"));
     let right_source = format!("RIGHT HEAD\n{}\nRIGHT TAIL\n", run.join("\n"));
-    let mut view = pair(&left_source, &right_source, 240.0);
+    let mut view = pair(&left_source, &right_source, Pt(240.0));
 
     let strips = |view: &SplitDiffView| -> Vec<(crate::markup::IntervalId, Range<u32>)> {
         let (lm, _) = view.state.mark_markups();
@@ -1651,7 +1655,7 @@ fn a_repair_shaped_under_the_current_theme_lands_over_a_stale_one() {
     let light = crate::theme::light();
     assert_ne!(dark.name(), light.name());
 
-    let mut view = pair("alpha\nbeta\n", "alpha\ngamma\n", 400.0);
+    let mut view = pair("alpha\nbeta\n", "alpha\ngamma\n", Pt(400.0));
     assert_eq!(shaped_theme_of(&view.left), dark.name());
     assert_eq!(shaped_theme_of(&view.right), dark.name());
     let ui = UiCtx::dont_use_too_slow();

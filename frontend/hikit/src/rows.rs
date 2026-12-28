@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use imba::{
     arena::Arena,
     effect::Effects,
@@ -115,11 +116,11 @@ pub fn selection_style(store: &Store) -> SelectionStyle {
     SelectionStyle {
         fill: ink.selected.0,
         accent: gfx::Color::TRANSPARENT,
-        accent_width: 0.0,
-        accent_inset: 0.0,
-        radius: 0.0,
+        accent_width: Pt(0.0),
+        accent_inset: Pt(0.0),
+        radius: Pt(0.0),
         border: gfx::Color::TRANSPARENT,
-        inset_x: 0.0,
+        inset_x: Pt(0.0),
         ..SelectionStyle::default()
     }
 }
@@ -127,7 +128,7 @@ pub fn selection_style(store: &Store) -> SelectionStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gfx::Size;
+    use gfx::{Pt, Size};
     use imba::anim::AnimationClock;
     use imba::list::ListView;
     use imba::scroll::ScrollView;
@@ -147,9 +148,9 @@ mod tests {
         let mut list =
             ScrollView::new(ListView::from_slice(slice).with_selection(selection_style(&store)));
         list.content_mut().select_only(250);
-        assert_eq!(list.scroll_y(), 0.0);
+        assert_eq!(list.scroll_y(), Pt(0.0));
 
-        let viewport = Size::new(600.0, 400.0);
+        let viewport = Size::new(Pt(600.0), Pt(400.0));
         let mut ticks_with_commands = 0;
         for tick in 0..120 {
             let commands = {
@@ -182,7 +183,7 @@ mod tests {
         }
         assert!(ticks_with_commands > 0, "the reveal drove the scroll");
         assert!(
-            list.scroll_y() > 0.0,
+            list.scroll_y() > Pt(0.0),
             "the scroll moved toward the selection: {}",
             list.scroll_y()
         );

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 
-use gfx::{Point, Rect, Size};
+use gfx::{Point, Pt, Rect, Size};
 
 use crate::{
     arena::Arena,
@@ -65,7 +65,7 @@ where
 }
 
 impl<'a, Command: 'a> Overlay<'a, Command> {
-    pub fn translate(&mut self, x: f32, y: f32) {
+    pub fn translate(&mut self, x: Pt, y: Pt) {
         self.anchor = self.anchor.with_offset((x, y));
     }
 
@@ -217,7 +217,7 @@ where
 
         let mut stacked = {
             let mut base = Container::new(arena, host_size);
-            base.place(0.0, 0.0, inner);
+            base.place(Pt(0.0), Pt(0.0), inner);
             base.realize_into(viewport)
         };
 

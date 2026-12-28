@@ -409,7 +409,7 @@ bool himark_frame_event(HimarkEngine *engine,
  * scrolling after the descrollering (a completion popup's list, a
  * horizontal pan in unwrapped code) consume it and `true` comes
  * back; `false` hands the wheel to the host's scroller, which owns
- * the vertical physics. Point and viewport in engine pixels,
+ * the vertical physics. Point and viewport in points,
  * content coordinates; `phase` as in `himark_event_scroll`.
  */
 bool himark_frame_offer_scroll(HimarkEngine *engine,
@@ -572,7 +572,8 @@ void himark_surface_destroy(HimarkSurface *surface);
 
 /**
  * Paint the window bridge and present it. `width`/`height` are the
- * layer's drawable size in pixels.
+ * layer's size in points; `scale` is the pixels per point of its
+ * drawable.
  */
 bool himark_surface_bridge_draw(HimarkEngine *engine,
                                 HimarkBridge bridge,

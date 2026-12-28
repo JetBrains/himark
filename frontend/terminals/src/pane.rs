@@ -6,7 +6,7 @@
 //! collection in lib.rs. No window: where the pane lands is the
 //! shell's business.
 
-use gfx::{Canvas, Color, Font, Paint, Point, Rect, Size};
+use gfx::{Canvas, Color, Font, Paint, Point, Pt, Px, Rect, Size};
 use ghostty_sys::{
     GhosttyMouseButton, GHOSTTY_MOUSE_ACTION_MOTION, GHOSTTY_MOUSE_ACTION_PRESS,
     GHOSTTY_MOUSE_ACTION_RELEASE, GHOSTTY_MOUSE_BUTTON_FIVE, GHOSTTY_MOUSE_BUTTON_FOUR,
@@ -50,23 +50,24 @@ pub enum TerminalCommand {
     Resize {
         cols: u16,
         rows: u16,
-        px_width: f32,
-        px_height: f32,
+        /// The grid's size in POINTS: the view knows no density.
+        px_width: Pt,
+        px_height: Pt,
     },
 
     Scroll {
         lines: i32,
     },
 
-    /// One step of a mouse selection, in grid cells and grid pixels.
+    /// One step of a mouse selection, in grid cells and grid points.
     Select {
         step: Select,
         col: u16,
         row: u16,
-        x: f32,
-        y: f32,
-        cell_w: f32,
-        height: f32,
+        x: Pt,
+        y: Pt,
+        cell_w: Pt,
+        height: Pt,
     },
 }
 
@@ -339,15 +340,27 @@ struct TerminalTypefaces {
     bold_italic: gfx::Typeface,
 }
 
-struct GridFonts {
-    normal: Font,
-    bold: Font,
-    italic: Font,
-    bold_italic: Font,
+struct GridFonts<U = Pt> {
+    normal: Font<U>,
+    bold: Font<U>,
+    italic: Font<U>,
+    bold_italic: Font<U>,
 }
 
 impl GridFonts {
-    fn pick(&self, bold: bool, italic: bool) -> &Font {
+    /// The faces at the canvas's size — once per paint.
+    fn px(&self, density: gfx::Density) -> GridFonts<Px> {
+        GridFonts {
+            normal: self.normal.px(density),
+            bold: self.bold.px(density),
+            italic: self.italic.px(density),
+            bold_italic: self.bold_italic.px(density),
+        }
+    }
+}
+
+impl<U> GridFonts<U> {
+    fn pick(&self, bold: bool, italic: bool) -> &Font<U> {
         match (bold, italic) {
             (false, false) => &self.normal,
             (true, false) => &self.bold,
@@ -362,7 +375,7 @@ struct FallbackFaces {
 }
 
 impl FallbackFaces {
-    fn font_for(&self, c: char, size: f32) -> Option<Font> {
+    fn font_for(&self, c: char, size: Pt) -> Option<Font> {
         let mut cache = self.by_char.borrow_mut();
         let face = cache
             .entry(c)
@@ -418,7 +431,7 @@ fn grid_fonts(ui: &UiCtx, chrome: &crate::chrome::TerminalChrome) -> GridFonts {
     }
 }
 
-fn cell_metrics(font: &Font) -> (f32, f32, f32) {
+fn cell_metrics(font: &Font) -> (Pt, Pt, Pt) {
     let (_, metrics) = font.metrics();
     let advance = font.measure_str("M");
     let height = (metrics.descent - metrics.ascent + metrics.leading).ceil();
@@ -430,7 +443,7 @@ struct TerminalWidget<'a> {
     size: Size,
     chrome: std::sync::Arc<crate::chrome::TerminalChrome>,
     fonts: GridFonts,
-    cell: (f32, f32, f32),
+    cell: (Pt, Pt, Pt),
     fallbacks: &'a FallbackFaces,
 
     surface: imba::event::ScrollSurfaceId,
@@ -438,8 +451,8 @@ struct TerminalWidget<'a> {
 
 /// A glyph run being gathered: where it starts, its color and its face.
 struct Run {
-    x: f32,
-    y: f32,
+    x: Pt,
+    y: Pt,
     color: Color,
     bold: bool,
     italic: bool,
@@ -457,16 +470,16 @@ impl TerminalWidget<'_> {
         )
     }
 
-    /// The pointer's grid cell and grid-local pixel position.
-    fn grid_point(&self, point: Point) -> (u16, u16, f32, f32) {
+    /// The pointer's grid cell and grid-local position.
+    fn grid_point(&self, point: Point) -> (u16, u16, Pt, Pt) {
         let (cell_w, cell_h, _) = self.cell;
-        let x = (point.x - self.chrome.pad).max(0.0);
-        let y = (point.y - self.chrome.pad).max(0.0);
+        let x = (point.x - self.chrome.pad).max(Pt::ZERO);
+        let y = (point.y - self.chrome.pad).max(Pt::ZERO);
         ((x / cell_w) as u16, (y / cell_h) as u16, x, y)
     }
 
-    /// The grid for mouse reports: columns, rows, cell pixels.
-    fn report_size(&self) -> (u32, u32, f32, f32) {
+    /// The grid for mouse reports: columns, rows, cell points.
+    fn report_size(&self) -> (u32, u32, Pt, Pt) {
         let (cols, rows) = self.session.told();
         (cols as u32, rows as u32, self.cell.0, self.cell.1)
     }
@@ -485,25 +498,28 @@ impl TerminalWidget<'_> {
         })
     }
 
-    fn paint_grid(&self, canvas: &Canvas<'_>, focused: bool) {
+    fn paint_grid(&self, canvas: &Canvas<'_>, grid: gfx::Grid, focused: bool) {
         let frame = self.session.frame();
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_color(frame.bg);
-        canvas.draw_rect(Rect::from_size(self.size), &paint);
+        canvas.draw_rect(grid.rect(Rect::from_size(self.size)), &paint);
 
         let (cell_w, cell_h, baseline) = self.cell;
         let origin = (self.chrome.pad, self.chrome.pad);
+        let fonts = self.fonts.px(grid.density);
 
         let mut glyph_paint = Paint::default();
         glyph_paint.set_anti_alias(true);
         let mut run: Option<Run> = None;
         // Thin marks over the text: underlines and strikethroughs.
-        let mut marks: Vec<(Rect, Color)> = Vec::new();
-        let line = (cell_h / 16.0).max(1.0);
+        let mut marks: Vec<(Rect<Px>, Color)> = Vec::new();
+        // A mark's thickness has no place of its own: whole pixels,
+        // never zero. Its edges come from the cell's.
+        let line = grid.length((cell_h / 16.0).max(Pt(0.5)));
 
         for (row_index, row) in frame.rows.iter().enumerate() {
-            flush_run(canvas, &self.fonts, &mut glyph_paint, baseline, &mut run);
+            flush_run(canvas, grid, &fonts, &mut glyph_paint, baseline, &mut run);
             let y = origin.1 + row_index as f32 * cell_h;
             // A wide character's head covers its tail cell too.
             let mut skip_tail = false;
@@ -520,9 +536,9 @@ impl TerminalWidget<'_> {
 
                 if let Some(bg) = cell.bg {
                     if bg != frame.bg {
-                        flush_run(canvas, &self.fonts, &mut glyph_paint, baseline, &mut run);
+                        flush_run(canvas, grid, &fonts, &mut glyph_paint, baseline, &mut run);
                         paint.set_color(bg);
-                        canvas.draw_rect(Rect::from_xywh(x, y, width, cell_h), &paint);
+                        canvas.draw_rect(grid.rect(Rect::from_xywh(x, y, width, cell_h)), &paint);
                     }
                 }
 
@@ -530,14 +546,18 @@ impl TerminalWidget<'_> {
                     true => cell.fg.with_a(160),
                     false => cell.fg,
                 };
-                if cell.underline {
-                    marks.push((Rect::from_xywh(x, y + cell_h - line, width, line), fg));
-                }
-                if cell.strike {
-                    marks.push((
-                        Rect::from_xywh(x, y + baseline - cell_h * 0.25, width, line),
-                        fg,
-                    ));
+                if cell.underline || cell.strike {
+                    let place = grid.rect(Rect::from_xywh(x, y, width, cell_h));
+                    if cell.underline {
+                        marks.push((
+                            Rect::new(place.left, place.bottom - line, place.right, place.bottom),
+                            fg,
+                        ));
+                    }
+                    if cell.strike {
+                        let top = grid.y(y + baseline - cell_h * 0.25);
+                        marks.push((Rect::new(place.left, top, place.right, top + line), fg));
+                    }
                 }
 
                 // A blank cell still holds its place in the open run.
@@ -551,13 +571,13 @@ impl TerminalWidget<'_> {
 
                 let face = self.fonts.pick(cell.bold, cell.italic);
                 if !face.typeface().has_glyph(first) {
-                    flush_run(canvas, &self.fonts, &mut glyph_paint, baseline, &mut run);
+                    flush_run(canvas, grid, &fonts, &mut glyph_paint, baseline, &mut run);
                     if let Some(font) = self.fallbacks.font_for(first, self.chrome.font_size) {
                         glyph_paint.set_color(fg);
                         canvas.draw_str(
                             cell.text.as_str(),
-                            Point::new(x, y + baseline),
-                            &font,
+                            grid.point(Point::new(x, y + baseline)),
+                            &font.px(grid.density),
                             &glyph_paint,
                         );
                     }
@@ -570,7 +590,7 @@ impl TerminalWidget<'_> {
                             && open.bold == cell.bold
                             && open.italic == cell.italic => {}
                     _ => {
-                        flush_run(canvas, &self.fonts, &mut glyph_paint, baseline, &mut run);
+                        flush_run(canvas, grid, &fonts, &mut glyph_paint, baseline, &mut run);
                         run = Some(Run {
                             x,
                             y,
@@ -588,7 +608,7 @@ impl TerminalWidget<'_> {
                 }
             }
         }
-        flush_run(canvas, &self.fonts, &mut glyph_paint, baseline, &mut run);
+        flush_run(canvas, grid, &fonts, &mut glyph_paint, baseline, &mut run);
 
         for (rect, color) in marks {
             paint.set_color(color);
@@ -600,29 +620,36 @@ impl TerminalWidget<'_> {
                 let x = origin.0 + cursor.x as f32 * cell_w;
                 let y = origin.1 + cursor.y as f32 * cell_h;
                 paint.set_color(cursor.color);
-                let bar = (cell_w / 8.0).max(1.0);
+                let bar = grid.length((cell_w / 8.0).max(Pt(0.5)));
+                let place = grid.rect(Rect::from_xywh(x, y, cell_w, cell_h));
                 match cursor.shape {
                     CursorShape::Bar => {
-                        canvas.draw_rect(Rect::from_xywh(x, y, bar, cell_h), &paint);
+                        canvas.draw_rect(
+                            Rect::new(place.left, place.top, place.left + bar, place.bottom),
+                            &paint,
+                        );
                     }
                     CursorShape::Underline => {
-                        canvas
-                            .draw_rect(Rect::from_xywh(x, y + cell_h - line, cell_w, line), &paint);
+                        canvas.draw_rect(
+                            Rect::new(place.left, place.bottom - line, place.right, place.bottom),
+                            &paint,
+                        );
                     }
                     CursorShape::Hollow => {
                         paint.set_style(gfx::paint::Style::Stroke);
                         paint.set_stroke_width(line);
-                        canvas.draw_rect(Rect::from_xywh(x, y, cell_w, cell_h), &paint);
+                        // The stroke stands inside the cell, on whole pixels.
+                        canvas.draw_rect(place.with_inset((line * 0.5, line * 0.5)), &paint);
                         paint.set_style(gfx::paint::Style::Fill);
                     }
                     CursorShape::Block => {
-                        canvas.draw_rect(Rect::from_xywh(x, y, cell_w, cell_h), &paint);
+                        canvas.draw_rect(place, &paint);
                         if let Some(text) = cursor_text(&frame, cursor.x, cursor.y) {
                             glyph_paint.set_color(frame.bg);
                             canvas.draw_str(
                                 text,
-                                Point::new(x, y + baseline),
-                                &self.fonts.normal,
+                                grid.point(Point::new(x, y + baseline)),
+                                &fonts.normal,
                                 &glyph_paint,
                             );
                         }
@@ -635,9 +662,10 @@ impl TerminalWidget<'_> {
 
 fn flush_run(
     canvas: &Canvas<'_>,
-    fonts: &GridFonts,
+    grid: gfx::Grid,
+    fonts: &GridFonts<Px>,
     paint: &mut Paint,
-    baseline: f32,
+    baseline: Pt,
     run: &mut Option<Run>,
 ) {
     if let Some(run) = run.take() {
@@ -645,7 +673,7 @@ fn flush_run(
             paint.set_color(run.color);
             canvas.draw_str(
                 run.text.as_str(),
-                Point::new(run.x, run.y + baseline),
+                grid.point(Point::new(run.x, run.y + baseline)),
                 fonts.pick(run.bold, run.italic),
                 paint,
             );
@@ -678,8 +706,12 @@ impl<'a> Widget<'a, TerminalCommand> for TerminalWidget<'a> {
         _viewport: Rect,
     ) -> EventResult<TerminalCommand> {
         match event {
-            Event::Paint { canvas, focused } => {
-                self.paint_grid(*canvas, *focused);
+            Event::Paint {
+                canvas,
+                grid,
+                focused,
+            } => {
+                self.paint_grid(*canvas, *grid, *focused);
 
                 let (cols, rows) = self.grid_for();
                 let told = self.session.told();
@@ -687,8 +719,8 @@ impl<'a> Widget<'a, TerminalCommand> for TerminalWidget<'a> {
                     return EventResult::command(TerminalCommand::Resize {
                         cols,
                         rows,
-                        px_width: cols as f32 * self.cell.0,
-                        px_height: rows as f32 * self.cell.1,
+                        px_width: self.cell.0 * cols as f32,
+                        px_height: self.cell.1 * rows as f32,
                     });
                 }
                 EventResult::handled()
@@ -708,7 +740,7 @@ impl<'a> Widget<'a, TerminalCommand> for TerminalWidget<'a> {
                     }
                     let _ = gesture.claims(self.surface);
                 }
-                let lines = (-delta_y / self.cell.1).round() as i32;
+                let lines = (-*delta_y / self.cell.1).round() as i32;
                 if lines == 0 {
                     return EventResult::handled();
                 }
@@ -872,7 +904,7 @@ mod tests {
         else {
             return;
         };
-        let font = Font::from_typeface(face, 16.0);
+        let font = Font::from_typeface(face, Pt(16.0));
         assert_eq!(font.measure_str("i"), font.measure_str("M"));
     }
 }

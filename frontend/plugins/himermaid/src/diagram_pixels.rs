@@ -8,8 +8,13 @@ use gfx::Painter as _;
 fn the_diagram_paints_styled_nodes_and_labels() {
     let view = MermaidView::render("flowchart TD\n    A[alpha] --> B[beta]\n");
     assert!(view.is_diagram());
-    let size = view.scaled(400.0);
-    let (w, h) = (size.width.ceil() as i32, size.height.ceil() as i32);
+    let size = view.scaled(Pt(200.0));
+    let grid = gfx::Grid {
+        density: gfx::Density(2.0),
+        origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+    };
+    let pixels = grid.rect(gfx::Rect::from_wh(size.width, size.height));
+    let (w, h) = (pixels.right.0 as i32, pixels.bottom.0 as i32);
     let mut surface = gfx_raster::raster_tuple((w, h)).expect("surface");
     let canvas = &surface.canvas();
     canvas.clear(gfx::Color::WHITE);
@@ -21,7 +26,7 @@ fn the_diagram_paints_styled_nodes_and_labels() {
         &arena,
         imba::constraints::Constraints {
             min: Size::default(),
-            max: Size::new(400.0, f32::MAX),
+            max: Size::new(Pt(200.0), Pt::MAX),
         },
     );
     let widget = imba::Thunk::realize(widget, &arena, gfx::Rect::from_wh(size.width, size.height));
@@ -31,6 +36,7 @@ fn the_diagram_paints_styled_nodes_and_labels() {
         &imba::event::Event::Paint {
             focused: false,
             canvas,
+            grid,
         },
         gfx::Rect::from_wh(size.width, size.height),
     );

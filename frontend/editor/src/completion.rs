@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use gfx::Pt;
 use imba::effect::{CancellationToken, Effects};
 use imba::list::{ListCommand, ListOps, ListSlice, ListView, SelectionStyle};
 use imba::scroll::{ScrollCommand, ScrollView};
@@ -120,7 +121,7 @@ type PopupList = ScrollView<ListView<CompletionRow, usize>>;
 pub type PopupRowsCommand = ScrollCommand<ListCommand<std::convert::Infallible>>;
 
 const SHOWN: usize = 128;
-const POPUP_WIDTH: f32 = 560.0;
+const POPUP_WIDTH: Pt = Pt(280.0);
 const VISIBLE_ROWS: usize = 9;
 
 #[derive(Clone)]
@@ -262,39 +263,40 @@ impl<'a> CompletionRowLayout<'a> {
         let CompletionRowLayout { this, store, ui } = *self;
         let theme = crate::env::Themes::of(store);
         let chrome = theme.part(crate::theme::PopupChrome::KEY).as_ref().clone();
-        let height = chrome.row_height.max(1.0);
-        let width = constraints.max.width.max(1.0);
+        let height = chrome.row_height.max(Pt(0.5));
+        let width = constraints.max.width.max(Pt(0.5));
         let font = popup_font(ui, chrome.row_size);
         let shaper = imba::layout::TextShaper::of(ui);
-        let pad = 12.0;
+        let pad = Pt(6.0);
         let text = match this.dim {
             true => chrome.dim_text.0,
             false => chrome.text.0,
         };
         let dim = chrome.dim_text.0;
         imba::leaf::leaf::<<CompletionRow as imba::View>::Command>(width, height).paint_instead(
-            move |_arena, canvas, rect| {
+            move |_arena, canvas, grid, rect| {
                 let baseline = rect.top + rect.height() * 0.5 + chrome.row_size * 0.36;
                 let label_width = shaper.draw(
                     canvas,
+                    grid,
                     &font,
                     &this.label,
                     text,
-                    0.0,
+                    Pt::ZERO,
                     rect.left + pad,
                     baseline,
                 );
                 if let Some(trail) = &this.trail {
-                    let room = rect.width() - pad * 2.0 - label_width - 16.0;
-                    if room > 40.0 {
+                    let room = rect.width() - pad * 2.0 - label_width - Pt(8.0);
+                    if room > Pt(20.0) {
                         let advance = shaper.advance(&font, trail);
                         let x = rect.right - pad - advance.min(room);
                         canvas.save();
                         canvas.clip_rect(
-                            gfx::Rect::from_xywh(x, rect.top, room, rect.height()),
+                            grid.rect(gfx::Rect::from_xywh(x, rect.top, room, rect.height())),
                             true,
                         );
-                        shaper.draw(canvas, &font, trail, dim, 0.0, x, baseline);
+                        shaper.draw(canvas, grid, &font, trail, dim, Pt::ZERO, x, baseline);
                         canvas.restore();
                     }
                 }
@@ -317,7 +319,7 @@ impl<'a> imba::layout::Layout<'a, <CompletionRow as imba::View>::Command>
     }
 }
 
-fn popup_font(ui: &UiCtx, size: f32) -> gfx::Font {
+fn popup_font(ui: &UiCtx, size: Pt) -> gfx::Font {
     struct PopupTypeface(gfx::Typeface);
     let typeface = ui.env(|| {
         PopupTypeface(
@@ -337,7 +339,7 @@ fn selection_style(theme: &crate::theme::Theme) -> SelectionStyle {
         fill: tree.highlight.0,
         accent: peeker.accent.0,
         accent_width: peeker.accent_width,
-        accent_inset: 0.0,
+        accent_inset: Pt::ZERO,
         ..SelectionStyle::default()
     }
 }
@@ -372,30 +374,33 @@ impl View for CompletionPopupView {
             use imba::layout::LayoutExt as _;
             let theme = crate::env::Themes::of(store);
             let chrome = theme.part(crate::theme::PopupChrome::KEY);
-            let row_height = chrome.row_height.max(1.0);
+            let row_height = chrome.row_height.max(Pt(0.5));
             let visible = self.rows.min(VISIBLE_ROWS).max(1);
             let fill = chrome.background.0;
             let border = chrome.rule.0;
-            // The frame is one pixel inside the popup's own bounds.
+            // The frame is a hairline inside the popup's own bounds.
             self.list
                 .display(arena, store, ui)
                 .map_layout(CompletionCommand::Rows)
-                .pad(1.0)
+                .pad(Pt(0.5))
                 .backdrop(
                     move |_arena: &imba::arena::Arena,
                           canvas: &gfx::Canvas<'_>,
+                          grid: gfx::Grid,
                           rect: gfx::Rect| {
                         let mut paint = gfx::Paint::default();
                         paint.set_color(fill);
+                        let rect = grid.rect(rect);
                         canvas.draw_rect(rect, &paint);
+                        let stroke = grid.length(Pt(0.5));
                         paint.set_stroke(true);
-                        paint.set_stroke_width(1.0);
+                        paint.set_stroke_width(stroke);
                         paint.set_color(border);
-                        canvas.draw_rect(rect.with_inset((0.5, 0.5)), &paint);
+                        canvas.draw_rect(rect.with_inset((stroke * 0.5, stroke * 0.5)), &paint);
                     },
                 )
                 .prefer_width(POPUP_WIDTH)
-                .prefer_height(visible as f32 * row_height + 2.0)
+                .prefer_height(visible as f32 * row_height + Pt(1.0))
         }
     }
 }
@@ -922,7 +927,7 @@ impl Completer {
         let row_height = theme
             .part(crate::theme::PopupChrome::KEY)
             .row_height
-            .max(1.0);
+            .max(Pt(0.5));
         let selected = self
             .selected()
             .min(self.source.row_count().saturating_sub(1));

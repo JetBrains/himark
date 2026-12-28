@@ -7,7 +7,7 @@
 //! label whose typed letters are marked — the peeker's own.
 
 use editor::theme::TypeRole;
-use gfx::{Paint, Rect};
+use gfx::{Paint, Pt, Rect};
 use hikit::ui::TextStyle;
 use imba::{
     arena::Arena,
@@ -23,9 +23,9 @@ pub(crate) use hikit::sheet::{key_hints, mono, styled, Sheet};
 pub(crate) struct MatchMark {
     pub(crate) style: TextStyle,
     pub(crate) underline: gfx::Color,
-    pub(crate) thickness: f32,
+    pub(crate) thickness: Pt,
     /// The underline's drop below the baseline.
-    pub(crate) offset: f32,
+    pub(crate) offset: Pt,
 }
 
 impl MatchMark {
@@ -36,8 +36,8 @@ impl MatchMark {
         weight: f32,
         color: gfx::Color,
         underline: gfx::Color,
-        thickness: f32,
-        offset: f32,
+        thickness: Pt,
+        offset: Pt,
     ) -> Self {
         Self {
             style: styled(ui, &TypeRole { weight, ..*role }, color),
@@ -57,23 +57,23 @@ impl MatchMark {
         let (color, thickness, offset) = (self.underline, self.thickness, self.offset);
         // The underline may hang below the text's own box, which
         // clips what it paints: the run grows a foot to hold it.
-        let foot = (offset + thickness - metrics.descent).max(0.0).ceil();
+        let foot = (offset + thickness - metrics.descent).max(Pt::ZERO).ceil();
         hikit::ui::text(&self.style, content)
             .pad_insets(Insets {
                 bottom: foot,
                 ..Default::default()
             })
             .backdrop(
-                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, rect: Rect| {
+                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, rect: Rect| {
                     let mut paint = Paint::default();
                     paint.set_color(color);
                     canvas.draw_rect(
-                        Rect::from_xywh(
+                        grid.rect(Rect::from_xywh(
                             rect.left,
                             rect.top + ascent + offset,
                             rect.width(),
                             thickness,
-                        ),
+                        )),
                         &paint,
                     );
                 },

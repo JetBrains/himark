@@ -9,8 +9,10 @@ frontend/editor/src/theme.rs, values in
 frontend/editor/assets/theme.json and theme-light.json) through the
 roles in `hikit::ui`; a bare number or color in a view is a smell.
 
-All metrics are PHYSICAL pixels for 2x displays: the design's 17px
-title is `34.0` in the theme.
+All metrics are POINTS (`gfx::Pt`): the design's 17pt title is
+`17.0` in the theme. A point is one pixel on a plain screen and two
+on a retina one; only paint converts, through the `gfx::Grid` it is
+handed (see [UI.md](UI.md), "Points and pixels").
 
 ## Faces
 
@@ -26,26 +28,26 @@ title is `34.0` in the theme.
 
 ## The ramp (`type_ramp`, each a `TypeRole { size, weight, width, tracking, line_height }`)
 
-Seven sizes in the chrome face — 88 · 68 · 44 · 34 · 30 · 26 · 22 —
-and two in the mono face, 26 and 22. Size marks rank between
+Seven sizes in the chrome face — 44 · 34 · 22 · 17 · 15 · 13 · 11 —
+and two in the mono face, 13 and 11. Size marks rank between
 levels; weight and ink mark state within a level, so siblings
 share a size (the active tab, the open session, the selected jump
 row are their neighbours' size, heavier and brighter).
 
-| role | px / wght | where |
+| role | pt / wght | where |
 |------|-----------|-------|
-| `query` | 88 / 300 | the palette's and the jump sheet's input |
-| `query_small` | 88 / 300 | the Find tab's input — the query size, in the column |
-| `headline` | 64 / 560, wdth 88 | the commit you're reading |
-| `display` | 48 / 560 | a header's display-rank word (`ColumnHeader::display_button`) — no default caller since the tabs replaced the Sessions action |
-| `prompt` | 44 / 520 | your messages; the composer |
-| `title` | 34 / 640 | the file, the session |
-| `subtitle` | 30 / 400 | the title's quiet companion; every tab (`hikit::ui::tab_active` is this size in the title's weight and ink) |
-| `reading` | 30 / 400, lh 1.6 | the agent's prose, lists |
-| `row` / `row_strong` | 30 / 400 · 560 | tree and list rows; a directory |
-| `brief` | 26 / 400 | paths, metadata, counts |
-| `label` | 22 / 600, +2.2 tracking, CAPS | group heads, field labels |
-| `margin` | 22 mono | tool calls, keys, line numbers |
+| `query` | 44 / 300 | the palette's and the jump sheet's input |
+| `query_small` | 44 / 300 | the Find tab's input — the query size, in the column |
+| `headline` | 32 / 560, wdth 88 | the commit you're reading |
+| `display` | 24 / 560 | a header's display-rank word (`ColumnHeader::display_button`) — no default caller since the tabs replaced the Sessions action |
+| `prompt` | 22 / 520 | your messages; the composer |
+| `title` | 17 / 640 | the file, the session |
+| `subtitle` | 15 / 400 | the title's quiet companion; every tab (`hikit::ui::tab_active` is this size in the title's weight and ink) |
+| `reading` | 15 / 400, lh 1.6 | the agent's prose, lists |
+| `row` / `row_strong` | 15 / 400 · 560 | tree and list rows; a directory |
+| `brief` | 13 / 400 | paths, metadata, counts |
+| `label` | 11 / 600, +1.1 tracking, CAPS | group heads, field labels |
+| `margin` | 11 mono | tool calls, keys, line numbers |
 
 `hikit::ui::{query, query_small, headline, display, prompt, title,
 subtitle, tab_active, reading, row, row_strong, brief, caps, margin}` resolve a
@@ -72,9 +74,9 @@ makes the label.
 ## The frame
 
 Three columns on the ground, hairlines between: the chat (text edge
-`window.chat_text_edge`, 176), the tree (`code_text_edge`, 160 — the
-code column), the side column (`side_text_edge`, 100; `side_width`,
-720). Every column has a `hikit::header::ColumnHeader`
+`window.chat_text_edge`, 88), the tree (`code_text_edge`, 80 — the
+code column), the side column (`side_text_edge`, 50; `side_width`,
+360). Every column has a `hikit::header::ColumnHeader`
 ([toolbar.md](toolbar.md)): its words on one baseline, a hairline
 under. State is typographic: a directory is `name/`, an expanded
 node's children hang under it, the current row is a flat wash, the

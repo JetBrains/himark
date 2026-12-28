@@ -25,6 +25,8 @@ pub use parley::BaseDirection;
 pub use parley::OverflowWrap;
 use std::collections::HashMap;
 use std::ops::Range;
+
+use gfx::{Pt, Px};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -183,7 +185,7 @@ pub struct SpanStyle {
     pub bold: bool,
     pub italic: bool,
     /// `None` inherits the line's base size.
-    pub size: Option<f32>,
+    pub size: Option<Pt>,
     /// A family-chain OVERRIDE for this span (inline code switching
     /// to mono mid-line); `None` inherits.
     pub families: Option<Vec<String>>,
@@ -227,8 +229,8 @@ impl SpanStyle {
 pub struct InlineBoxSpec {
     /// utf8 offset in the shaped text where the box sits.
     pub index: usize,
-    pub width: f32,
-    pub height: f32,
+    pub width: Pt,
+    pub height: Pt,
     pub align: BoxAlign,
 }
 
@@ -254,12 +256,13 @@ pub struct DecorationSpec {
 pub struct ShapeSpec<'a> {
     pub text: &'a str,
     pub families: &'a [&'a str],
-    pub size: f32,
+    pub size: Pt,
+    /// A multiple of the size.
     pub line_height: Option<f32>,
-    pub letter_spacing: f32,
+    pub letter_spacing: Pt,
     /// `None` = never wrap (one visual line per hard break);
     /// `Some(width)` wraps like a paragraph.
-    pub max_width: Option<f32>,
+    pub max_width: Option<Pt>,
     pub spans: &'a [SpanStyle],
     pub boxes: &'a [InlineBoxSpec],
     pub decorations: &'a [DecorationSpec],
@@ -275,13 +278,13 @@ pub struct ShapeSpec<'a> {
 }
 
 impl<'a> ShapeSpec<'a> {
-    pub fn new(text: &'a str, families: &'a [&'a str], size: f32) -> Self {
+    pub fn new(text: &'a str, families: &'a [&'a str], size: Pt) -> Self {
         Self {
             text,
             families,
             size,
             line_height: None,
-            letter_spacing: 0.0,
+            letter_spacing: Pt::ZERO,
             max_width: None,
             spans: &[],
             boxes: &[],
@@ -296,13 +299,13 @@ impl<'a> ShapeSpec<'a> {
 #[derive(Clone)]
 pub struct ShapedRow {
     pub text_range: Range<usize>,
-    pub baseline: f32,
-    pub top: f32,
-    pub bottom: f32,
-    pub advance: f32,
+    pub baseline: Pt,
+    pub top: Pt,
+    pub bottom: Pt,
+    pub advance: Pt,
     /// The row's extent less hanging whitespace — the measure the
     /// layout's `width()` is the maximum of over its rows.
-    pub width: f32,
+    pub width: Pt,
 }
 
 /// A decoration baked to paintable geometry at shape time.
@@ -348,9 +351,9 @@ impl ShapeKey {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         spec.families.hash(&mut hasher);
-        spec.size.to_bits().hash(&mut hasher);
+        spec.size.0.to_bits().hash(&mut hasher);
         spec.line_height.map(f32::to_bits).hash(&mut hasher);
-        spec.letter_spacing.to_bits().hash(&mut hasher);
+        spec.letter_spacing.0.to_bits().hash(&mut hasher);
         match spec.base_direction {
             BaseDirection::Auto => 0u8,
             BaseDirection::Ltr => 1u8,
@@ -363,7 +366,7 @@ impl ShapeKey {
             brush_of(span.color).hash(&mut hasher);
             span.bold.hash(&mut hasher);
             span.italic.hash(&mut hasher);
-            span.size.map(f32::to_bits).hash(&mut hasher);
+            span.size.map(|size| size.0.to_bits()).hash(&mut hasher);
             span.families.hash(&mut hasher);
             span.line_height.map(f32::to_bits).hash(&mut hasher);
             span.weight.map(f32::to_bits).hash(&mut hasher);
@@ -371,8 +374,8 @@ impl ShapeKey {
         }
         for inline_box in spec.boxes {
             inline_box.index.hash(&mut hasher);
-            inline_box.width.to_bits().hash(&mut hasher);
-            inline_box.height.to_bits().hash(&mut hasher);
+            inline_box.width.0.to_bits().hash(&mut hasher);
+            inline_box.height.0.to_bits().hash(&mut hasher);
             (inline_box.align as u8).hash(&mut hasher);
         }
         Self {
@@ -570,7 +573,7 @@ impl ShaperState {
 
 impl Shaper {
     /// Shape one styled text: uniform family + size, colored spans.
-    pub fn shape(&self, text: &str, family: &str, size: f32, spans: &[SpanStyle]) -> ParleyLine {
+    pub fn shape(&self, text: &str, family: &str, size: Pt, spans: &[SpanStyle]) -> ParleyLine {
         self.shape_with_families(text, &[family], size, None, spans)
     }
 
@@ -583,7 +586,7 @@ impl Shaper {
         &self,
         text: &str,
         families: &[&str],
-        size: f32,
+        size: Pt,
         line_height: Option<f32>,
         spans: &[SpanStyle],
     ) -> ParleyLine {
@@ -606,7 +609,7 @@ impl Shaper {
                 decorations: &[],
                 ..*spec
             });
-            space.width() * TAB_SIZE
+            space.width().0 * TAB_SIZE
         });
         {
             let ctx = &mut *self.inner.borrow_mut();
@@ -617,7 +620,7 @@ impl Shaper {
             let key = ShapeKey::of(spec);
             if let Some(shaped) = ctx.shaped.get(&key) {
                 let mut layout = shaped.clone();
-                layout.break_all_lines(spec.max_width);
+                layout.break_all_lines(spec.max_width.map(|width| width.0));
                 layout.align(Alignment::Start, AlignmentOptions::default());
                 let blobs = build_blobs(&self.world, ctx, &layout, spec.text);
                 let boxes = collect_boxes(&layout);
@@ -654,9 +657,10 @@ impl Shaper {
                         parley::FontFamily::named(family),
                     ));
                 }
-                builder.push_default(parley::StyleProperty::FontSize(spec.size));
-                if spec.letter_spacing != 0.0 {
-                    builder.push_default(parley::StyleProperty::LetterSpacing(spec.letter_spacing));
+                builder.push_default(parley::StyleProperty::FontSize(spec.size.0));
+                if spec.letter_spacing != Pt::ZERO {
+                    builder
+                        .push_default(parley::StyleProperty::LetterSpacing(spec.letter_spacing.0));
                 }
                 if spec.overflow_wrap != OverflowWrap::Normal {
                     builder.push_default(parley::StyleProperty::OverflowWrap(spec.overflow_wrap));
@@ -681,7 +685,7 @@ impl Shaper {
                         range.clone(),
                     );
                     if let Some(size) = span.size {
-                        builder.push(parley::StyleProperty::FontSize(size), range.clone());
+                        builder.push(parley::StyleProperty::FontSize(size.0), range.clone());
                     }
                     if let Some(family) = &span_families[index] {
                         builder.push(
@@ -728,8 +732,8 @@ impl Shaper {
                         id: number as u64,
                         kind: parley::InlineBoxKind::InFlow,
                         index: inline_box.index,
-                        width: inline_box.width,
-                        height: inline_box.height,
+                        width: inline_box.width.0,
+                        height: inline_box.height.0,
                         baseline: None,
                         vertical_align: match inline_box.align {
                             BoxAlign::Top => parley::VerticalAlign {
@@ -746,7 +750,7 @@ impl Shaper {
                 }
                 for (range, room) in &tab_room {
                     builder.push(
-                        parley::StyleProperty::LetterSpacing(spec.letter_spacing + room),
+                        parley::StyleProperty::LetterSpacing(spec.letter_spacing.0 + room),
                         range.clone(),
                     );
                 }
@@ -766,7 +770,7 @@ impl Shaper {
             }
             let mut layout = shaped.clone();
             ctx.shaped.insert(key, shaped);
-            layout.break_all_lines(spec.max_width);
+            layout.break_all_lines(spec.max_width.map(|width| width.0));
             layout.align(Alignment::Start, AlignmentOptions::default());
             let blobs = build_blobs(&self.world, ctx, &layout, spec.text);
             let boxes = collect_boxes(&layout);
@@ -790,14 +794,14 @@ impl Shaper {
         &self,
         text: &str,
         families: &[&str],
-        size: f32,
-        letter_spacing: f32,
+        size: Pt,
+        letter_spacing: Pt,
         color: gfx::Color,
         bold: bool,
         weight: Option<f32>,
         width: Option<f32>,
-        line_height: f32,
-        max_width: Option<f32>,
+        line_height: Pt,
+        max_width: Option<Pt>,
         overflow_wrap: OverflowWrap,
     ) -> ParleyLine {
         let spans = [SpanStyle {
@@ -808,7 +812,7 @@ impl Shaper {
         }];
         let mut spec = ShapeSpec::new(text, families, size);
         spec.letter_spacing = letter_spacing;
-        spec.line_height = Some(line_height / size.max(1.0));
+        spec.line_height = Some(line_height / size.max(Pt(0.5)));
         spec.max_width = max_width;
         spec.overflow_wrap = overflow_wrap;
         spec.spans = &spans;
@@ -823,13 +827,13 @@ impl Shaper {
         &self,
         text: &str,
         families: &[&str],
-        size: f32,
-        letter_spacing: f32,
+        size: Pt,
+        letter_spacing: Pt,
         color: gfx::Color,
         bold: bool,
         weight: Option<f32>,
         width: Option<f32>,
-        clip: Option<f32>,
+        clip: Option<Pt>,
     ) -> ParleyLine {
         let span = SpanStyle {
             bold,
@@ -850,8 +854,8 @@ impl Shaper {
             return whole;
         }
         let ellipsis = shape("…");
-        let budget = (clip - ellipsis.width()).max(0.0);
-        let mut cut = whole.byte_at_point(budget, 0.0).min(text.len());
+        let budget = (clip - ellipsis.width()).max(Pt::ZERO);
+        let mut cut = whole.byte_at_point(budget, Pt::ZERO).min(text.len());
         while cut > 0 && !text.is_char_boundary(cut) {
             cut -= 1;
         }
@@ -871,19 +875,19 @@ impl Shaper {
 /// A shaped line answers for itself: every query below reads the
 /// layout it already holds, with no context and no lock.
 impl ParleyLine {
-    pub fn width(&self) -> f32 {
-        self.layout.width()
+    pub fn width(&self) -> Pt {
+        Pt(self.layout.width())
     }
 
-    pub fn height(&self) -> f32 {
-        self.layout.height()
+    pub fn height(&self) -> Pt {
+        Pt(self.layout.height())
     }
 
     /// The height up to the last row that CARRIES TEXT: a trailing
     /// newline mints an empty final row, and the full layout height
     /// counts it — a single visual row would report two rows' worth
     /// and starve every below-the-text computation (the wash gap).
-    pub fn content_height(&self) -> f32 {
+    pub fn content_height(&self) -> Pt {
         let mut bottom = None;
         for line in self.layout.lines() {
             let range = line.text_range();
@@ -891,11 +895,11 @@ impl ParleyLine {
                 bottom = Some(line.metrics().block_max_coord);
             }
         }
-        bottom.unwrap_or_else(|| self.layout.height())
+        Pt(bottom.unwrap_or_else(|| self.layout.height()))
     }
 
-    pub fn first_baseline(&self) -> Option<f32> {
-        self.layout.first_baseline()
+    pub fn first_baseline(&self) -> Option<Pt> {
+        self.layout.first_baseline().map(Pt)
     }
 
     /// The visual rows, in shaped-text utf8 offsets.
@@ -906,12 +910,14 @@ impl ParleyLine {
                 let metrics = line.metrics();
                 ShapedRow {
                     text_range: line.text_range(),
-                    baseline: metrics.baseline,
-                    top: metrics.block_min_coord,
-                    bottom: metrics.block_max_coord,
-                    advance: metrics.advance,
-                    width: metrics.inline_min_coord + metrics.advance + metrics.indent.max(0.0)
-                        - metrics.hanging_advance,
+                    baseline: Pt(metrics.baseline),
+                    top: Pt(metrics.block_min_coord),
+                    bottom: Pt(metrics.block_max_coord),
+                    advance: Pt(metrics.advance),
+                    width: Pt(
+                        metrics.inline_min_coord + metrics.advance + metrics.indent.max(0.0)
+                            - metrics.hanging_advance,
+                    ),
                 }
             })
             .collect()
@@ -923,10 +929,10 @@ impl ParleyLine {
     }
 
     /// The caret's x for a utf8 byte offset.
-    pub fn caret_x(&self, byte: usize) -> f32 {
+    pub fn caret_x(&self, byte: usize) -> Pt {
         let cursor =
             parley::Cursor::from_byte_index(&self.layout, byte, parley::Affinity::Downstream);
-        cursor.geometry(&self.layout, 1.0).x0 as f32
+        Pt(cursor.geometry(&self.layout, 1.0).x0 as f32)
     }
 
     /// The caret's full geometry: (x, top, height) — the strong
@@ -934,16 +940,20 @@ impl ParleyLine {
     /// height-override semantics scaled tight rects to the line
     /// box, and the approved caret height is that one; "the caret
     /// is slightly short" has been filed before).
-    pub fn caret_geometry(&self, byte: usize) -> (f32, f32, f32) {
+    pub fn caret_geometry(&self, byte: usize) -> (Pt, Pt, Pt) {
         let cursor =
             parley::Cursor::from_byte_index(&self.layout, byte, parley::Affinity::Downstream);
         let rect = cursor.geometry(&self.layout, 1.0);
-        (rect.x0 as f32, rect.y0 as f32, (rect.y1 - rect.y0) as f32)
+        (
+            Pt(rect.x0 as f32),
+            Pt(rect.y0 as f32),
+            Pt((rect.y1 - rect.y0) as f32),
+        )
     }
 
     /// The content band at a byte: row baseline minus the anchor
     /// run's ascent to baseline plus its descent.
-    fn content_vertical(&self, byte: usize) -> Option<(f32, f32)> {
+    fn content_vertical(&self, byte: usize) -> Option<(Pt, Pt)> {
         let rows = self.layout.len();
         for (index, line) in self.layout.lines().enumerate() {
             let range = line.text_range();
@@ -952,7 +962,7 @@ impl ParleyLine {
                 continue;
             }
             let baseline = line.metrics().baseline;
-            let mut best: Option<(f32, f32)> = None;
+            let mut best: Option<(Pt, Pt)> = None;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -961,7 +971,10 @@ impl ParleyLine {
                 let hits = run_range.start <= byte && byte <= run_range.end;
                 if hits || best.is_none() {
                     let metrics = run.run().font_metrics();
-                    let band = (baseline - metrics.ascent, baseline + metrics.descent);
+                    let band = (
+                        Pt(baseline - metrics.ascent),
+                        Pt(baseline + metrics.descent),
+                    );
                     best = Some(band);
                     if hits {
                         break;
@@ -992,13 +1005,13 @@ impl ParleyLine {
     /// pre-split lines), pass `clamp_first_row = true`: a trailing
     /// newline mints an empty second line, and a probe half a pixel
     /// past the row's bottom edge would answer TEXT END.
-    pub fn byte_at_point(&self, x: f32, y: f32) -> usize {
-        self.hit(x, y, true)
+    pub fn byte_at_point(&self, x: Pt, y: Pt) -> usize {
+        self.hit(x.0, y.0, true)
     }
 
     /// Hit against the whole (possibly wrapped) layout.
-    pub fn byte_at_point_multiline(&self, x: f32, y: f32) -> usize {
-        self.hit(x, y, false)
+    pub fn byte_at_point_multiline(&self, x: Pt, y: Pt) -> usize {
+        self.hit(x.0, y.0, false)
     }
 
     fn hit(&self, x: f32, y: f32, clamp_content: bool) -> usize {
@@ -1010,7 +1023,7 @@ impl ParleyLine {
                 // Into the CONTENT rows: below the last text-bearing
                 // row lies only the phantom row a trailing newline
                 // mints, and a hit there answers TEXT END.
-                let bottom = self.content_height();
+                let bottom = self.content_height().0;
                 y.clamp(
                     first.block_min_coord,
                     (bottom - 0.01).max(first.block_min_coord),
@@ -1036,10 +1049,10 @@ impl ParleyLine {
             .into_iter()
             .map(|(bounds, _)| {
                 gfx::Rect::new(
-                    bounds.x0 as f32,
-                    bounds.y0 as f32,
-                    bounds.x1 as f32,
-                    bounds.y1 as f32,
+                    Pt(bounds.x0 as f32),
+                    Pt(bounds.y0 as f32),
+                    Pt(bounds.x1 as f32),
+                    Pt(bounds.y1 as f32),
                 )
             })
             .collect()
@@ -1052,17 +1065,26 @@ impl ParleyLine {
         &self.blobs
     }
 
-    /// Paint glyphs and decorations through the atlas road.
-    pub fn paint(&self, canvas: &gfx::Canvas<'_>, origin: (f32, f32)) {
+    /// Paint glyphs and decorations with the layout's top-left at
+    /// `origin`. The line was shaped in points: its glyphs are drawn
+    /// from the origin's pixel, under a scale of the grid's density,
+    /// so what is painted is what was measured.
+    pub fn paint(&self, canvas: &gfx::Canvas<'_>, grid: gfx::Grid, origin: (Pt, Pt)) {
         let mut paint = gfx::Paint::default();
         paint.set_anti_alias(true);
+        let scale = grid.density.0;
+        canvas.save();
+        canvas.translate(grid.x(origin.0), grid.y(origin.1));
+        canvas.scale(scale, scale);
         for (blob, color) in &self.blobs {
             paint.set_color(*color);
-            canvas.draw_text_blob(blob, gfx::Point::new(origin.0, origin.1), &paint);
+            // Under the scale the canvas's unit is the point.
+            canvas.draw_text_blob(blob, gfx::Point::new(Px::ZERO, Px::ZERO), &paint);
         }
+        canvas.restore();
         for ink in &self.ink {
             paint.set_color(ink.color);
-            let rect = ink.rect.with_offset(origin);
+            let rect = grid.rect(ink.rect.with_offset(origin));
             match ink.kind {
                 InkKind::Rule => {
                     canvas.draw_rect(rect, &paint);
@@ -1090,7 +1112,7 @@ impl ParleyLine {
                     let mut stroke = gfx::Paint::default();
                     stroke.set_anti_alias(true);
                     stroke.set_style(gfx::PaintStyle::Stroke);
-                    stroke.set_stroke_width((amplitude / 2.0).max(1.0));
+                    stroke.set_stroke_width((amplitude / 2.0).max(Px(1.0)));
                     stroke.set_color(ink.color);
                     canvas.draw_path(&path, &stroke);
                 }
@@ -1191,7 +1213,7 @@ impl Shaper {
                     continue;
                 };
                 let name = Some(typeface.family_name());
-                let font = gfx::Font::new(typeface, run.run().font_size());
+                let font = gfx::Font::new(typeface, Pt(run.run().font_size()));
                 let glyphs: Vec<parley::Glyph> = run.positioned_glyphs().collect();
                 let ids: Vec<u16> = glyphs.iter().map(|glyph| glyph.id as u16).collect();
                 let widths = font.glyph_widths(&ids);
@@ -1222,10 +1244,10 @@ fn collect_boxes(layout: &parley::Layout<Brush>) -> Vec<(u64, gfx::Rect)> {
             out.push((
                 positioned.id,
                 gfx::Rect::from_xywh(
-                    positioned.x,
-                    positioned.y,
-                    positioned.width,
-                    positioned.height,
+                    Pt(positioned.x),
+                    Pt(positioned.y),
+                    Pt(positioned.width),
+                    Pt(positioned.height),
                 ),
             ));
         }
@@ -1278,10 +1300,10 @@ fn build_ink(layout: &parley::Layout<Brush>, decorations: &[DecorationSpec]) -> 
                 let y = baseline + metrics.underline_offset.abs().max(1.0);
                 out.push(Ink {
                     rect: gfx::Rect::from_ltrb(
-                        left,
-                        y - thickness / 2.0,
-                        right,
-                        y + thickness / 2.0,
+                        Pt(left),
+                        Pt(y - thickness / 2.0),
+                        Pt(right),
+                        Pt(y + thickness / 2.0),
                     ),
                     color,
                     kind: InkKind::Squiggle,
@@ -1290,7 +1312,7 @@ fn build_ink(layout: &parley::Layout<Brush>, decorations: &[DecorationSpec]) -> 
                 let thickness = metrics.underline_size.max(1.0);
                 let y = baseline + metrics.underline_offset.abs().max(1.0);
                 out.push(Ink {
-                    rect: gfx::Rect::from_ltrb(left, y, right, y + thickness),
+                    rect: gfx::Rect::from_ltrb(Pt(left), Pt(y), Pt(right), Pt(y + thickness)),
                     color: spec.color,
                     kind: InkKind::Rule,
                 });
@@ -1299,7 +1321,7 @@ fn build_ink(layout: &parley::Layout<Brush>, decorations: &[DecorationSpec]) -> 
                 let thickness = metrics.strikethrough_size.max(1.0);
                 let y = baseline - metrics.strikethrough_offset.abs();
                 out.push(Ink {
-                    rect: gfx::Rect::from_ltrb(left, y, right, y + thickness),
+                    rect: gfx::Rect::from_ltrb(Pt(left), Pt(y), Pt(right), Pt(y + thickness)),
                     color: spec.color,
                     kind: InkKind::Rule,
                 });
@@ -1400,7 +1422,7 @@ fn build_blobs(
                 skew_x,
                 glyphs: glyphs
                     .iter()
-                    .map(|glyph| (glyph.id as u16, gfx::Point::new(glyph.x, glyph.y)))
+                    .map(|glyph| (glyph.id as u16, gfx::Point::new(Px(glyph.x), Px(glyph.y))))
                     .collect(),
             };
 
@@ -1516,7 +1538,7 @@ mod tests {
             let line = shaper.shape(
                 "the workers meet the same faces",
                 "Noto Sans",
-                14.0,
+                Pt(14.0),
                 &plain(),
             );
             assert!(!line.blobs().is_empty(), "the line reaches the blob road");
@@ -1562,17 +1584,17 @@ mod tests {
     fn a_width_change_re_breaks_without_re_shaping() {
         let shaper = Shaper::in_world(world());
         let text = "a line with enough words in it to wrap more than once when narrowed";
-        let at = |width: f32| {
-            let mut spec = ShapeSpec::new(text, &["Noto Sans"], 14.0);
+        let at = |width: Pt| {
+            let mut spec = ShapeSpec::new(text, &["Noto Sans"], Pt(14.0));
             let spans = plain();
             spec.spans = &spans;
             spec.max_width = Some(width);
             shaper.shape_spec(&spec)
         };
 
-        let wide = at(600.0);
+        let wide = at(Pt(600.0));
         let memo = shaper.memo_len_for_test();
-        let narrow = at(220.0);
+        let narrow = at(Pt(220.0));
         assert_eq!(
             shaper.memo_len_for_test(),
             memo,
@@ -1586,7 +1608,7 @@ mod tests {
         );
         assert!(!narrow.blobs().is_empty());
 
-        let mut bold = ShapeSpec::new(text, &["Noto Sans"], 14.0);
+        let mut bold = ShapeSpec::new(text, &["Noto Sans"], Pt(14.0));
         let bold_spans = [SpanStyle {
             bold: true,
             ..SpanStyle::plain(gfx::Color::BLACK)
@@ -1606,7 +1628,7 @@ mod tests {
     fn a_tab_is_room_to_the_next_stop_and_draws_nothing() {
         let world = world();
         let shaper = Shaper::in_world(world);
-        let shape = |text: &str| shaper.shape(text, "Noto Sans", 16.0, &plain());
+        let shape = |text: &str| shaper.shape(text, "Noto Sans", Pt(16.0), &plain());
         let glyphs = |line: &ParleyLine| -> usize {
             line.layout
                 .lines()
@@ -1622,14 +1644,18 @@ mod tests {
         // A leading tab ends at the first stop, a tab after a letter
         // at the same stop, and a tab at a stop takes a whole one.
         let after_tab = |text: &str| shape(text).caret_x(text.len());
-        assert!((after_tab("\t") - stop).abs() < 0.01, "{}", after_tab("\t"));
         assert!(
-            (after_tab("a\t") - stop).abs() < 0.01,
+            (after_tab("\t") - stop).abs() < Pt(0.01),
+            "{}",
+            after_tab("\t")
+        );
+        assert!(
+            (after_tab("a\t") - stop).abs() < Pt(0.01),
             "{}",
             after_tab("a\t")
         );
-        assert!((after_tab("\t\t") - 2.0 * stop).abs() < 0.01);
-        assert!((after_tab("a\tb\t") - 2.0 * stop).abs() < 0.01);
+        assert!((after_tab("\t\t") - 2.0 * stop).abs() < Pt(0.01));
+        assert!((after_tab("a\tb\t") - 2.0 * stop).abs() < Pt(0.01));
 
         // The tab paints no glyph: the line draws its letters only.
         let line = shape("a\tb");
@@ -1654,7 +1680,7 @@ mod tests {
         let first = Shaper::of(&ui);
         let second = Shaper::of(&ui);
         assert!(std::rc::Rc::ptr_eq(&first, &second), "one shaper per ctx");
-        let line = first.shape("through the context", "Noto Sans", 13.0, &plain());
+        let line = first.shape("through the context", "Noto Sans", Pt(13.0), &plain());
         assert!(!line.blobs().is_empty());
         assert_eq!(second.memo_len_for_test(), 1, "the memo is the ctx's own");
     }

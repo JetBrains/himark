@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
@@ -16,22 +16,21 @@ use imba::{
 use crate::columns::{ChatSpan, ChatStance, Columns, DockSpan, DrawerSide, Span};
 use crate::workbench_node::{NodeCommand, PaneSlot, Panel, WorkbenchNode};
 
-// Like every theme metric, the window chrome's widths are PHYSICAL
-// pixels tuned for 2x displays — the shell hands the engine device
-// pixels and the scale is baked into the design.
+// Like every theme metric, the window chrome's widths are POINTS:
+// layout knows no density, only the canvas converts to pixels.
 
 /// The column's default share of the window; dragging adjusts it
 /// freely upward from the chrome's `chat_min_width` — there is no
 /// maximum.
 const CHAT_COLUMN_RATIO: f32 = 0.42;
 
-const HANDLE_REACH: f32 = 4.0;
+const HANDLE_REACH: Pt = Pt(2.0);
 
 /// Wide enough for the dedicated chat column: the column minimum must
 /// fit while the main area keeps a real working width — not a bare
 /// editor minimum. Below this the chat lives in the split tree like
 /// any other panel.
-pub(crate) fn chat_column_engaged(width: f32, window: &::editor::theme::WindowChrome) -> bool {
+pub(crate) fn chat_column_engaged(width: Pt, window: &::editor::theme::WindowChrome) -> bool {
     width >= window.chat_min_width + window.first_pane_width.max(window.main_min_width)
 }
 
@@ -41,9 +40,9 @@ pub(crate) fn chat_column_engaged(width: f32, window: &::editor::theme::WindowCh
 /// the main area's guarantee.
 pub(crate) fn chat_column_width(
     share: f32,
-    width: f32,
+    width: Pt,
     window: &::editor::theme::WindowChrome,
-) -> f32 {
+) -> Pt {
     (width * share).clamp(window.chat_min_width, chat_column_max(width, window))
 }
 
@@ -53,7 +52,7 @@ pub(crate) fn chat_column_width(
 /// squeezing the window compresses the chat down to its minimum
 /// first, and past that the chat hides. The stored drag width is
 /// untouched; it comes back when the window does.
-fn chat_column_max(width: f32, window: &::editor::theme::WindowChrome) -> f32 {
+fn chat_column_max(width: Pt, window: &::editor::theme::WindowChrome) -> Pt {
     (width - window.main_min_width).max(window.chat_min_width)
 }
 
@@ -265,7 +264,7 @@ impl Workbench {
 
     pub(crate) fn settle_dock(&mut self) {
         if let Some(dock) = &mut self.dock {
-            if dock.target_width() > 0.0 {
+            if dock.target_width() > Pt::ZERO {
                 dock.settle();
             }
         }
@@ -328,16 +327,16 @@ impl Workbench {
         let window = theme.part(::editor::theme::WindowChrome::KEY);
         let band = theme.part(::hikit::chrome::ToolbarChrome::KEY).height;
         let dock = self.dock.as_ref().map(|dock| {
-            let revealed = dock.revealed().round().clamp(0.0, size.width);
+            let revealed = dock.revealed().round().clamp(Pt::ZERO, size.width);
             DockSpan {
                 span: Span {
                     x: size.width - revealed,
-                    width: dock.width().max(1.0),
+                    width: dock.width().max(Pt(0.5)),
                 },
                 revealed,
             }
         });
-        let available = (size.width - dock.map_or(0.0, |dock| dock.revealed)).max(1.0);
+        let available = (size.width - dock.map_or(Pt(0.0), |dock| dock.revealed)).max(Pt(0.5));
         // The chat shows WHOLE over the main area when the tree is
         // vacant, or when the window is too narrow for both and the
         // chat was fronted; BESIDE the tree when both fit; otherwise
@@ -353,7 +352,7 @@ impl Workbench {
             .as_ref()
             .filter(|_| !self.chat_minimized && (whole || fits_both))
             .map(|chat| {
-                let width = column_width(chat.share).round().max(1.0);
+                let width = column_width(chat.share).round().max(Pt(0.5));
                 let revealed = (width * chat.revealed()).round();
                 ChatSpan {
                     span: Span {
@@ -367,25 +366,25 @@ impl Workbench {
                     },
                 }
             });
-        let chat_revealed = chat.map_or(0.0, |chat| chat.revealed);
+        let chat_revealed = chat.map_or(Pt::ZERO, |chat| chat.revealed);
         let main = Span {
             x: chat_revealed,
-            width: (available - chat_revealed).max(0.0),
+            width: (available - chat_revealed).max(Pt(0.0)),
         };
         // The drawer covers the chat column — or where it would
-        // stand while the chat hides. Whole pixels: its edge rule
+        // stand while the chat hides. Whole points: its edge rule
         // lands crisp.
         let drawer = Span {
-            x: 0.0,
+            x: Pt::ZERO,
             width: match chat {
                 Some(chat) => chat.span.width,
-                None => column_width(CHAT_COLUMN_RATIO).round().max(1.0),
+                None => column_width(CHAT_COLUMN_RATIO).round().max(Pt(0.5)),
             },
         };
         let right_width = dock
             .map_or(window.side_width, |dock| dock.span.width)
             .round()
-            .max(1.0);
+            .max(Pt(0.5));
         let right_drawer = Span {
             x: size.width - right_width,
             width: right_width,
@@ -584,7 +583,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
         let theme = ::editor::env::Themes::of(store);
         let ground = theme.part(::editor::theme::InkChrome::KEY).ground.0;
         let window = theme.part(::editor::theme::WindowChrome::KEY);
-        let divider_width = window.divider_width.max(1.0);
+        let divider_width = window.divider_width.max(Pt(0.5));
         let divider_color = window.divider.0;
 
         let columns = workbench.columns(store, size);
@@ -597,7 +596,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
 
         // The main area: the split tree, from where the chat ends to
         // where the dock begins. A whole chat leaves it no room.
-        if columns.main.width >= 1.0 {
+        if columns.main.width >= Pt(0.5) {
             let root = imba::layout::Layout::layout(
                 workbench.root.display(arena, store, ui),
                 arena,
@@ -618,7 +617,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
                 true => column.span.width - divider_width,
                 false => column.span.width,
             }
-            .max(1.0);
+            .max(Pt(0.5));
             let view = imba::layout::Layout::layout(
                 chat.node.display(arena, store, ui),
                 arena,
@@ -627,7 +626,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
             .map(WorkbenchCommand::Chat)
             .focus_scope(workbench.chat_focused());
             container.place(column.span.x, top, view);
-            chat_rect = Rect::from_xywh(0.0, top, column.revealed, height);
+            chat_rect = Rect::from_xywh(Pt(0.0), top, column.revealed, height);
 
             if beside {
                 // The splitter: one hairline, band to floor — the
@@ -654,7 +653,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
                         Event::MouseDrag { point, .. } if resizing => {
                             let width = (point.x + (edge - HANDLE_REACH))
                                 .clamp(window.chat_min_width, chat_column_max(available, &window));
-                            // The STATE is the proportion, not the pixel.
+                            // The STATE is the proportion, not the length.
                             EventResult::command(WorkbenchCommand::ChatResize(width / available))
                         }
                         Event::MouseUp { .. } if resizing => {
@@ -670,7 +669,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
         // showing, sliding or hidden — so a roll-away lands as
         // minimized even when no column visibly moves.
         if workbench.chat.as_ref().is_some_and(ChatColumn::sliding) {
-            let clock = imba::leaf::leaf::<WorkbenchCommand>(1.0, 1.0).event(
+            let clock = imba::leaf::leaf::<WorkbenchCommand>(Pt(0.5), Pt(0.5)).event(
                 move |_arena, event, _size| match event {
                     Event::AnimationClock { now } => {
                         EventResult::command(WorkbenchCommand::ChatTick(*now))
@@ -678,7 +677,7 @@ impl<'a> imba::layout::Layout<'a, WorkbenchCommand> for WorkbenchFrame<'a> {
                     _ => EventResult::Ignored,
                 },
             );
-            container.place(0.0, top, clock);
+            container.place(Pt(0.0), top, clock);
         }
 
         imba::ThunkBox::new(
@@ -799,7 +798,7 @@ impl<'a> imba::Widget<'a, WorkbenchCommand> for RealizedColumns<'a> {
     }
 }
 
-pub fn pane_width(store: &Store, pane: &crate::workbench_node::EditorPane) -> Option<f32> {
+pub fn pane_width(store: &Store, pane: &crate::workbench_node::EditorPane) -> Option<Pt> {
     let view = pane.content();
     Some(
         documents::OpenDocuments::document_ref(store, view.documents(), view.document())?
@@ -807,11 +806,11 @@ pub fn pane_width(store: &Store, pane: &crate::workbench_node::EditorPane) -> Op
     )
 }
 
-pub fn panel_width(store: &Store, panel: &Panel) -> Option<f32> {
+pub fn panel_width(store: &Store, panel: &Panel) -> Option<Pt> {
     pane_width(store, panel.editor()?)
 }
 
-pub fn fallback_pane_editor_width(store: &Store) -> f32 {
+pub fn fallback_pane_editor_width(store: &Store) -> Pt {
     let theme = ::editor::env::Themes::of(store);
     let window = theme.part(::editor::theme::WindowChrome::KEY);
     let gutter = theme.part(::editor::theme::EditorGutterChrome::KEY).width;

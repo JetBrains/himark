@@ -77,8 +77,8 @@ impl<'a> GpuiPainter<'a> {
     }
 
     /// A local device-pixel point to window-logical.
-    fn to_window(&self, x: f32, y: f32) -> Point<Pixels> {
-        let (dx, dy) = self.transform.point(x, y);
+    fn to_window(&self, at: gfx::Point<gfx::Px>) -> Point<Pixels> {
+        let (dx, dy) = self.transform.point(at.x.0, at.y.0);
         point(
             self.origin.x + px(dx / self.scale),
             self.origin.y + px(dy / self.scale),
@@ -88,9 +88,9 @@ impl<'a> GpuiPainter<'a> {
     /// A local rect to window-logical bounds — the matrix must be
     /// axis-aligned; under rotation or skew callers go through
     /// paths instead.
-    fn to_bounds(&self, rect: gfx::Rect) -> Bounds<Pixels> {
-        let top_left = self.to_window(rect.left, rect.top);
-        let bottom_right = self.to_window(rect.right, rect.bottom);
+    fn to_bounds(&self, rect: gfx::Rect<gfx::Px>) -> Bounds<Pixels> {
+        let top_left = self.to_window(gfx::Point::new(rect.left, rect.top));
+        let bottom_right = self.to_window(gfx::Point::new(rect.right, rect.bottom));
         Bounds {
             origin: top_left,
             size: gpui::Size {
@@ -101,17 +101,17 @@ impl<'a> GpuiPainter<'a> {
     }
 
     /// Widths, radii, font sizes: device-local scalar to logical.
-    fn to_len(&self, length: f32) -> Pixels {
-        px(length * self.transform.magnitude() / self.scale)
+    fn to_len(&self, length: gfx::Px) -> Pixels {
+        px(length.0 * self.transform.magnitude() / self.scale)
     }
 
     /// The clip, device pixels to window-logical.
     fn clip(&self) -> Option<Bounds<Pixels>> {
         let clip = self.transform.clip()?;
-        let logical = |x: f32, y: f32| {
+        let logical = |x: gfx::Px, y: gfx::Px| {
             point(
-                self.origin.x + px(x / self.scale),
-                self.origin.y + px(y / self.scale),
+                self.origin.x + px(x.0 / self.scale),
+                self.origin.y + px(y.0 / self.scale),
             )
         };
         Some(Bounds::from_corners(
@@ -135,7 +135,13 @@ impl<'a> GpuiPainter<'a> {
     /// Fill vs stroke, straight off the paint. A stroke becomes a
     /// border on the quad, outset by half the width to approximate
     /// skia's centered stroke.
-    fn paint_quad_styled(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) {
+    fn paint_quad_styled(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        ry: gfx::Px,
+        paint: &gfx::Paint,
+    ) {
         if !self.transform.axis_aligned() {
             self.draw_round_rect_as_path(rect, rx.max(ry), paint);
             return;
@@ -152,7 +158,7 @@ impl<'a> GpuiPainter<'a> {
                 BorderStyle::Solid,
             ),
             gfx::PaintStyle::Stroke => {
-                let width = self.to_len(paint.stroke_width().max(1.0));
+                let width = self.to_len(paint.stroke_width().max(gfx::Px(1.0)));
                 let mut bounds = self.to_bounds(rect);
                 let half = width * 0.5;
                 bounds.origin.x -= half;
@@ -172,16 +178,21 @@ impl<'a> GpuiPainter<'a> {
         self.with_mask(move |window| window.paint_quad(quad));
     }
 
-    fn draw_round_rect_as_path(&self, rect: gfx::Rect, radius: f32, paint: &gfx::Paint) {
+    fn draw_round_rect_as_path(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        radius: gfx::Px,
+        paint: &gfx::Paint,
+    ) {
         // The rotated-rect road: good enough for the one spinning
         // chevron and any future rotated chrome — corners square
         // off when a radius meets a rotation.
         let _ = radius;
         let mut builder = self.path_builder(paint);
-        builder.move_to(self.to_window(rect.left, rect.top));
-        builder.line_to(self.to_window(rect.right, rect.top));
-        builder.line_to(self.to_window(rect.right, rect.bottom));
-        builder.line_to(self.to_window(rect.left, rect.bottom));
+        builder.move_to(self.to_window(gfx::Point::new(rect.left, rect.top)));
+        builder.line_to(self.to_window(gfx::Point::new(rect.right, rect.top)));
+        builder.line_to(self.to_window(gfx::Point::new(rect.right, rect.bottom)));
+        builder.line_to(self.to_window(gfx::Point::new(rect.left, rect.bottom)));
         builder.close();
         self.paint_built(builder, paint);
     }
@@ -189,7 +200,7 @@ impl<'a> GpuiPainter<'a> {
     fn path_builder(&self, paint: &gfx::Paint) -> gpui::PathBuilder {
         match paint.style() {
             gfx::PaintStyle::Stroke => {
-                gpui::PathBuilder::stroke(self.to_len(paint.stroke_width().max(1.0)))
+                gpui::PathBuilder::stroke(self.to_len(paint.stroke_width().max(gfx::Px(1.0))))
             }
             _ => gpui::PathBuilder::fill(),
         }
@@ -227,7 +238,7 @@ impl gfx::Painter for GpuiPainter<'_> {
         self.transform.restore();
     }
 
-    fn translate(&self, dx: f32, dy: f32) {
+    fn translate(&self, dx: gfx::Px, dy: gfx::Px) {
         self.transform.translate(dx, dy);
     }
 
@@ -239,24 +250,24 @@ impl gfx::Painter for GpuiPainter<'_> {
         self.transform.skew(sx, sy);
     }
 
-    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point>) {
+    fn rotate(&self, degrees: f32, pivot: Option<gfx::Point<gfx::Px>>) {
         self.transform.rotate(degrees, pivot);
     }
 
-    fn clip_rect(&self, rect: gfx::Rect, _anti_alias: bool) {
+    fn clip_rect(&self, rect: gfx::Rect<gfx::Px>, _anti_alias: bool) {
         self.transform.clip_rect(rect);
     }
 
-    fn local_clip_bounds(&self) -> Option<gfx::Rect> {
+    fn local_clip_bounds(&self) -> Option<gfx::Rect<gfx::Px>> {
         self.transform.local_clip_bounds()
     }
 
-    fn base_layer_size(&self) -> gfx::Size {
+    fn base_layer_size(&self) -> gfx::Size<gfx::Px> {
         let window = self.window();
         let size = window.viewport_size();
         gfx::Size::new(
-            f32::from(size.width) * self.scale,
-            f32::from(size.height) * self.scale,
+            gfx::Px(f32::from(size.width) * self.scale),
+            gfx::Px(f32::from(size.height) * self.scale),
         )
     }
 
@@ -273,15 +284,21 @@ impl gfx::Painter for GpuiPainter<'_> {
         self.with_mask(move |window| window.paint_quad(quad));
     }
 
-    fn draw_rect(&self, rect: gfx::Rect, paint: &gfx::Paint) {
-        self.paint_quad_styled(rect, 0.0, 0.0, paint);
+    fn draw_rect(&self, rect: gfx::Rect<gfx::Px>, paint: &gfx::Paint) {
+        self.paint_quad_styled(rect, gfx::Px::ZERO, gfx::Px::ZERO, paint);
     }
 
-    fn draw_round_rect(&self, rect: gfx::Rect, rx: f32, ry: f32, paint: &gfx::Paint) {
+    fn draw_round_rect(
+        &self,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        ry: gfx::Px,
+        paint: &gfx::Paint,
+    ) {
         self.paint_quad_styled(rect, rx, ry, paint);
     }
 
-    fn draw_circle(&self, center: gfx::Point, radius: f32, paint: &gfx::Paint) {
+    fn draw_circle(&self, center: gfx::Point<gfx::Px>, radius: gfx::Px, paint: &gfx::Paint) {
         let rect = gfx::Rect::new(
             center.x - radius,
             center.y - radius,
@@ -291,10 +308,11 @@ impl gfx::Painter for GpuiPainter<'_> {
         self.paint_quad_styled(rect, radius, radius, paint);
     }
 
-    fn draw_line(&self, from: gfx::Point, to: gfx::Point, paint: &gfx::Paint) {
-        let mut builder = gpui::PathBuilder::stroke(self.to_len(paint.stroke_width().max(1.0)));
-        builder.move_to(self.to_window(from.x, from.y));
-        builder.line_to(self.to_window(to.x, to.y));
+    fn draw_line(&self, from: gfx::Point<gfx::Px>, to: gfx::Point<gfx::Px>, paint: &gfx::Paint) {
+        let mut builder =
+            gpui::PathBuilder::stroke(self.to_len(paint.stroke_width().max(gfx::Px(1.0))));
+        builder.move_to(self.to_window(from));
+        builder.line_to(self.to_window(to));
         self.paint_built(builder, paint);
     }
 
@@ -303,22 +321,19 @@ impl gfx::Painter for GpuiPainter<'_> {
         for verb in path.verbs() {
             match *verb {
                 gfx::path::Verb::Move(to) => {
-                    builder.move_to(self.to_window(to.x, to.y));
+                    builder.move_to(self.to_window(to));
                 }
                 gfx::path::Verb::Line(to) => {
-                    builder.line_to(self.to_window(to.x, to.y));
+                    builder.line_to(self.to_window(to));
                 }
                 gfx::path::Verb::Quad(control, to) => {
-                    builder.curve_to(
-                        self.to_window(to.x, to.y),
-                        self.to_window(control.x, control.y),
-                    );
+                    builder.curve_to(self.to_window(to), self.to_window(control));
                 }
                 gfx::path::Verb::Cubic(first, second, to) => {
                     builder.cubic_bezier_to(
-                        self.to_window(to.x, to.y),
-                        self.to_window(first.x, first.y),
-                        self.to_window(second.x, second.y),
+                        self.to_window(to),
+                        self.to_window(first),
+                        self.to_window(second),
                     );
                 }
                 gfx::path::Verb::Close => builder.close(),
@@ -327,13 +342,18 @@ impl gfx::Painter for GpuiPainter<'_> {
         self.paint_built(builder, paint);
     }
 
-    fn draw_text_blob(&self, blob: &gfx::TextBlob, origin: gfx::Point, paint: &gfx::Paint) {
+    fn draw_text_blob(
+        &self,
+        blob: &gfx::TextBlob,
+        origin: gfx::Point<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
         let glyph_color = color(paint.color());
         for run in blob.runs() {
             let font_id = self.font_id(run.face);
-            let font_size = self.to_len(run.size);
+            let font_size = self.to_len(gfx::Px(run.size));
             for (glyph, position) in &run.glyphs {
-                let at = self.to_window(origin.x + position.x, origin.y + position.y);
+                let at = self.to_window(origin + *position);
                 let clip = self.clip();
                 let mut window = self.window();
                 let window: &mut Window = &mut window;
@@ -356,7 +376,13 @@ impl gfx::Painter for GpuiPainter<'_> {
         }
     }
 
-    fn draw_str(&self, text: &str, origin: gfx::Point, font: &gfx::Font, paint: &gfx::Paint) {
+    fn draw_str(
+        &self,
+        text: &str,
+        origin: gfx::Point<gfx::Px>,
+        font: &gfx::Font<gfx::Px>,
+        paint: &gfx::Paint,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -388,7 +414,7 @@ impl gfx::Painter for GpuiPainter<'_> {
         // the baseline lands ascent below the top.
         let ascent = shaped.ascent;
         let descent = shaped.descent;
-        let at = self.to_window(origin.x, origin.y);
+        let at = self.to_window(origin);
         let top = point(at.x, at.y - ascent);
         let clip = self.clip();
         let mut window = self.window();
@@ -424,15 +450,15 @@ impl gfx::Painter for GpuiPainter<'_> {
     fn draw_image(
         &self,
         image: &gfx::Image,
-        origin: gfx::Point,
+        origin: gfx::Point<gfx::Px>,
         sampling: gfx::Sampling,
         paint: &gfx::Paint,
     ) {
         let rect = gfx::Rect::from_xywh(
             origin.x,
             origin.y,
-            image.width() as f32,
-            image.height() as f32,
+            gfx::Px(image.width() as f32),
+            gfx::Px(image.height() as f32),
         );
         self.draw_image_rect(image, rect, sampling, paint);
     }
@@ -440,7 +466,7 @@ impl gfx::Painter for GpuiPainter<'_> {
     fn draw_image_rect(
         &self,
         image: &gfx::Image,
-        dst: gfx::Rect,
+        dst: gfx::Rect<gfx::Px>,
         _sampling: gfx::Sampling,
         _paint: &gfx::Paint,
     ) {
@@ -455,10 +481,10 @@ impl gfx::Painter for GpuiPainter<'_> {
 
     fn draw_blurred_round_rect(
         &self,
-        rect: gfx::Rect,
-        rx: f32,
-        _ry: f32,
-        sigma: f32,
+        rect: gfx::Rect<gfx::Px>,
+        rx: gfx::Px,
+        _ry: gfx::Px,
+        sigma: gfx::Px,
         c: gfx::Color,
     ) {
         let bounds = self.to_bounds(rect);

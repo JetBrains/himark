@@ -4,7 +4,7 @@
 use crate::theme::ThemeStyles as _;
 use std::ops::Range;
 
-use gfx::{Canvas, Color, Paint, Rect};
+use gfx::{Canvas, Color, Grid, Paint, Pt, Rect};
 
 use crate::markup::{BlockStyle, InlayMetrics, TextDecorationInterval};
 use crate::shaped_line::{line_text_x, ShapedLine};
@@ -14,14 +14,14 @@ pub(crate) struct ViewportLine {
     pub(crate) byte_start: u32,
     pub(crate) byte_end: u32,
 
-    pub(crate) top: f32,
+    pub(crate) top: Pt,
 
-    pub(crate) spacer: f32,
-    pub(crate) height: f32,
+    pub(crate) spacer: Pt,
+    pub(crate) height: Pt,
 
-    pub(crate) text_top: f32,
+    pub(crate) text_top: Pt,
 
-    pub(crate) x: f32,
+    pub(crate) x: Pt,
     pub(crate) marks: BlockStyle,
 
     /// For a content-hugging box: the styled interval the box is,
@@ -30,7 +30,7 @@ pub(crate) struct ViewportLine {
     /// wide as its own lines (the 2026-10-26 property finding: a band
     /// painted a code block as wide as its rows, the whole paint as
     /// wide as the block after it).
-    pub(crate) box_extent: Option<(Range<u32>, f32)>,
+    pub(crate) box_extent: Option<(Range<u32>, Pt)>,
     pub(crate) inlays: InlayMetrics,
 
     #[allow(dead_code)]
@@ -44,7 +44,7 @@ pub(crate) struct ViewportLine {
 
     pub(crate) foldable: Option<LineFoldable>,
 
-    pub(crate) baseline: Option<f32>,
+    pub(crate) baseline: Option<Pt>,
 
     pub(crate) diff: Option<DiffLineKind>,
 
@@ -57,8 +57,8 @@ pub(crate) struct ViewportLine {
 
 impl ViewportLine {
     /// The vertical extent of the before-cards that stand above the row.
-    pub(crate) fn before_extent(&self) -> Option<Range<f32>> {
-        (self.inlays.before_height > 0.0)
+    pub(crate) fn before_extent(&self) -> Option<Range<Pt>> {
+        (self.inlays.before_height > Pt::ZERO)
             .then(|| self.text_top - self.inlays.before_height..self.text_top)
     }
 }
@@ -177,9 +177,9 @@ pub(crate) struct EditorViewport {
     pub(crate) hidden: Vec<Range<u32>>,
 
     pub(crate) selections: Vec<Range<u32>>,
-    pub(crate) layout_width: f32,
+    pub(crate) layout_width: Pt,
 
-    pub(crate) tail_spacer: Option<(f32, f32)>,
+    pub(crate) tail_spacer: Option<(Pt, Pt)>,
 
     /// The band cache's address: which document/editor these lines
     /// rasterize for.
@@ -198,7 +198,7 @@ impl EditorViewport {
     pub(crate) fn build(
         document: &crate::document::Document,
         editor: crate::editor::EditorId,
-        band: Range<f32>,
+        band: Range<Pt>,
         focused: bool,
         gutter: bool,
         stripes: Option<crate::diff::DiffId>,
@@ -256,12 +256,12 @@ impl EditorViewport {
             markup_generation: document.markup_generation(),
             markup_changed_since: &markup_changed_since,
             theme: theme.name_shared(),
-            width_bits: layout_width.to_bits(),
+            width_bits: layout_width.0.to_bits(),
         };
 
         let mut view = document.text().view();
 
-        let mut box_cache: Option<(Range<u32>, f32)> = None;
+        let mut box_cache: Option<(Range<u32>, Pt)> = None;
         let (mut cursor, mut document_y, mut byte_start) = layout.cursor_at_y(band.start);
 
         // The stripe walk seeds LAZILY at the first derived line, so
@@ -280,7 +280,7 @@ impl EditorViewport {
             revision: document.revision(),
             markup_generation: document.markup_generation(),
             theme: theme.name_shared(),
-            width_bits: layout_width.to_bits(),
+            width_bits: layout_width.0.to_bits(),
             focused: text_focused,
             gutter,
             stripes,
@@ -293,7 +293,7 @@ impl EditorViewport {
         let mut inline_scratch = Vec::new();
         let mut hidden_scratch = Vec::new();
 
-        let mut carried_spacer = 0.0f32;
+        let mut carried_spacer = Pt::ZERO;
         let mut shaped_lines = 0usize;
 
         const FOLD_CHUNK: u32 = 4096;
@@ -320,7 +320,7 @@ impl EditorViewport {
             let item = cursor.element();
             let byte_end = byte_start.saturating_add(item.byte_size);
 
-            if item.height <= 0.0 {
+            if item.height <= Pt::ZERO {
                 probe_flat += 1;
                 if item.byte_size > 0 {
                     // A collapsed run ends the segment — the next
@@ -346,7 +346,7 @@ impl EditorViewport {
             let reach = theme.part(crate::theme::CodePanelChrome::KEY).top_offset;
             if item_top - reach > band.end {
                 let spacer = item.spacer_above + carried_spacer;
-                if spacer > 0.5 && item_top - spacer < band.end {
+                if spacer > Pt(0.25) && item_top - spacer < band.end {
                     viewport.tail_spacer = Some((item_top - spacer, spacer));
                 }
                 break;
@@ -365,7 +365,7 @@ impl EditorViewport {
                 item.spacer_above + carried_spacer,
             ) {
                 memo_hits += 1;
-                carried_spacer = 0.0;
+                carried_spacer = Pt::ZERO;
                 marks_sweep = None;
                 stripe_walk = None;
                 viewport.lines.push(cached);
@@ -474,7 +474,7 @@ impl EditorViewport {
                                 store,
                                 ui,
                             },
-                            0.0,
+                            Pt::ZERO,
                             selected,
                         )
                     },
@@ -553,7 +553,7 @@ impl EditorViewport {
                 spacer: item.spacer_above + std::mem::take(&mut carried_spacer),
                 height: item.height,
                 text_top,
-                x: line_text_x(0.0, &resolved),
+                x: line_text_x(Pt::ZERO, &resolved),
                 marks,
                 box_extent,
                 inlays,
@@ -587,12 +587,12 @@ impl EditorViewport {
                             crate::theme::BackgroundKind::Block | crate::theme::BackgroundKind::Box
                         )
                     })
-                    .map(|background| (background.color, line_text_x(0.0, resolved)))
+                    .map(|background| (background.color, line_text_x(Pt::ZERO, resolved)))
             };
             let text_count = view.byte_count().min(u32::MAX as usize) as u32;
             // The neighbouring hard line's background and, for a box
             // that hugs its content, which box it is.
-            let mut neighbour = |byte: u32| -> Option<(Color, f32, Option<(Range<u32>, f32)>)> {
+            let mut neighbour = |byte: u32| -> Option<(Color, Pt, Option<(Range<u32>, Pt)>)> {
                 let line = view.line_at(byte as usize);
                 let start = view.line_start_offset(line).min(u32::MAX as usize) as u32;
                 let end = view.line_end_offset(line).min(u32::MAX as usize) as u32;
@@ -625,16 +625,17 @@ impl EditorViewport {
             };
             // The same run: colour, x, and the same box or no box.
             let same =
-                |line: &ViewportLine, other: &Option<(Color, f32, Option<(Range<u32>, f32)>)>| {
-                    match (rectangular(&line.marks.resolved(theme)), other) {
-                        (Some((color, x)), Some((other_color, other_x, other_box))) => {
-                            color == *other_color
-                                && (x - other_x).abs() < 0.1
-                                && line.box_extent.as_ref().map(|(range, _)| range)
-                                    == other_box.as_ref().map(|(range, _)| range)
-                        }
-                        _ => false,
+                |line: &ViewportLine, other: &Option<(Color, Pt, Option<(Range<u32>, Pt)>)>| match (
+                    rectangular(&line.marks.resolved(theme)),
+                    other,
+                ) {
+                    (Some((color, x)), Some((other_color, other_x, other_box))) => {
+                        color == *other_color
+                            && (x - *other_x).abs() < Pt(0.05)
+                            && line.box_extent.as_ref().map(|(range, _)| range)
+                                == other_box.as_ref().map(|(range, _)| range)
                     }
+                    _ => false,
                 };
             if let Some(first) = viewport.lines.first() {
                 let other = (first.byte_start > 0)
@@ -676,7 +677,7 @@ impl EditorViewport {
         viewport
     }
 
-    pub(crate) fn paint(&self, canvas: &Canvas<'_>, theme: &crate::theme::Theme) {
+    pub(crate) fn paint(&self, canvas: &Canvas<'_>, grid: Grid, theme: &crate::theme::Theme) {
         let probing = crate::env_flags::paint_probe();
         let probe = probing.then(std::time::Instant::now);
         let mut paint = Paint::default();
@@ -684,23 +685,24 @@ impl EditorViewport {
 
         paint_rectangular_backgrounds(
             canvas,
+            grid,
             &mut paint,
-            0.0,
+            Pt::ZERO,
             self.layout_width,
             &self.lines,
             theme,
         );
 
         for line in &self.lines {
-            if line.spacer > 0.5 {
+            if line.spacer > Pt(0.25) {
                 paint.set_color(theme.part(crate::theme::DiffFoldChrome::KEY).spacer_fill.0);
                 canvas.draw_rect(
-                    Rect::from_xywh(
+                    grid.rect(Rect::from_xywh(
                         line.x,
                         line.top - line.spacer,
                         self.layout_width,
                         line.spacer,
-                    ),
+                    )),
                     &paint,
                 );
             }
@@ -708,7 +710,10 @@ impl EditorViewport {
 
         if let Some((top, height)) = self.tail_spacer {
             paint.set_color(theme.part(crate::theme::DiffFoldChrome::KEY).spacer_fill.0);
-            canvas.draw_rect(Rect::from_xywh(0.0, top, self.layout_width, height), &paint);
+            canvas.draw_rect(
+                grid.rect(Rect::from_xywh(Pt::ZERO, top, self.layout_width, height)),
+                &paint,
+            );
         }
 
         for line in &self.lines {
@@ -716,12 +721,12 @@ impl EditorViewport {
             if let Some(gutter) = resolved.gutter {
                 paint.set_color(gutter);
                 canvas.draw_rect(
-                    Rect::from_xywh(
+                    grid.rect(Rect::from_xywh(
                         line.x - theme.part(crate::theme::GutterChrome::KEY).inset,
                         line.top,
                         theme.part(crate::theme::GutterChrome::KEY).width,
                         line.height,
-                    ),
+                    )),
                     &paint,
                 );
             }
@@ -735,12 +740,12 @@ impl EditorViewport {
                         .unwrap_or(Color::TRANSPARENT),
                 );
                 canvas.draw_rect(
-                    Rect::from_xywh(
+                    grid.rect(Rect::from_xywh(
                         line.x,
                         line.top + theme.part(crate::theme::RuleChrome::KEY).offset,
                         self.layout_width,
                         theme.part(crate::theme::RuleChrome::KEY).thickness,
-                    ),
+                    )),
                     &paint,
                 );
             } else if let Some(shaped) = &line.shaped {
@@ -749,12 +754,12 @@ impl EditorViewport {
                     paint.set_color(theme.part(crate::theme::CaretChrome::KEY).selection.0);
                     for rect in shaped.rects_for_range(clamped) {
                         canvas.draw_rect(
-                            Rect::from_xywh(
+                            grid.rect(Rect::from_xywh(
                                 rect.left,
                                 line.text_top + rect.top,
-                                (rect.right - rect.left).max(2.0),
+                                (rect.right - rect.left).max(Pt(1.0)),
                                 rect.bottom - rect.top,
-                            ),
+                            )),
                             &paint,
                         );
                     }
@@ -772,7 +777,13 @@ impl EditorViewport {
                 && !(line.marks.resolved(theme).rule.is_some() && !line.inlays.has_instead())
         }) {
             if let Some(shaped) = &line.shaped {
-                shaped.paint_in_slot(canvas, line.top, line.text_top, line.top + line.height);
+                shaped.paint_in_slot(
+                    canvas,
+                    grid,
+                    line.top,
+                    line.text_top,
+                    line.top + line.height,
+                );
             }
         }
 
@@ -796,20 +807,21 @@ fn starts_hard_line(view: &mut text::text_view::TextView, byte_start: u32) -> Op
 }
 
 struct RectangularBackground {
-    x: f32,
-    top: f32,
-    bottom: f32,
+    x: Pt,
+    top: Pt,
+    bottom: Pt,
     color: Color,
-    inset: f32,
+    inset: Pt,
 
-    extent: Option<(Range<u32>, f32)>,
+    extent: Option<(Range<u32>, Pt)>,
 }
 
 fn paint_rectangular_backgrounds(
     canvas: &Canvas<'_>,
+    grid: Grid,
     paint: &mut Paint,
-    document_x: f32,
-    layout_width: f32,
+    document_x: Pt,
+    layout_width: Pt,
     lines: &[ViewportLine],
     theme: &crate::theme::Theme,
 ) {
@@ -819,7 +831,7 @@ fn paint_rectangular_backgrounds(
     // the band by more than a corner radius and the edge paints
     // straight, as the whole-document paint has it (the 2026-10-26
     // property finding: a band showed rounded corners at its edges).
-    let bleed = theme.part(crate::theme::CodePanelChrome::KEY).radius * 2.0 + 1.0;
+    let bleed = theme.part(crate::theme::CodePanelChrome::KEY).radius * 2.0 + Pt(0.5);
 
     for (index, line) in lines.iter().enumerate() {
         let resolved = line.marks.resolved(theme);
@@ -839,11 +851,11 @@ fn paint_rectangular_backgrounds(
             if index + 1 == lines.len() && line.box_continues_below {
                 bottom += bleed;
             }
-            let inset = resolved.inset.unwrap_or(0.0);
+            let inset = resolved.inset.unwrap_or(Pt::ZERO);
 
             match &mut background {
                 Some(background)
-                    if (background.x - line.x).abs() < 0.1
+                    if (background.x - line.x).abs() < Pt(0.05)
                         && background.color == line_background.color
                         && background.extent == line.box_extent =>
                 {
@@ -852,6 +864,7 @@ fn paint_rectangular_backgrounds(
                 _ => {
                     draw_rectangular_background(
                         canvas,
+                        grid,
                         paint,
                         document_x,
                         layout_width,
@@ -871,6 +884,7 @@ fn paint_rectangular_backgrounds(
         } else {
             draw_rectangular_background(
                 canvas,
+                grid,
                 paint,
                 document_x,
                 layout_width,
@@ -880,34 +894,43 @@ fn paint_rectangular_backgrounds(
         }
     }
 
-    draw_rectangular_background(canvas, paint, document_x, layout_width, background, theme);
+    draw_rectangular_background(
+        canvas,
+        grid,
+        paint,
+        document_x,
+        layout_width,
+        background,
+        theme,
+    );
 }
 
 fn draw_rectangular_background(
     canvas: &Canvas<'_>,
+    grid: Grid,
     paint: &mut Paint,
-    document_x: f32,
-    layout_width: f32,
+    document_x: Pt,
+    layout_width: Pt,
     background: Option<RectangularBackground>,
     theme: &crate::theme::Theme,
 ) {
     let Some(background) = background else {
         return;
     };
-    let height = (background.bottom - background.top).max(1.0);
+    let height = (background.bottom - background.top).max(Pt(0.5));
 
     let left = (background.x - background.inset).max(document_x);
 
     let right = match &background.extent {
-        Some((_, extent)) => (document_x + extent).max(left + 1.0),
-        None => (document_x + layout_width).max(left + 1.0),
+        Some((_, extent)) => (document_x + *extent).max(left + Pt(0.5)),
+        None => (document_x + layout_width).max(left + Pt(0.5)),
     };
 
     paint.set_color(background.color);
     canvas.draw_round_rect(
-        Rect::from_xywh(left, background.top, right - left, height),
-        theme.part(crate::theme::CodePanelChrome::KEY).radius,
-        theme.part(crate::theme::CodePanelChrome::KEY).radius,
+        grid.rect(Rect::from_xywh(left, background.top, right - left, height)),
+        grid.length(theme.part(crate::theme::CodePanelChrome::KEY).radius),
+        grid.length(theme.part(crate::theme::CodePanelChrome::KEY).radius),
         paint,
     );
 }

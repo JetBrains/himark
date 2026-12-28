@@ -73,15 +73,27 @@ impl Animatable for f32 {
     }
 }
 
+impl Animatable for gfx::Pt {
+    type Vector = [f32; 1];
+
+    fn decompose(self) -> [f32; 1] {
+        [self.0]
+    }
+
+    fn compose(vector: [f32; 1]) -> Self {
+        gfx::Pt(vector[0])
+    }
+}
+
 impl Animatable for gfx::Size {
     type Vector = [f32; 2];
 
     fn decompose(self) -> [f32; 2] {
-        [self.width, self.height]
+        [self.width.0, self.height.0]
     }
 
     fn compose(vector: [f32; 2]) -> Self {
-        gfx::Size::new(vector[0], vector[1])
+        gfx::Size::new(gfx::Pt(vector[0]), gfx::Pt(vector[1]))
     }
 }
 
@@ -89,11 +101,11 @@ impl Animatable for gfx::Point {
     type Vector = [f32; 2];
 
     fn decompose(self) -> [f32; 2] {
-        [self.x, self.y]
+        [self.x.0, self.y.0]
     }
 
     fn compose(vector: [f32; 2]) -> Self {
-        gfx::Point::new(vector[0], vector[1])
+        gfx::Point::new(gfx::Pt(vector[0]), gfx::Pt(vector[1]))
     }
 }
 

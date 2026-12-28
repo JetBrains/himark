@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gfx::{Canvas, Paint, Rect};
+use gfx::{Canvas, Grid, Paint, Pt, Rect};
 
 use crate::shaped_line::ShapedLine;
 use crate::viewport::EditorViewport;
@@ -16,6 +16,7 @@ impl crate::document::Document {
         &self,
         editor: crate::editor::EditorId,
         canvas: &Canvas<'_>,
+        grid: Grid,
         visible: Rect,
         focused: bool,
         store: &imba::store::Store,
@@ -33,7 +34,7 @@ impl crate::document::Document {
             ui,
             theme,
         );
-        self.paint_with(editor, &viewport, canvas, focused, store, ui, theme);
+        self.paint_with(editor, &viewport, canvas, grid, focused, store, ui, theme);
     }
 
     pub(crate) fn paint_with(
@@ -41,18 +42,19 @@ impl crate::document::Document {
         editor: crate::editor::EditorId,
         viewport: &EditorViewport,
         canvas: &Canvas<'_>,
+        grid: Grid,
         focused: bool,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
     ) {
-        viewport.paint(canvas, theme);
+        viewport.paint(canvas, grid, theme);
         if let Some(placeholder) = self.placeholder_line(editor, ui, theme) {
-            placeholder.paint(canvas, 0.0);
+            placeholder.paint(canvas, grid, Pt::ZERO);
         }
         let text_focused = focused && self.focus(editor) == crate::editor_view::EditorFocus::Text;
         if text_focused {
-            self.paint_carets(editor, canvas, store, ui, theme);
+            self.paint_carets(editor, canvas, grid, store, ui, theme);
         }
     }
 
@@ -74,7 +76,7 @@ impl crate::document::Document {
             ui,
             theme,
             state.layout.layout_width(),
-            0.0,
+            Pt::ZERO,
         ))
     }
 
@@ -82,6 +84,7 @@ impl crate::document::Document {
         &self,
         editor: crate::editor::EditorId,
         canvas: &Canvas<'_>,
+        grid: Grid,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -106,12 +109,12 @@ impl crate::document::Document {
             self.empty_caret_geometry(editor, store, ui, theme)
         {
             canvas.draw_rect(
-                Rect::from_xywh(
+                grid.rect(Rect::from_xywh(
                     caret_x,
                     caret_top,
                     caret_width,
                     caret_height.max(caret_chrome.min_height),
-                ),
+                )),
                 &paint,
             );
             return;
@@ -124,7 +127,7 @@ impl crate::document::Document {
             };
 
             let item = cursor.element();
-            if item.height <= 0.0 {
+            if item.height <= Pt::ZERO {
                 continue;
             }
             let item_top = document_y + item.spacer_above;
@@ -146,23 +149,31 @@ impl crate::document::Document {
             if shaped_line.as_ref().map(|(start, _)| *start) != Some(byte_start) {
                 shaped_line = Some((
                     byte_start,
-                    self.shape_line(editor, byte_start..byte_end, 0.0, true, store, ui, theme),
+                    self.shape_line(
+                        editor,
+                        byte_start..byte_end,
+                        Pt::ZERO,
+                        true,
+                        store,
+                        ui,
+                        theme,
+                    ),
                 ));
             }
 
             let (caret_x, caret_top, caret_height) = shaped_line
                 .as_ref()
                 .map(|(_, shaped)| shaped.caret_geometry(byte))
-                .unwrap_or((0.0, 0.0, 0.0));
+                .unwrap_or((Pt::ZERO, Pt::ZERO, Pt::ZERO));
             let _ = text_height;
 
             canvas.draw_rect(
-                Rect::from_xywh(
+                grid.rect(Rect::from_xywh(
                     caret_x,
                     text_top + caret_top,
                     caret_width,
                     caret_height.max(caret_chrome.min_height),
-                ),
+                )),
                 &paint,
             );
         }
@@ -174,12 +185,12 @@ impl crate::document::Document {
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-    ) -> Option<(f32, f32, f32)> {
+    ) -> Option<(Pt, Pt, Pt)> {
         if self.text().byte_count() != 0 || !self.editor(editor).layout.is_empty() {
             return None;
         }
         Some(
-            self.shape_line(editor, 0..0, 0.0, true, store, ui, theme)
+            self.shape_line(editor, 0..0, Pt::ZERO, true, store, ui, theme)
                 .caret_geometry(0),
         )
     }
@@ -188,30 +199,38 @@ impl crate::document::Document {
         &self,
         editor: crate::editor::EditorId,
         offset: u32,
-        goal_x: Option<f32>,
+        goal_x: Option<Pt>,
         down: bool,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-    ) -> Option<(u32, f32)> {
+    ) -> Option<(u32, Pt)> {
         let layout = &self.editor(editor).layout;
         let (cursor, document_y, byte_start) = layout.cursor_at_caret(offset)?;
         let item = cursor.element();
         let byte_end = byte_start.saturating_add(item.byte_size);
         let x = goal_x.unwrap_or_else(|| {
-            self.shape_line(editor, byte_start..byte_end, 0.0, true, store, ui, theme)
-                .x_at_byte(offset)
+            self.shape_line(
+                editor,
+                byte_start..byte_end,
+                Pt::ZERO,
+                true,
+                store,
+                ui,
+                theme,
+            )
+            .x_at_byte(offset)
         });
 
         let y = match down {
-            true => document_y + item.spacer_above + item.height + 0.5,
-            false => document_y - 0.5,
+            true => document_y + item.spacer_above + item.height + Pt(0.25),
+            false => document_y - Pt(0.25),
         };
-        if y < 0.0 || y >= layout.height() {
+        if y < Pt::ZERO || y >= layout.height() {
             return None;
         }
         let (mut target_cursor, _, mut target_start) = layout.cursor_at_y(y);
-        while target_cursor.element().height <= 0.0 {
+        while target_cursor.element().height <= Pt::ZERO {
             target_start = target_start.saturating_add(target_cursor.element().byte_size);
             if !target_cursor.advance() {
                 return None;
@@ -221,7 +240,8 @@ impl crate::document::Document {
         if target_start == byte_start {
             return None;
         }
-        let target = self.caret_at_point_in(editor, x, y, 0.0, 0.0, 0.0, store, ui, theme)?;
+        let target =
+            self.caret_at_point_in(editor, x, y, Pt::ZERO, Pt::ZERO, Pt::ZERO, store, ui, theme)?;
         Some((target, x))
     }
 
@@ -232,14 +252,14 @@ impl crate::document::Document {
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-    ) -> Option<(f32, f32, f32, f32)> {
+    ) -> Option<(Pt, Pt, Pt, Pt)> {
         let layout = &self.editor(editor).layout;
         if let Some((x, top, height)) = self.empty_caret_geometry(editor, store, ui, theme) {
-            return Some((x, top, 2.0, height.max(18.0)));
+            return Some((x, top, Pt(1.0), height.max(Pt(9.0))));
         }
         let (cursor, document_y, byte_start) = layout.cursor_at_caret(byte)?;
         let item = cursor.element();
-        if item.height <= 0.0 {
+        if item.height <= Pt::ZERO {
             return None;
         }
 
@@ -262,10 +282,18 @@ impl crate::document::Document {
             return None;
         }
         let text_top = document_y + item.spacer_above + inlays.above_height;
-        let shaped = self.shape_line(editor, byte_start..byte_end, 0.0, true, store, ui, theme);
+        let shaped = self.shape_line(
+            editor,
+            byte_start..byte_end,
+            Pt::ZERO,
+            true,
+            store,
+            ui,
+            theme,
+        );
 
         let (x, top, height) = shaped.caret_geometry(byte);
-        Some((x, text_top + top, 2.0, height.max(18.0)))
+        Some((x, text_top + top, Pt(1.0), height.max(Pt(9.0))))
     }
 
     pub(crate) fn selection_content_rects(
@@ -275,7 +303,7 @@ impl crate::document::Document {
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
-    ) -> Vec<(f32, f32, f32, f32)> {
+    ) -> Vec<(Pt, Pt, Pt, Pt)> {
         let mut rects = Vec::new();
         if range.start >= range.end {
             return rects;
@@ -286,11 +314,11 @@ impl crate::document::Document {
         let mut end = range.end.min(text_len);
 
         let band = self.viewport(editor).map(|band| {
-            let slack = (band.end - band.start).max(0.0);
+            let slack = (band.end - band.start).max(Pt::ZERO);
             (band.start - slack)..(band.end + slack)
         });
         if let Some(band) = &band {
-            let bytes = layout.byte_band(band.start.max(0.0), band.end);
+            let bytes = layout.byte_band(band.start.max(Pt::ZERO), band.end);
             start = start.max(bytes.start);
             end = end.min(bytes.end.max(bytes.start));
         }
@@ -313,7 +341,7 @@ impl crate::document::Document {
             let visible = band
                 .as_ref()
                 .is_none_or(|band| bottom >= band.start && document_y <= band.end);
-            if item.height > 0.0 && visible && byte_start < text_len {
+            if item.height > Pt::ZERO && visible && byte_start < text_len {
                 let inlays = {
                     let measure = crate::markup::InlayMeasure {
                         width: layout.layout_width(),
@@ -327,12 +355,13 @@ impl crate::document::Document {
                     let line = byte_start..byte_end.min(text_len);
                     let clamped = line.start.max(start)..line.end.min(end);
                     if clamped.start < clamped.end {
-                        let shaped = self.shape_line(editor, line, 0.0, true, store, ui, theme);
+                        let shaped =
+                            self.shape_line(editor, line, Pt::ZERO, true, store, ui, theme);
                         for rect in shaped.rects_for_range(clamped) {
                             rects.push((
                                 rect.left,
                                 text_top + rect.top,
-                                (rect.right - rect.left).max(2.0),
+                                (rect.right - rect.left).max(Pt(1.0)),
                                 rect.bottom - rect.top,
                             ));
                         }
@@ -351,11 +380,11 @@ impl crate::document::Document {
     pub(crate) fn caret_at_point_in(
         &self,
         editor: crate::editor::EditorId,
-        x: f32,
-        y: f32,
-        document_x: f32,
-        document_top: f32,
-        scroll_y: f32,
+        x: Pt,
+        y: Pt,
+        document_x: Pt,
+        document_top: Pt,
+        scroll_y: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &crate::theme::Theme,
@@ -365,10 +394,10 @@ impl crate::document::Document {
             return None;
         }
 
-        let document_y = (y - document_top + scroll_y).max(0.0);
+        let document_y = (y - document_top + scroll_y).max(Pt::ZERO);
         let (mut cursor, line_y, mut byte_start) = layout.cursor_at_y(document_y);
 
-        while cursor.element().height <= 0.0 {
+        while cursor.element().height <= Pt::ZERO {
             byte_start = byte_start.saturating_add(cursor.element().byte_size);
             if !cursor.advance() {
                 return None;
@@ -415,8 +444,10 @@ impl crate::document::Document {
             true,
         );
 
-        let paragraph_y = (document_y - line_y - item.spacer_above - inlays.above_height)
-            .clamp(0.0, inlays.content_height_from_total(item.height).max(1.0));
+        let paragraph_y = (document_y - line_y - item.spacer_above - inlays.above_height).clamp(
+            Pt::ZERO,
+            inlays.content_height_from_total(item.height).max(Pt(0.5)),
+        );
         let byte = shaped.byte_at_point(x, paragraph_y);
 
         if byte == byte_end && byte_end > byte_start {
@@ -433,7 +464,7 @@ impl crate::document::Document {
         &self,
         editor: crate::editor::EditorId,
         line_range: Range<u32>,
-        document_x: f32,
+        document_x: Pt,
         map_utf16: bool,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
@@ -466,6 +497,8 @@ impl crate::document::Document {
 
 #[cfg(test)]
 mod tests {
+    use gfx::Pt;
+
     #[test]
     fn placeholder_line_exists_only_while_document_is_empty() {
         let store = &imba::store::Store::new();
@@ -476,7 +509,7 @@ mod tests {
             crate::markup::Markup::new(),
         );
         let editor = document.add_editor(
-            500.0,
+            Pt(500.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -488,7 +521,10 @@ mod tests {
         document.set_placeholder(editor, "Message the agent", ui, &theme);
 
         let placeholder_height = document.content_height(editor);
-        assert!(placeholder_height > 0.0, "the placeholder reserves its row");
+        assert!(
+            placeholder_height > Pt(0.0),
+            "the placeholder reserves its row"
+        );
 
         assert!(document.placeholder_line(editor, ui, &theme).is_some());
         document.insert(

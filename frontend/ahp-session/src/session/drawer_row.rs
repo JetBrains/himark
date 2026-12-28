@@ -8,7 +8,7 @@
 //! line is a list row, so the keyboard walk and the flat selection
 //! wash cover them all.
 
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     arena::Arena,
     constraints::Constraints,
@@ -218,8 +218,8 @@ impl<'a> DrawerLineLayout<'a> {
         let rule = themes.part(::editor::theme::InkChrome::KEY).rule.0;
         // Measuring passes lay rows unbounded; the body then
         // takes its natural width.
-        let room = (constraints.max.width < f32::MAX / 2.0)
-            .then(|| (constraints.max.width - 2.0 * chrome.inset).max(1.0));
+        let room = (constraints.max.width < Pt::MAX / 2.0)
+            .then(|| (constraints.max.width - 2.0 * chrome.inset).max(Pt(0.5)));
         let body = this.body(arena, store, ui, room);
         let body: ThunkBox<'a, <DrawerLine as imba::View>::Command> = match this.lead {
             // A host after the first stands apart: air, a
@@ -229,14 +229,14 @@ impl<'a> DrawerLineLayout<'a> {
                 hikit::ui::Hairline::new(rule).top().wrap(
                     imba::layout::fixed(body)
                         .align(Alignment::TopStart)
-                        .width(room.unwrap_or(f32::NAN))
+                        .width(room.unwrap_or(Pt::NAN))
                         .layout(arena, constraints.loosen()),
                 ),
             ),
             Lead::None | Lead::Top => body,
         };
         let lead = match this.lead {
-            Lead::None | Lead::Top => 0.0,
+            Lead::None | Lead::Top => Pt::ZERO,
             Lead::Host => chrome.host_rule_gap,
         };
         imba::layout::fixed(body)
@@ -244,7 +244,7 @@ impl<'a> DrawerLineLayout<'a> {
                 left: chrome.inset,
                 top: lead,
                 right: chrome.inset,
-                bottom: 0.0,
+                bottom: Pt(0.0),
             })
             .layout(arena, constraints)
     }
@@ -268,14 +268,14 @@ impl DrawerLine {
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        room: Option<f32>,
+        room: Option<Pt>,
     ) -> ThunkBox<'a, std::convert::Infallible> {
         let themes = ::editor::env::Themes::of(store);
         let chrome = themes.part(crate::chrome::SessionsChrome::KEY);
         let ink = themes.part(::editor::theme::InkChrome::KEY);
         let loose = Constraints {
             min: Size::default(),
-            max: Size::new(room.unwrap_or(f32::MAX), f32::MAX),
+            max: Size::new(room.unwrap_or(Pt::MAX), Pt::MAX),
         };
         let brief = hikit::ui::brief(store, ui);
         match &self.kind {
@@ -332,7 +332,7 @@ impl DrawerLine {
                     )
                     .child_by_baseline(hikit::ui::text(&name_style, name.clone()))
                     .child_by_baseline(kind_word)
-                    .weighted(1.0, imba::layout::Fill::new().height(0.0))
+                    .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
                     .child_by_baseline(hikit::ui::text(&action_style, action.clone()));
                 if let Some(key) = key {
                     row = row.child_by_baseline(
@@ -347,7 +347,7 @@ impl DrawerLine {
                     bottom: chrome.host_bottom,
                     ..Insets::default()
                 })
-                .width(room.unwrap_or(f32::NAN))
+                .width(room.unwrap_or(Pt::NAN))
                 .layout(arena, loose)
             }
             LineKind::Error(error) => hikit::ui::text(
@@ -400,13 +400,13 @@ impl DrawerLine {
                                 false => 400.0,
                             },
                             width: 100.0,
-                            tracking: 0.0,
+                            tracking: Pt(0.0),
                             line_height: 1.0,
                         };
                         hikit::ui::TextStyle {
                             font: hikit::fonts::role_font(ui, &role),
                             color: title_color,
-                            tracking: 0.0,
+                            tracking: Pt(0.0),
                             shaper: imba::layout::TextShaper::of(ui),
                         }
                     }
@@ -436,10 +436,10 @@ impl DrawerLine {
                     _ => Layout::layout(hikit::ui::text(&age_style, age.clone()), arena, loose),
                 };
                 let inset = f32::from(*indent) * chrome.old_indent;
-                let text_room =
-                    room.map(|room| (room - inset - chrome.gutter - chrome.column_gap).max(0.0));
-                let title_width = text_room.map_or(f32::NAN, |room| {
-                    (room - chrome.column_gap - age.size().width).max(0.0)
+                let text_room = room
+                    .map(|room| (room - inset - chrome.gutter - chrome.column_gap).max(Pt(0.0)));
+                let title_width = text_room.map_or(Pt::NAN, |room| {
+                    (room - chrome.column_gap - age.size().width).max(Pt(0.0))
                 });
                 let head = Row::new(arena)
                     .gap(chrome.column_gap)
@@ -453,7 +453,7 @@ impl DrawerLine {
                     words = words.child(
                         hikit::ui::text(&roots_style, roots.clone())
                             .align(Alignment::CenterStart)
-                            .width(text_room.unwrap_or(f32::NAN))
+                            .width(text_room.unwrap_or(Pt::NAN))
                             .height(chrome.roots_line),
                     );
                 }
@@ -469,18 +469,18 @@ impl DrawerLine {
                 };
                 if let Some(disc) = disc {
                     gutter = gutter.child(disc.pad_insets(Insets {
-                        top: ((chrome.row_line - chrome.mark) * 0.5).max(0.0),
+                        top: ((chrome.row_line - chrome.mark) * 0.5).max(Pt(0.0)),
                         ..Insets::default()
                     }));
                 }
                 Row::new(arena)
                     .gap(chrome.column_gap)
                     .child(gutter.width(chrome.gutter))
-                    .child(words.width(text_room.unwrap_or(f32::NAN)))
+                    .child(words.width(text_room.unwrap_or(Pt::NAN)))
                     .pad_insets(Insets {
                         left: inset,
                         top: chrome.row_pad,
-                        right: 0.0,
+                        right: Pt(0.0),
                         bottom: chrome.row_pad,
                     })
                     .layout(arena, loose)
@@ -508,7 +508,7 @@ impl DrawerLine {
                         &word.clone().colored(ink.ink_4.0),
                         count.to_string(),
                     ))
-                    .weighted(1.0, imba::layout::Fill::new().height(0.0))
+                    .weighted(1.0, imba::layout::Fill::new().height(Pt(0.0)))
                     .child_by_baseline(hikit::ui::text(&word.clone().colored(ink.ink_2.0), toggle))
                     .pad_insets(Insets {
                         left: chrome.gutter + chrome.column_gap,
@@ -516,7 +516,7 @@ impl DrawerLine {
                         bottom: chrome.fold_bottom,
                         ..Insets::default()
                     })
-                    .width(room.unwrap_or(f32::NAN))
+                    .width(room.unwrap_or(Pt::NAN))
                     .layout(arena, loose)
             }
         }
@@ -568,7 +568,7 @@ where
 struct ObliqueThunk<Inner> {
     inner: Inner,
     skew: f32,
-    baseline: f32,
+    baseline: Pt,
     size: Size,
 }
 
@@ -577,7 +577,7 @@ impl<'a, Command: 'a, Inner: Thunk<'a, Command> + 'a> Thunk<'a, Command> for Obl
         self.size
     }
 
-    fn first_baseline(&self) -> Option<f32> {
+    fn first_baseline(&self) -> Option<Pt> {
         Some(self.baseline)
     }
 
@@ -597,7 +597,7 @@ impl<'a, Command: 'a, Inner: Thunk<'a, Command> + 'a> Thunk<'a, Command> for Obl
 struct ObliqueWidget<'a, Command> {
     inner: WidgetBox<'a, Command>,
     skew: f32,
-    baseline: f32,
+    baseline: Pt,
     size: Size,
 }
 
@@ -612,13 +612,14 @@ impl<'a, Command: 'a> Widget<'a, Command> for ObliqueWidget<'a, Command> {
         event: &Event<'_>,
         viewport: Rect,
     ) -> EventResult<Command> {
-        let Event::Paint { canvas, .. } = event else {
+        let Event::Paint { canvas, grid, .. } = event else {
             return self.inner.handle_event(arena, event, viewport);
         };
         canvas.save();
-        canvas.translate(0.0, self.baseline);
+        let baseline = grid.y(self.baseline);
+        canvas.translate(gfx::Px::ZERO, baseline);
         canvas.skew(self.skew, 0.0);
-        canvas.translate(0.0, -self.baseline);
+        canvas.translate(gfx::Px::ZERO, -baseline);
         let result = self.inner.handle_event(arena, event, viewport);
         canvas.restore();
         result

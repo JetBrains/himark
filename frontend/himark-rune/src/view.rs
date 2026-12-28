@@ -7,8 +7,8 @@
 //! dispatch; glyphs rasterize into rune's own atlas.
 
 use std::cell::Cell;
-use std::rc::Rc;
 
+use gfx::Pt;
 use himark::bridge::ViewBridgeId;
 use himark::host::ScrollPhase;
 use imba::event::Event;
@@ -25,9 +25,6 @@ pub struct BridgeView {
     engine: Engine,
     bridge: ViewBridgeId,
     mark: u32,
-    /// Device pixels per layout point at the slot, as the last
-    /// frame painted it — what event positions convert through.
-    scale: Rc<Cell<f32>>,
 }
 
 impl BridgeView {
@@ -36,24 +33,21 @@ impl BridgeView {
             engine,
             bridge,
             mark,
-            scale: Rc::new(Cell::new(2.0)),
         }
     }
 
     /// The element — an effect slot wired with the full input
     /// translation. Call per view build (`El` is a build-time
-    /// value); size it like any box.
+    /// value); size it like any box. Rune hands every position
+    /// and wheel delta in the element's own layout points, which
+    /// are the engine's points: nothing here knows the scale.
     pub fn el<S: 'static>(&self) -> rune::El {
-        let k = |cell: &Rc<Cell<f32>>| Rc::clone(cell);
-
         let engine = self.engine.clone();
         let bridge = self.bridge;
-        let scale = k(&self.scale);
         let drag = rune::el::effect(self.mark)
             .focusable(true)
             .on_drag_any(move |d, _tx| {
-                let s = scale.get();
-                let point = gfx::Point::new(d.x * s, d.y * s);
+                let point = gfx::Point::new(Pt(d.x), Pt(d.y));
                 let at = engine.now();
                 let mut app = engine.raw().borrow_mut();
                 match d.phase {
@@ -89,14 +83,12 @@ impl BridgeView {
             });
 
         let engine = self.engine.clone();
-        let scale = k(&self.scale);
         let moved = drag.on_pointer_move_local::<S>(move |_s, p, _tx| {
-            let s = scale.get();
             let mut app = engine.raw().borrow_mut();
             app.dispatch_bridge(
                 bridge,
                 Event::MouseMove {
-                    point: gfx::Point::new(p.x * s, p.y * s),
+                    point: gfx::Point::new(Pt(p.x), Pt(p.y)),
                     mods: imba::event::Modifiers::default(),
                 },
                 None,
@@ -105,10 +97,8 @@ impl BridgeView {
         });
 
         let engine = self.engine.clone();
-        let scale = k(&self.scale);
         let secondary = moved.on_secondary_press_local::<S>(move |_s, p, _tx| {
-            let s = scale.get();
-            let point = gfx::Point::new(p.x * s, p.y * s);
+            let point = gfx::Point::new(Pt(p.x), Pt(p.y));
             let at = engine.now();
             let mut app = engine.raw().borrow_mut();
             app.dispatch_bridge(
@@ -126,9 +116,7 @@ impl BridgeView {
         });
 
         let engine = self.engine.clone();
-        let scale = k(&self.scale);
         let wheeled = secondary.on_wheel::<S>(move |_s, w, _tx| {
-            let s = scale.get();
             // NEGATED like every shell feeds the coalescer: the
             // engine speaks scroll offsets, the platform content
             // motion.
@@ -146,10 +134,10 @@ impl BridgeView {
             let at = engine.now();
             engine.raw().borrow_mut().scroll_phased_at_time(
                 bridge,
-                w.x * s,
-                w.y * s,
-                -w.dx * s,
-                -w.dy * s,
+                Pt(w.x),
+                Pt(w.y),
+                Pt(-w.dx),
+                Pt(-w.dy),
                 phase,
                 at,
             );
@@ -204,7 +192,6 @@ impl BridgeView {
             engine: self.engine.clone(),
             bridge: self.bridge,
             mark: self.mark,
-            scale: Rc::clone(&self.scale),
             animating: Cell::new(false),
         }
     }
@@ -216,7 +203,6 @@ pub struct BridgeCompositor {
     engine: Engine,
     bridge: ViewBridgeId,
     mark: u32,
-    scale: Rc<Cell<f32>>,
     animating: Cell<bool>,
 }
 
@@ -247,25 +233,29 @@ impl<S: 'static> rune::Compositor<S> for BridgeCompositor {
             } else {
                 instance.clip
             };
-            self.scale.set(instance.params[3].max(0.01));
+            // The slot record is in device pixels and carries its
+            // own pixels per point (`EffectSite::scale`): the grid's
+            // density, and what turns the slot back into the points
+            // the bridge lays out in.
+            let density = instance.params[3].max(0.01);
+            let width = Pt(rect[2] / density).max(Pt(1.0));
+            let height = Pt(rect[3] / density).max(Pt(1.0));
 
             let recorded = {
                 let mut app = self.engine.raw().borrow_mut();
                 app.flush_scroll(self.bridge);
-                let recorder = Recorder::new(
-                    &mut f.rt.text,
-                    rect,
-                    clip,
-                    f.ui.srgb_blend(),
-                    instance.params[3],
-                );
+                let recorder = Recorder::new(&mut f.rt.text, rect, clip, f.ui.srgb_blend());
                 app.dispatch_bridge(
                     self.bridge,
                     imba::event::Event::Paint {
                         canvas: &recorder,
+                        grid: gfx::Grid {
+                            density: gfx::Density(density),
+                            origin: gfx::Point::new(Pt::ZERO, Pt::ZERO),
+                        },
                         focused: true,
                     },
-                    Some(gfx::Size::new(rect[2].max(1.0), rect[3].max(1.0))),
+                    Some(gfx::Size::new(width, height)),
                     0.0,
                 );
                 recorder.finish()

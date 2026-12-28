@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use gfx::{Canvas, Color, Paint, Rect, Size};
+use gfx::{Canvas, Color, Grid, Paint, Point, Pt, Rect, Size};
 use imba::command::{Requests, Verb};
 use imba::{
     arena::Arena,
@@ -29,7 +29,7 @@ use editor::{
 
 type CommentChrome = crate::chrome::CommentChrome;
 
-pub(crate) const FALLBACK_WIDTH: f32 = 600.0;
+pub(crate) const FALLBACK_WIDTH: Pt = Pt(300.0);
 
 /// The gesture command, WIRED: the session ceremony mints one per
 /// session with the cards' collection in hand and registers it scoped
@@ -70,7 +70,7 @@ impl documents::dynamic::DocumentCommand for AddComment {
         };
         let theme = editor::env::Themes::of(store);
         let width = match document.layout_width(editor) {
-            width if width > 1.0 => width,
+            width if width > Pt(0.5) => width,
             _ => FALLBACK_WIDTH,
         };
         let host = Some(document_id);
@@ -178,7 +178,7 @@ impl imba::command::DynamicCommand for SendComments {
 pub enum CommentCommand {
     Editor(EditorCommand),
 
-    Rewrap(f32),
+    Rewrap(Pt),
 
     Remove,
 
@@ -235,7 +235,7 @@ impl CommentView {
     fn new(
         comments: imba::store::Id<crate::Comments>,
         host: Option<documents::DocumentId>,
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &editor::theme::Theme,
@@ -247,7 +247,7 @@ impl CommentView {
             .clone();
         let mut editor = EditorView::of_document(
             markdown_comment_document(text::text::Text::from_string_exact("")),
-            (width - chrome.pad * 2.0).max(120.0),
+            (width - chrome.pad * 2.0).max(Pt(60.0)),
             store,
             ui,
             theme,
@@ -271,7 +271,7 @@ impl CommentView {
     pub(crate) fn materialized(
         comments: imba::store::Id<crate::Comments>,
         host: Option<documents::DocumentId>,
-        width: f32,
+        width: Pt,
         store: &imba::store::Store,
         ui: &imba::ui::UiCtx,
         theme: &editor::theme::Theme,
@@ -284,7 +284,7 @@ impl CommentView {
             .part(crate::chrome::CommentChrome::KEY)
             .as_ref()
             .clone();
-        let inner = (width - chrome.pad * 2.0).max(120.0);
+        let inner = (width - chrome.pad * 2.0).max(Pt(60.0));
         let editor = EditorView::of_document(
             markdown_comment_document(
                 own_text.unwrap_or_else(|| text::text::Text::from_string_exact("")),
@@ -359,12 +359,12 @@ impl CommentView {
     }
 
     fn card_size(&self, constraints: Constraints) -> Size {
-        let width = constraints.max.width.max(120.0);
+        let width = constraints.max.width.max(Pt(60.0));
         let editor_height = self
             .editor
             .content_height()
             .max(self.chrome.min_editor_height);
-        let foreign: f32 = self
+        let foreign: Pt = self
             .foreign
             .iter()
             .map(|entry| entry.content_height() + self.chrome.pad)
@@ -372,23 +372,33 @@ impl CommentView {
         Size::new(width, editor_height + foreign + self.chrome.pad * 2.0)
     }
 
-    fn paint_card(&self, canvas: &Canvas<'_>, rect: Rect) {
-        let radius = self.chrome.radius;
+    fn paint_card(&self, canvas: &Canvas<'_>, grid: Grid, rect: Rect) {
+        let radius = grid.length(self.chrome.radius);
+        // The border is a hairline centred on its pixel: the edges
+        // convert first, then step in by half the stroke.
+        let stroke = grid.length(Pt(0.5));
+        let rect = grid.rect(rect).with_inset((stroke * 0.5, stroke * 0.5));
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_color(Color::from(self.chrome.surface.clone()));
-        canvas.draw_round_rect(rect.with_inset((0.5, 0.5)), radius, radius, &paint);
+        canvas.draw_round_rect(rect, radius, radius, &paint);
         paint.set_stroke(true);
-        paint.set_stroke_width(1.0);
+        paint.set_stroke_width(stroke);
         paint.set_color(Color::from(self.chrome.border.clone()));
-        canvas.draw_round_rect(rect.with_inset((0.5, 0.5)), radius, radius, &paint);
+        canvas.draw_round_rect(rect, radius, radius, &paint);
     }
 
-    fn paint_check(chrome: &CommentChrome, canvas: &Canvas<'_>, rect: Rect, resolved: bool) {
+    fn paint_check(
+        chrome: &CommentChrome,
+        canvas: &Canvas<'_>,
+        grid: Grid,
+        rect: Rect,
+        resolved: bool,
+    ) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_stroke(true);
-        paint.set_stroke_width(1.5);
+        paint.set_stroke_width(grid.length(Pt(0.75)));
         let mut color = Color::from(chrome.cross.clone());
         if !resolved {
             color = color.with_a(color.a() / 2);
@@ -396,52 +406,64 @@ impl CommentView {
         paint.set_color(color);
         let inset = rect.width() * 0.28;
         canvas.draw_line(
-            (rect.left + inset, rect.top + rect.height() * 0.55).into(),
-            (rect.left + rect.width() * 0.45, rect.bottom - inset).into(),
+            grid.point(Point::new(
+                rect.left + inset,
+                rect.top + rect.height() * 0.55,
+            )),
+            grid.point(Point::new(
+                rect.left + rect.width() * 0.45,
+                rect.bottom - inset,
+            )),
             &paint,
         );
         canvas.draw_line(
-            (rect.left + rect.width() * 0.45, rect.bottom - inset).into(),
-            (rect.right - inset * 0.8, rect.top + inset).into(),
+            grid.point(Point::new(
+                rect.left + rect.width() * 0.45,
+                rect.bottom - inset,
+            )),
+            grid.point(Point::new(rect.right - inset * 0.8, rect.top + inset)),
             &paint,
         );
     }
 
-    fn paint_plane(chrome: &CommentChrome, canvas: &Canvas<'_>, rect: Rect) {
+    fn paint_plane(chrome: &CommentChrome, canvas: &Canvas<'_>, grid: Grid, rect: Rect) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_stroke(true);
-        paint.set_stroke_width(1.5);
+        paint.set_stroke_width(grid.length(Pt(0.75)));
         paint.set_color(Color::from(chrome.cross.clone()));
         let inset = rect.width() * 0.22;
-        let nose = (rect.right - inset, rect.top + rect.height() * 0.5);
-        let top = (rect.left + inset, rect.top + inset);
-        let bottom = (rect.left + inset, rect.bottom - inset);
-        let hinge = (
+        let nose = grid.point(Point::new(
+            rect.right - inset,
+            rect.top + rect.height() * 0.5,
+        ));
+        let top = grid.point(Point::new(rect.left + inset, rect.top + inset));
+        let bottom = grid.point(Point::new(rect.left + inset, rect.bottom - inset));
+        let hinge = grid.point(Point::new(
             rect.left + rect.width() * 0.42,
             rect.top + rect.height() * 0.5,
-        );
-        canvas.draw_line(top.into(), nose.into(), &paint);
-        canvas.draw_line(bottom.into(), nose.into(), &paint);
-        canvas.draw_line(top.into(), hinge.into(), &paint);
-        canvas.draw_line(bottom.into(), hinge.into(), &paint);
+        ));
+        canvas.draw_line(top, nose, &paint);
+        canvas.draw_line(bottom, nose, &paint);
+        canvas.draw_line(top, hinge, &paint);
+        canvas.draw_line(bottom, hinge, &paint);
     }
 
-    fn paint_cross(chrome: &CommentChrome, canvas: &Canvas<'_>, rect: Rect) {
+    fn paint_cross(chrome: &CommentChrome, canvas: &Canvas<'_>, grid: Grid, rect: Rect) {
         let mut paint = Paint::default();
         paint.set_anti_alias(true);
         paint.set_stroke(true);
-        paint.set_stroke_width(1.5);
+        paint.set_stroke_width(grid.length(Pt(0.75)));
         paint.set_color(Color::from(chrome.cross.clone()));
         let inset = rect.width() * 0.3;
         canvas.draw_line(
-            (rect.left + inset, rect.top + inset).into(),
-            (rect.right - inset, rect.bottom - inset).into(),
+            grid.point(Point::new(rect.left + inset, rect.top + inset)),
+            grid.point(Point::new(rect.right - inset, rect.bottom - inset)),
             &paint,
         );
         canvas.draw_line(
-            (rect.right - inset, rect.top + inset).into(),
-            (rect.left + inset, rect.bottom - inset).into(),
+            grid.point(Point::new(rect.right - inset, rect.top + inset)),
+            grid.point(Point::new(rect.left + inset, rect.bottom - inset)),
             &paint,
         );
     }
@@ -518,7 +540,7 @@ impl View for CommentCard {
             Some(view) => imba::layout::LayoutBox::new(arena, view.display(arena, store, ui)),
             None => {
                 use imba::layout::LayoutExt as _;
-                imba::layout::LayoutBox::new(arena, imba::layout::Fill::new().height(0.0))
+                imba::layout::LayoutBox::new(arena, imba::layout::Fill::new().height(Pt(0.0)))
             }
         }
     }
@@ -660,7 +682,7 @@ impl<'a> CommentViewLayout<'a> {
         let mut container = imba::container::container(arena, size);
 
         let pad = this.chrome.pad;
-        let want = (size.width - pad * 2.0).max(120.0);
+        let want = (size.width - pad * 2.0).max(Pt(60.0));
         let editor_height = this
             .editor
             .content_height()
@@ -670,7 +692,7 @@ impl<'a> CommentViewLayout<'a> {
             arena,
             Constraints {
                 min: Size::new(want, editor_height),
-                max: Size::new(want, f32::MAX),
+                max: Size::new(want, Pt::MAX),
             },
         )
         .map(CommentCommand::Editor);
@@ -684,7 +706,7 @@ impl<'a> CommentViewLayout<'a> {
                 arena,
                 Constraints {
                     min: Size::new(want, height),
-                    max: Size::new(want, f32::MAX),
+                    max: Size::new(want, Pt::MAX),
                 },
             );
             container.place(pad, y, ReadOnly(laid));
@@ -694,8 +716,8 @@ impl<'a> CommentViewLayout<'a> {
         let close = this.chrome.close_size;
         let chrome = &this.chrome;
         let cross = imba::leaf::leaf(close, close)
-            .paint_instead(move |_arena, canvas, rect| {
-                CommentView::paint_cross(chrome, canvas, rect)
+            .paint_instead(move |_arena, canvas, grid, rect| {
+                CommentView::paint_cross(chrome, canvas, grid, rect)
             })
             .event(|_arena, event, _size| match event {
                 Event::MouseDown {
@@ -704,7 +726,7 @@ impl<'a> CommentViewLayout<'a> {
                 } => EventResult::command(CommentCommand::Remove),
                 _ => EventResult::Ignored,
             });
-        container.place(size.width - close - 6.0, 6.0, cross);
+        container.place(size.width - close - Pt(3.0), Pt(3.0), cross);
 
         if this.annotation.is_some() {
             let resolved = this
@@ -714,8 +736,8 @@ impl<'a> CommentViewLayout<'a> {
                 .map(|record| record.resolved)
                 .unwrap_or(false);
             let check = imba::leaf::leaf(close, close)
-                .paint_instead(move |_arena, canvas, rect| {
-                    CommentView::paint_check(chrome, canvas, rect, resolved)
+                .paint_instead(move |_arena, canvas, grid, rect| {
+                    CommentView::paint_check(chrome, canvas, grid, rect, resolved)
                 })
                 .event(|_arena, event, _size| match event {
                     Event::MouseDown {
@@ -724,10 +746,10 @@ impl<'a> CommentViewLayout<'a> {
                     } => EventResult::command(CommentCommand::Resolve),
                     _ => EventResult::Ignored,
                 });
-            container.place(size.width - close * 2.0 - 12.0, 6.0, check);
+            container.place(size.width - close * 2.0 - Pt(6.0), Pt(3.0), check);
             let plane = imba::leaf::leaf(close, close)
-                .paint_instead(move |_arena, canvas, rect| {
-                    CommentView::paint_plane(chrome, canvas, rect)
+                .paint_instead(move |_arena, canvas, grid, rect| {
+                    CommentView::paint_plane(chrome, canvas, grid, rect)
                 })
                 .event(|_arena, event, _size| match event {
                     Event::MouseDown {
@@ -736,13 +758,13 @@ impl<'a> CommentViewLayout<'a> {
                     } => EventResult::command(CommentCommand::Send),
                     _ => EventResult::Ignored,
                 });
-            container.place(size.width - close * 3.0 - 18.0, 6.0, plane);
+            container.place(size.width - close * 3.0 - Pt(9.0), Pt(3.0), plane);
         }
 
-        let stale = (this.editor.layout_width() - want).abs() > 1.0;
+        let stale = (this.editor.layout_width() - want).abs() > Pt(0.5);
         container
-            .paint_below(move |_arena, canvas, _rect| {
-                this.paint_card(canvas, Rect::from_size(size))
+            .paint_below(move |_arena, canvas, grid, _rect| {
+                this.paint_card(canvas, grid, Rect::from_size(size))
             })
             .wrap(move |inner| RewrapOnPaint { stale, want, inner })
     }
@@ -797,7 +819,7 @@ impl<'a, Inner: Widget<'a, EditorCommand>> Widget<'a, CommentCommand> for ReadOn
 
 struct RewrapOnPaint<Inner> {
     stale: bool,
-    want: f32,
+    want: Pt,
     inner: Inner,
 }
 

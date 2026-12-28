@@ -51,7 +51,7 @@ pub(crate) fn drain_announced<C: 'static>(batch: imba::effect::Batch<C>) -> Opti
 }
 
 impl TestPane {
-    fn new(mut document: Document, width: f32) -> Self {
+    fn new(mut document: Document, width: gfx::Pt) -> Self {
         let ui = ::editor::test_document::test_ui();
         let mut store = Store::new();
         let editor = document.add_editor(
@@ -86,7 +86,7 @@ impl TestPane {
         editor::markup::InlayKey::in_markup(self.inlay_markup, key)
     }
 
-    fn resize(&mut self, width: f32, anchor: u32) -> imba::effect::Batch<EditorCommand> {
+    fn resize(&mut self, width: gfx::Pt, anchor: u32) -> imba::effect::Batch<EditorCommand> {
         let ui = ::editor::test_document::test_ui();
         let entity = self.view;
         let mut document =
@@ -243,8 +243,8 @@ fn layout_ranges(pane: &TestPane) -> Vec<String> {
 
 #[derive(Clone)]
 struct TestInlay {
-    width: f32,
-    height: f32,
+    width: gfx::Pt,
+    height: gfx::Pt,
 }
 
 #[derive(Clone, Debug)]
@@ -270,11 +270,11 @@ impl View for TestInlay {
     ) {
         match command {
             TestInlayCommand::Grow => {
-                self.width += 180.0;
-                self.height += 10.0;
+                self.width += gfx::Pt(90.0);
+                self.height += gfx::Pt(5.0);
             }
             TestInlayCommand::GrowWide => {
-                self.width += 520.0;
+                self.width += gfx::Pt(260.0);
             }
         }
     }
@@ -336,7 +336,7 @@ impl View for FocusProbe {
             use imba::event::{Event, EventResult};
             use imba::thunk_ext::ThunkExt;
 
-            imba::leaf::leaf(40.0, 20.0).event(|_, event, _| match event {
+            imba::leaf::leaf(gfx::Pt(20.0), gfx::Pt(10.0)).event(|_, event, _| match event {
                 Event::Paint { focused: false, .. } => EventResult::command(ProbeCommand::Poke),
                 _ => EventResult::Ignored,
             })

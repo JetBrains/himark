@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Color;
+use gfx::{Color, Pt};
 use imba::theme::{Key, Rgba, TypeRole};
 use serde::Deserialize;
 
@@ -19,7 +19,7 @@ pub struct FilesChrome {
     /// The hairline under a bare field (the inline rename).
     pub field_rule: Rgba,
     /// The air between the tabs' rule and the tree's first row.
-    pub tree_top: f32,
+    pub tree_top: Pt,
     /// The current row's name: the row size in the title weight.
     pub current: TypeRole,
 }
@@ -29,12 +29,12 @@ impl Default for FilesChrome {
     fn default() -> Self {
         Self {
             field_rule: Rgba(Color::new(0xff2a2a2f)),
-            tree_top: 16.0,
+            tree_top: Pt(8.0),
             current: TypeRole {
-                size: 30.0,
+                size: Pt(15.0),
                 weight: 640.0,
                 width: 100.0,
-                tracking: 0.0,
+                tracking: Pt::ZERO,
                 line_height: 1.0,
             },
         }

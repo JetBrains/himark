@@ -15,6 +15,7 @@
 mod geometry;
 mod painter;
 mod text;
+mod units;
 
 pub mod font;
 pub mod image;
@@ -30,6 +31,7 @@ pub use painter::{Painter, Sampling};
 pub use path::{Path, PathBuilder};
 pub use text::{face, face_count, register_face, FaceEntry, FaceId, GlyphRun, TextBlob};
 pub use transform::Transform;
+pub use units::{Density, Grid, Length, Pt, Px};
 
 /// THE canvas the widget tree paints into — any backend, behind the
 /// trait. The lifetime is the point: a bare `dyn Painter` alias

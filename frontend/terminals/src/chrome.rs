@@ -1,7 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-use gfx::Color;
+use gfx::{Color, Pt};
 use imba::theme::{Key, Rgba};
 use serde::Deserialize;
 
@@ -13,7 +13,7 @@ impl TerminalChrome {
 #[serde(default)]
 pub struct TerminalChrome {
     pub font_families: Vec<String>,
-    pub font_size: f32,
+    pub font_size: Pt,
 
     pub background: Rgba,
 
@@ -22,7 +22,7 @@ pub struct TerminalChrome {
 
     pub selection: Rgba,
 
-    pub pad: f32,
+    pub pad: Pt,
 
     pub palette: Vec<Rgba>,
 }
@@ -37,12 +37,12 @@ impl Default for TerminalChrome {
                 "Consolas".to_owned(),
                 "monospace".to_owned(),
             ],
-            font_size: 26.0,
+            font_size: Pt(13.0),
             background: Rgba(Color::new(0xff0d0d0f)),
             foreground: Rgba(Color::new(0xffd8d8db)),
             cursor: Rgba(Color::new(0xff5ca9ff)),
             selection: Rgba(Color::new(0xff2e4668)),
-            pad: 16.0,
+            pad: Pt(8.0),
             palette: vec![
                 Rgba(Color::new(0xff10131d)),
                 Rgba(Color::new(0xffff7a6e)),

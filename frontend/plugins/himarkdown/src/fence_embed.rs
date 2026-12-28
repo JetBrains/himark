@@ -33,7 +33,7 @@ struct FenceRef {
     lines: Option<(u32, u32)>,
 }
 
-const EMBED_WIDTH: f32 = 720.0;
+const EMBED_WIDTH: gfx::Pt = gfx::Pt(360.0);
 
 /// A second word with this scheme names a script
 /// (docs/scripting-api.md), not a file: such a fence embeds nothing.
@@ -75,7 +75,7 @@ impl View for EmbedPending {
         _store: &'a Store,
         _ui: &'a UiCtx,
     ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-        imba::layout::fixed(imba::leaf::leaf(0.0, 0.0))
+        imba::layout::fixed(imba::leaf::leaf(gfx::Pt::ZERO, gfx::Pt::ZERO))
     }
 }
 
@@ -84,7 +84,7 @@ impl View for EmbedPending {
 #[doc(hidden)]
 pub struct EmbedView {
     view: EditorIdView,
-    height: f32,
+    height: gfx::Pt,
 
     fragments: Option<editor::document::FragmentSetId>,
 }
@@ -98,7 +98,7 @@ impl EmbedView {
         self.view.document()
     }
 
-    pub fn height(&self) -> f32 {
+    pub fn height(&self) -> gfx::Pt {
         self.height
     }
 
@@ -154,7 +154,7 @@ impl View for EmbedView {
 }
 
 impl EmbedView {
-    fn live_height(&self, store: &Store) -> Option<f32> {
+    fn live_height(&self, store: &Store) -> Option<gfx::Pt> {
         let document =
             OpenDocuments::document_ref(store, self.view.documents(), self.view.document())?;
         document
@@ -594,16 +594,16 @@ impl<'a> imba::layout::Layout<'a, editor::editor_view::EditorCommand> for EmbedF
         constraints: Constraints,
     ) -> imba::ThunkBox<'a, editor::editor_view::EditorCommand> {
         let EmbedFrame { embed, store, ui } = self;
-        let height = embed.live_height(store).unwrap_or(embed.height).max(1.0);
+        let height = embed.live_height(store).unwrap_or(embed.height).max(gfx::Pt(0.5));
         let width = match constraints.max.width.is_finite() {
             true => constraints.max.width,
             false => constraints.min.width,
         }
-        .max(60.0);
+        .max(gfx::Pt(30.0));
         let mut pane = imba::container::container(arena, gfx::Size::new(width, height));
         pane.place(
-            0.0,
-            0.0,
+            gfx::Pt::ZERO,
+            gfx::Pt::ZERO,
             imba::layout::Layout::layout(embed.view.display(arena, store, ui), arena, constraints),
         );
         imba::ThunkBox::new(arena, pane)

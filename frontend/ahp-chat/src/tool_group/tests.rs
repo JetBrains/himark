@@ -45,7 +45,7 @@ fn live_call(id: &str, name: &str) -> ToolCallSpec {
 }
 
 fn group(store: &Store, ui: &UiCtx, specs: Vec<ToolCallSpec>) -> ToolGroup {
-    ToolGroup::new(store, ui, specs, 600.0).0
+    ToolGroup::new(store, ui, specs, Pt(600.0)).0
 }
 
 fn drive(group: &mut ToolGroup, store: &mut Store, ui: &UiCtx, key: ToolRowKey) {
@@ -277,13 +277,13 @@ fn opening_unrolls_from_the_group_row() {
     let ui = test_ui();
     let mut group = group(&store, &ui, vec![call("one", "Bash"), call("two", "Grep")]);
     let closed = group.rows.total_height();
-    assert!(closed > 0.0, "the closed run stands one row tall");
+    assert!(closed > Pt(0.0), "the closed run stands one row tall");
 
     click(&mut group, &mut store, &ui, 0);
     let opening = group.rows.total_height();
     assert_eq!(group.oracle().len(), 3, "all three rows are in the list");
     assert!(
-        (opening - closed).abs() < 1.0,
+        (opening - closed).abs() < Pt(1.0),
         "the entering block takes the old row's space and unrolls from          there — no flash, no jump: {closed} → {opening}"
     );
 

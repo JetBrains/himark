@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use gfx::Painter as _;
+use gfx::{Painter as _, Px};
 use gfx_gpui::gpui::{size, DevicePixels, Scene};
 use gfx_gpui::{ScenePainter, SceneText};
 use gpui_apple::metal_renderer::MetalRenderer;
@@ -23,19 +23,21 @@ fn paint_of(color: gfx::Color) -> gfx::Paint {
     paint
 }
 
+fn xywh(x: f32, y: f32, width: f32, height: f32) -> gfx::Rect<gfx::Px> {
+    gfx::Rect::from_xywh(Px(x), Px(y), Px(width), Px(height))
+}
+
+fn surface() -> gfx::Rect<gfx::Px> {
+    xywh(0.0, 0.0, WIDTH as f32, HEIGHT as f32)
+}
+
 fn render(paint: impl FnOnce(&ScenePainter<'_>)) -> image::RgbaImage {
     let mut renderer = MetalRenderer::new_headless(Default::default()).expect("a Metal device");
     let text = SceneText::new(Arc::new(AppleTextSystem::new()));
     let atlas = renderer.sprite_atlas().clone();
     let mut scene = Scene::default();
     {
-        let painter = ScenePainter::new(
-            &mut scene,
-            &*atlas,
-            &text,
-            gfx::Size::new(WIDTH as f32, HEIGHT as f32),
-            2.0,
-        );
+        let painter = ScenePainter::new(&mut scene, &*atlas, &text, surface().size(), 2.0);
         paint(&painter);
     }
     scene.finish();
@@ -52,10 +54,14 @@ fn render(paint: impl FnOnce(&ScenePainter<'_>)) -> image::RgbaImage {
 }
 
 /// Pixels that are mostly red, green or blue inside `rect`.
-fn count(frame: &image::RgbaImage, rect: gfx::Rect, hit: impl Fn([u8; 4]) -> bool) -> usize {
+fn count(
+    frame: &image::RgbaImage,
+    rect: gfx::Rect<gfx::Px>,
+    hit: impl Fn([u8; 4]) -> bool,
+) -> usize {
     let mut found = 0;
-    for y in rect.top as u32..rect.bottom as u32 {
-        for x in rect.left as u32..rect.right as u32 {
+    for y in rect.top.0 as u32..rect.bottom.0 as u32 {
+        for x in rect.left.0 as u32..rect.right.0 as u32 {
             if hit(frame.get_pixel(x, y).0) {
                 found += 1;
             }
@@ -71,18 +77,18 @@ fn quads_clips_and_text_land_where_painted() {
 
         // A red square under a translation.
         canvas.save();
-        canvas.translate(20.0, 20.0);
+        canvas.translate(Px(20.0), Px(20.0));
         canvas.draw_rect(
-            gfx::Rect::from_xywh(0.0, 0.0, 60.0, 60.0),
+            xywh(0.0, 0.0, 60.0, 60.0),
             &paint_of(gfx::Color::from_rgb(255, 0, 0)),
         );
         canvas.restore();
 
         // A blue square clipped to its left half.
         canvas.save();
-        canvas.clip_rect(gfx::Rect::from_xywh(100.0, 20.0, 30.0, 60.0), false);
+        canvas.clip_rect(xywh(100.0, 20.0, 30.0, 60.0), false);
         canvas.draw_rect(
-            gfx::Rect::from_xywh(100.0, 20.0, 60.0, 60.0),
+            xywh(100.0, 20.0, 60.0, 60.0),
             &paint_of(gfx::Color::from_rgb(0, 0, 255)),
         );
         canvas.restore();
@@ -90,10 +96,10 @@ fn quads_clips_and_text_land_where_painted() {
         // Black text on a baseline.
         let typeface = gfx::font::match_family_style("Menlo", gfx::FontStyle::normal())
             .expect("Menlo ships with macOS");
-        let font = gfx::Font::new(typeface, 40.0);
+        let font = gfx::Font::new(typeface, Px(40.0));
         canvas.draw_str(
             "himark",
-            gfx::Point::new(20.0, 160.0),
+            gfx::Point::new(Px(20.0), Px(160.0)),
             &font,
             &paint_of(gfx::Color::from_rgb(0, 0, 0)),
         );
@@ -104,27 +110,11 @@ fn quads_clips_and_text_land_where_painted() {
     let dark = |p: [u8; 4]| p[0] < 80 && p[1] < 80 && p[2] < 80;
 
     // The translated square, whole and nowhere else.
-    assert_eq!(
-        count(&frame, gfx::Rect::from_xywh(20.0, 20.0, 60.0, 60.0), red),
-        60 * 60
-    );
-    assert_eq!(
-        count(&frame, gfx::Rect::from_wh(WIDTH as f32, HEIGHT as f32), red),
-        60 * 60
-    );
+    assert_eq!(count(&frame, xywh(20.0, 20.0, 60.0, 60.0), red), 60 * 60);
+    assert_eq!(count(&frame, surface(), red), 60 * 60);
     // The clip kept the left half only.
-    assert_eq!(
-        count(
-            &frame,
-            gfx::Rect::from_wh(WIDTH as f32, HEIGHT as f32),
-            blue
-        ),
-        30 * 60
-    );
+    assert_eq!(count(&frame, surface(), blue), 30 * 60);
     // Ink sits on the baseline band, and none below it.
-    assert!(count(&frame, gfx::Rect::from_xywh(20.0, 120.0, 200.0, 40.0), dark) > 300);
-    assert_eq!(
-        count(&frame, gfx::Rect::from_xywh(0.0, 172.0, 400.0, 28.0), dark),
-        0
-    );
+    assert!(count(&frame, xywh(20.0, 120.0, 200.0, 40.0), dark) > 300);
+    assert_eq!(count(&frame, xywh(0.0, 172.0, 400.0, 28.0), dark), 0);
 }

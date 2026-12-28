@@ -1,5 +1,6 @@
 #![allow(unused_imports)]
 #[allow(unused_imports)]
+use gfx::Pt;
 use workbench_shell::app::WorkbenchShell as _;
 #[allow(unused_imports)]
 use workbench_shell::app_ext::AppExt as _;
@@ -19,8 +20,18 @@ fn two_windows_edit_independently() {
     let first = app.add_window();
     let second = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window_sized(first, &surface.canvas(), Size::new(800.0, 600.0));
-    app.draw_window_sized(second, &surface.canvas(), Size::new(500.0, 400.0));
+    app.draw_window_sized(
+        first,
+        &surface.canvas(),
+        Size::new(Pt(400.0), Pt(300.0)),
+        gfx::Density(2.0),
+    );
+    app.draw_window_sized(
+        second,
+        &surface.canvas(),
+        Size::new(Pt(250.0), Pt(200.0)),
+        gfx::Density(2.0),
+    );
 
     let focused_text = |app: &Himark, window: ::workbench::window::WindowId| -> Option<String> {
         let store = &app.window_store(window);
@@ -38,13 +49,13 @@ fn two_windows_edit_independently() {
     assert!(app.dispatch_timed(
         first,
         Event::TextInput { text: "one" },
-        Size::new(800.0, 600.0),
+        Size::new(Pt(400.0), Pt(300.0)),
         0.0,
     ));
     assert!(app.dispatch_timed(
         second,
         Event::TextInput { text: "two" },
-        Size::new(500.0, 400.0),
+        Size::new(Pt(250.0), Pt(200.0)),
         0.0,
     ));
     assert_eq!(focused_text(&app, first).as_deref(), Some("one"));
@@ -53,8 +64,8 @@ fn two_windows_edit_independently() {
     let viewport = |app: &Himark, window: ::workbench::window::WindowId| {
         app.window_viewport(window).expect("the window entity")
     };
-    assert_eq!(viewport(&app, first).width, 800.0);
-    assert_eq!(viewport(&app, second).width, 500.0);
+    assert_eq!(viewport(&app, first).width, Pt(400.0));
+    assert_eq!(viewport(&app, second).width, Pt(250.0));
 
     assert!(app.perform_registered(second, "workbench.split-pane"));
     let panes = |app: &Himark, window: ::workbench::window::WindowId| {
@@ -79,21 +90,21 @@ fn closing_a_split_pane_collapses_to_the_sibling() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let start = app.pane_count();
 
     assert!(
         app.perform_registered(app.sole_window(), "workbench.split-pane"),
         "splitting the focused pane"
     );
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert_eq!(app.pane_count(), start + 1);
 
     assert!(
         app.perform_registered(app.sole_window(), "workbench.close-pane"),
         "closing the focused pane"
     );
-    let _ = app.draw_window(app.sole_window(), &surface.canvas());
+    let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     assert_eq!(
         app.pane_count(),
         start,
@@ -104,7 +115,7 @@ fn closing_a_split_pane_collapses_to_the_sibling() {
             app.perform_registered(app.sole_window(), "workbench.close-pane"),
             "closing down to one pane"
         );
-        let _ = app.draw_window(app.sole_window(), &surface.canvas());
+        let _ = app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     }
     let _ = app.perform_registered(app.sole_window(), "workbench.close-pane");
     assert_eq!(app.pane_count(), 1, "the last pane refuses to close");
@@ -178,7 +189,7 @@ fn navigation_back_and_forward_walk_pane_history() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let window = app.sole_window();
 
     let open = |app: &mut Himark, name: &str, text: &str| {
@@ -284,7 +295,7 @@ fn close_widget_walks_the_pane_history() {
     let mut app = workbench_shell::app::workbench_app(fonts);
     let _ = app.add_window();
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let window = app.sole_window();
     let open = |app: &mut Himark, name: &str, text: &str| {
         assert!(app.perform_batch(vec![workbench_shell::shell::opened(
@@ -380,7 +391,7 @@ fn scroll_stripes_follow_the_diff_through_the_app() {
         Arc::new(|| {}),
     );
     let mut surface = gfx_raster::raster_tuple((800, 600)).expect("surface");
-    app.draw_window(app.sole_window(), &surface.canvas());
+    app.draw_window(app.sole_window(), &surface.canvas(), gfx::Density(2.0));
     let settle = |app: &mut Himark| {
         for _ in 0..5 {
             runner.run();

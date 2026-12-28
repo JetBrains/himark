@@ -1,6 +1,7 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
+use gfx::Pt;
 use hikit::{panel::DynPanelView, panel::PanelView};
 
 use editor::editor_view::EditorCommand;
@@ -110,14 +111,14 @@ impl Panel {
         }
     }
 
-    pub fn scroll_y(&self) -> f32 {
+    pub fn scroll_y(&self) -> Pt {
         match self {
             Self::Editor(pane) => pane.scroll_y(),
-            Self::Plugin(_) => 0.0,
+            Self::Plugin(_) => Pt::ZERO,
         }
     }
 
-    pub fn set_scroll_y(&mut self, scroll_y: f32) {
+    pub fn set_scroll_y(&mut self, scroll_y: Pt) {
         match self {
             Self::Editor(pane) => pane.set_scroll_y(scroll_y),
             Self::Plugin(_) => {}
@@ -327,7 +328,9 @@ impl View for Panel {
                             view.documents(),
                             view.document(),
                         )
-                        .map(|document| (document.layout_width(view.editor()) - *width).abs() > 1.0)
+                        .map(|document| {
+                            (document.layout_width(view.editor()) - *width).abs() > Pt(0.5)
+                        })
                         .unwrap_or(false)
                     }
                     .then_some(*anchor),
@@ -793,12 +796,18 @@ impl View for WorkbenchNode {
                             .display(arena, store, ui)
                             .map_layout(|command| NodeCommand::Split(Box::new(command)))
                             .backdrop(
-                                move |_arena: &Arena, canvas: &gfx::Canvas<'_>, rect: gfx::Rect| {
+                                move |_arena: &Arena,
+                                      canvas: &gfx::Canvas<'_>,
+                                      grid: gfx::Grid,
+                                      rect: gfx::Rect| {
                                     let divider = split.divider_rect(rect.size());
                                     let mut paint = gfx::Paint::default();
                                     paint.set_anti_alias(true);
                                     paint.set_color(color);
-                                    canvas.draw_rect(divider.with_offset((-inset, 0.0)), &paint);
+                                    canvas.draw_rect(
+                                        grid.rect(divider.with_offset((-inset, Pt::ZERO))),
+                                        &paint,
+                                    );
                                 },
                             ),
                     )

@@ -95,7 +95,7 @@ pub enum MeasureCtx<'a> {
 impl MeasureCtx<'_> {
     pub fn measure<R>(
         &self,
-        width: f32,
+        width: gfx::Pt,
         f: impl FnOnce(crate::markup::InlayMeasure<'_>) -> R,
     ) -> R {
         match self {
@@ -295,6 +295,7 @@ pub(crate) async fn run_work(
 mod tests {
     use super::*;
     use crate::markup::InlayMode;
+    use gfx::Pt;
     use imba::effect::EffectHandler;
 
     fn theme() -> crate::theme::Theme {
@@ -330,7 +331,7 @@ mod tests {
             _store: &'a imba::store::Store,
             _ui: &'a imba::ui::UiCtx,
         ) -> impl imba::layout::Layout<'a, Self::Command> + imba::layout::LayoutValue + 'a {
-            imba::layout::fixed(imba::leaf::leaf(10.0, 10.0))
+            imba::layout::fixed(imba::leaf::leaf(Pt(10.0), Pt(10.0)))
         }
     }
 
@@ -576,7 +577,7 @@ mod tests {
         document: &crate::document::Document,
         editor: crate::editor::EditorId,
         byte: u32,
-    ) -> (usize, f32) {
+    ) -> (usize, Pt) {
         let ranges = document.element_byte_ranges(editor);
         let heights = document.element_heights(editor);
         let index = ranges
@@ -594,7 +595,7 @@ mod tests {
         let registry = registry(&pass);
         let mut document = document("alpha beta\ngamma @@ delta\ntail line\n");
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -613,9 +614,9 @@ mod tests {
                 &ui,
                 editor,
                 crate::editor_view::EditorCommand::Viewport {
-                    width: 400.0,
-                    top: 0.0,
-                    bottom: 300.0,
+                    width: Pt(400.0),
+                    top: Pt(0.0),
+                    bottom: Pt(300.0),
                     anchor: 0,
                 },
                 &mut imba::effect::Batch::new().effects(),
@@ -634,13 +635,18 @@ mod tests {
 
         let (_, after) = element_at(&document, editor, subject);
         assert!(
-            (after - before - 10.0).abs() < 0.5,
+            (after - before - Pt(10.0)).abs() < Pt(0.5),
             "the subject's element grew by the badge height: {before} -> {after}"
         );
         let live = document.element_heights(editor);
-        let reference =
-            crate::editor_view::EditorView::complete(document.clone(), 400.0, store, ui, &theme())
-                .element_heights();
+        let reference = crate::editor_view::EditorView::complete(
+            document.clone(),
+            Pt(400.0),
+            store,
+            ui,
+            &theme(),
+        )
+        .element_heights();
         assert_eq!(
             live, reference,
             "the landed layout equals a from-scratch layout over the enriched document"
@@ -660,7 +666,7 @@ mod tests {
         }
         let mut document = document(&source);
         let editor = document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],
@@ -678,9 +684,9 @@ mod tests {
                 &ui,
                 editor,
                 crate::editor_view::EditorCommand::Viewport {
-                    width: 400.0,
-                    top: 0.0,
-                    bottom: 300.0,
+                    width: Pt(400.0),
+                    top: Pt(0.0),
+                    bottom: Pt(300.0),
                     anchor: 0,
                 },
                 &mut imba::effect::Batch::new().effects(),
@@ -699,13 +705,18 @@ mod tests {
 
         let (_, after) = element_at(&document, editor, deep);
         assert!(
-            (after - before - 10.0).abs() < 0.5,
+            (after - before - Pt(10.0)).abs() < Pt(0.5),
             "the drained repairs laid the deep badge in: {before} -> {after}"
         );
         let live = document.element_heights(editor);
-        let reference =
-            crate::editor_view::EditorView::complete(document.clone(), 400.0, store, ui, &theme())
-                .element_heights();
+        let reference = crate::editor_view::EditorView::complete(
+            document.clone(),
+            Pt(400.0),
+            store,
+            ui,
+            &theme(),
+        )
+        .element_heights();
         assert_eq!(
             live, reference,
             "the repaired layout equals the from-scratch reference"
@@ -779,7 +790,7 @@ mod tests {
         let store = &imba::store::Store::new();
         let ui = crate::test_document::test_ui();
         document.add_editor(
-            400.0,
+            Pt(400.0),
             None,
             crate::document::EditorBuild::Complete,
             &[],

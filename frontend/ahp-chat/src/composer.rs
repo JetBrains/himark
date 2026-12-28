@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use editor::{editor_view::EditorCommand, editor_view::EditorView, env};
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use imba::{
     anim::{Animation, AnimationClock, Easing, Motion},
     arena::Arena,
@@ -33,7 +33,7 @@ pub enum ComposerCommand {
 
     Tick(AnimationClock),
 
-    Rewrap(f32),
+    Rewrap(Pt),
 }
 
 impl std::fmt::Display for ComposerCommand {
@@ -91,7 +91,7 @@ fn fresh_input(store: &imba::store::Store, ui: &imba::ui::UiCtx) -> ScrollView<E
             &[],
         );
     let theme = editor::theme::embedded();
-    let mut view = EditorView::of_document(document, 600.0, store, ui, &theme);
+    let mut view = EditorView::of_document(document, Pt(300.0), store, ui, &theme);
     // The LIVE mark at the input's start is the editor's own caret
     // in the input dress (the Find query's), not a painted bar.
     view.document
@@ -138,7 +138,7 @@ impl Composer {
         document_text(&self.input.content().document)
     }
 
-    pub(crate) fn content_height(&self) -> f32 {
+    pub(crate) fn content_height(&self) -> Pt {
         self.input.content().content_height()
     }
 
@@ -203,14 +203,14 @@ impl Composer {
     }
 
     /// One line of the prompt register — the input's line box.
-    fn prompt_line(store: &Store) -> f32 {
+    fn prompt_line(store: &Store) -> Pt {
         let prompt = env::Themes::of(store)
             .part(::editor::theme::TypeChrome::KEY)
             .prompt;
         (prompt.size * prompt.line_height).round()
     }
 
-    fn editor_height(&self, store: &Store, chrome: &ChatChrome, panel_height: f32) -> f32 {
+    fn editor_height(&self, store: &Store, chrome: &ChatChrome, panel_height: Pt) -> Pt {
         let line = Self::prompt_line(store);
         let rest = line * chrome.input_lines.max(1.0);
         if self.blurred {
@@ -225,8 +225,8 @@ impl Composer {
 
     /// The footer's furniture around the input: the air above it, and
     /// the rule's gap and hairline under it.
-    fn chrome_height(chrome: &ChatChrome) -> f32 {
-        chrome.footer_top + chrome.input_rule_gap + 1.0
+    fn chrome_height(chrome: &ChatChrome) -> Pt {
+        chrome.footer_top + chrome.input_rule_gap + Pt(0.5)
     }
 
     pub(crate) fn set_blurred(&mut self, blurred: bool) {
@@ -237,7 +237,7 @@ impl Composer {
         self.blurred
     }
 
-    pub(crate) fn band_height(&self, store: &Store, chrome: &ChatChrome, panel_height: f32) -> f32 {
+    pub(crate) fn band_height(&self, store: &Store, chrome: &ChatChrome, panel_height: Pt) -> Pt {
         self.editor_height(store, chrome, panel_height) + Self::chrome_height(chrome)
     }
 
@@ -246,8 +246,8 @@ impl Composer {
         arena: &'a Arena,
         store: &'a Store,
         ui: &'a UiCtx,
-        width: f32,
-        panel_height: f32,
+        width: Pt,
+        panel_height: Pt,
         props: ComposerProps,
     ) -> impl imba::Thunk<'a, ComposerCommand> + 'a {
         let theme = env::Themes::of(store);
@@ -261,7 +261,7 @@ impl Composer {
         // text at the column's edge (its LIVE caret marks the start),
         // and a strong rule under it — no box, no fill.
         let editor_x = grid.edge;
-        let editor_w = grid.column.max(120.0);
+        let editor_w = grid.column.max(Pt(60.0));
         let mut band = container(arena, Size::new(width, band_h));
         let focused = props.focused;
 
@@ -283,7 +283,7 @@ impl Composer {
             use imba::layout::Layout as _;
             if chrome.voice_gutter {
                 band.place_boxed(
-                    0.0,
+                    Pt(0.0),
                     chrome.footer_top,
                     crate::cell::voice::<ComposerCommand>(
                         arena,
@@ -309,7 +309,7 @@ impl Composer {
         }
 
         let rewrap =
-            ((self.input.content().layout_width() - editor_w).abs() > 1.0).then_some(editor_w);
+            ((self.input.content().layout_width() - editor_w).abs() > Pt(0.5)).then_some(editor_w);
 
         let animating = self.band.running();
         band.wrap_realized(move |inner| ComposerWidget {
@@ -341,7 +341,7 @@ impl Composer {
 
 pub(crate) struct ComposerWidget<'a> {
     inner: imba::container::RealizedContainer<'a, ComposerCommand>,
-    rewrap: Option<f32>,
+    rewrap: Option<Pt>,
     animating: bool,
 }
 
@@ -431,7 +431,7 @@ pub(crate) struct BandProps<'a> {
     /// The height the composer's growth caps against — the
     /// window's where there is one, a nominal where the host asks
     /// loose.
-    pub(crate) nominal_height: f32,
+    pub(crate) nominal_height: Pt,
 }
 
 impl ComposerBand {
@@ -448,8 +448,8 @@ impl ComposerBand {
         &self,
         store: &imba::store::Store,
         stack: &crate::stack::WidgetStack,
-        nominal_height: f32,
-    ) -> (f32, f32, f32) {
+        nominal_height: Pt,
+    ) -> (Pt, Pt, Pt) {
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
         (
@@ -460,7 +460,7 @@ impl ComposerBand {
     }
 
     /// The options row under the input, with the footer's air below.
-    pub(crate) fn options_height(chrome: &ChatChrome) -> f32 {
+    pub(crate) fn options_height(chrome: &ChatChrome) -> Pt {
         chrome.options_top + chrome.options_line + chrome.footer_bottom
     }
 
@@ -512,13 +512,16 @@ impl<'a> ComposerBandLayout<'a> {
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
         let ink = theme.part(::editor::theme::InkChrome::KEY);
-        let size = Size::new(constraints.max.width.max(1.0), band_h + stack_h + toolbar_h);
+        let size = Size::new(
+            constraints.max.width.max(Pt(0.5)),
+            band_h + stack_h + toolbar_h,
+        );
         let grid = crate::cell::Grid::of(store, size.width, false);
         let mut panel = imba::container::container(arena, size);
         let composer_empty = this.composer.is_empty();
 
         panel.place(
-            0.0,
+            Pt(0.0),
             stack_h,
             this.composer
                 .layout(
@@ -534,10 +537,10 @@ impl<'a> ComposerBandLayout<'a> {
                 .map(ChatPanelCommand::Composer),
         );
 
-        if stack_h > 0.0 {
+        if stack_h > Pt(0.0) {
             panel.place(
-                0.0,
-                0.0,
+                Pt(0.0),
+                Pt(0.0),
                 props
                     .stack
                     .layout(arena, store, ui, &chrome, size.width)
@@ -547,10 +550,10 @@ impl<'a> ComposerBandLayout<'a> {
 
         // The footer's hairline: the transcript ends here.
         panel.place_boxed(
-            0.0,
-            0.0,
+            Pt(0.0),
+            Pt(0.0),
             hikit::ui::rule_h::<ChatPanelCommand>(ink.rule.0, size.width)
-                .layout(arena, Constraints::tight(Size::new(size.width, 1.0))),
+                .layout(arena, Constraints::tight(Size::new(size.width, Pt(0.5)))),
         );
 
         // The OPTIONS row: the session's combos as bare words
@@ -564,7 +567,7 @@ impl<'a> ComposerBandLayout<'a> {
         let on_baseline = |style: &hikit::ui::TextStyle, label: String| {
             let ascent = -style.font.metrics().1.ascent;
             hikit::ui::text(style, label).pad_insets(imba::layout::Insets {
-                top: (baseline - ascent).max(0.0),
+                top: (baseline - ascent).max(Pt(0.0)),
                 ..Default::default()
             })
         };
@@ -586,7 +589,7 @@ impl<'a> ComposerBandLayout<'a> {
         let key_style = hikit::ui::TextStyle {
             font: hikit::fonts::mono_font(ui, chrome.send_key_size),
             color: ink.ink_3.0,
-            tracking: 0.0,
+            tracking: Pt(0.0),
             shaper: imba::layout::TextShaper::of(ui),
         };
         let label = match (stop, busy) {
@@ -622,7 +625,7 @@ impl<'a> ComposerBandLayout<'a> {
             grid.edge,
             row_y,
             row_h,
-            (send_x - chrome.options_gap).max(0.0),
+            (send_x - chrome.options_gap).max(Pt(0.0)),
         );
         panel.place_boxed(send_x, row_y, send);
 

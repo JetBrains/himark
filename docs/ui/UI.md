@@ -990,6 +990,42 @@ coalesced frame. Nothing on the loop ever waits for the GPU.
 
 ## API
 
+### Points and pixels
+
+Layout knows no density. Views, layouts, constraints, thunk and widget
+sizes, events, viewports, overlay anchors, reveal rects and all view
+state are in **points** (`gfx::Pt`; bare `Rect`, `Size`, `Point`,
+`Font` mean points). One point is one pixel on a plain screen and two
+on a retina one. Moving a window to another monitor changes nothing
+but the next paint.
+
+The canvas takes **pixels** only (`gfx::Px`, `Rect<Px>`, `Point<Px>`)
+and neither scales nor snaps. Only a paint handler converts, with the
+`gfx::Grid` it is handed: `Event::Paint { canvas, grid, focused }`,
+and every paint closure is `|arena, canvas, grid, rect|`. The grid is
+the monitor's density and the handler's own origin in window points,
+so an edge converted through it lands on the pixel line its
+window-absolute position rounds to, and two neighbours agree on the
+line they share:
+
+- `grid.rect(rect)`, `grid.point(p)`, `grid.x(x)`, `grid.y(y)` — edges
+  and positions. Convert edges, never a size on its own. A rect that
+  is not empty keeps at least one pixel each way.
+- `grid.length(len)` — a radius or a stroke width: the nearest whole
+  pixel, never zero for a length that is not zero.
+- `grid.translated(dx, dy)` — the grid of a child at (`dx`, `dy`),
+  passed with `canvas.translate(grid.x(dx), grid.y(dy))` when a
+  widget re-issues `Event::Paint`.
+
+Text is shaped in points and drawn from its snapped pixel origin
+(`ParleyLine::paint(canvas, grid, origin)`). An image pixel and an SVG
+user unit are one point each, as a CSS pixel is on the web.
+
+Shells convert at their boundary: gpui's logical pixels and UIKit's
+points are points already; a shell that receives device pixels divides
+by the scale. The shell builds the root `Event::Paint` with the
+window's density and a zero origin.
+
 ### Paint: layout reports back
 
 Constraints flow down at layout; paint is the return path. The paint pass

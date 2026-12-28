@@ -105,7 +105,7 @@ pub struct ClickCounter {
 }
 
 impl ClickCounter {
-    const SLACK: f32 = 6.0;
+    const SLACK: f32 = 3.0;
 
     pub fn count(&mut self, x: f32, y: f32) -> u8 {
         let now = std::time::Instant::now();
@@ -319,7 +319,7 @@ pub trait HimarkEngineExt {
         replacement: HimarkRange,
     ) -> bool;
 
-    /// The standing toolbar height, in physical pixels — the shell
+    /// The standing toolbar height, in points — the shell
     /// sizes its title-bar accessory from it.
     fn toolbar_height(&self) -> f32;
 
@@ -511,18 +511,20 @@ impl HimarkEngineExt for Himark {
         .is_some()
     }
 
-    /// The standing toolbar height, in physical pixels — the shell
+    /// The standing toolbar height, in points — the shell
     /// sizes its title-bar accessory from it.
     fn toolbar_height(&self) -> f32 {
         ::editor::env::Themes::of(self.store())
             .part(::hikit::chrome::ToolbarChrome::KEY)
             .height
+            .0
     }
 
     /// The host chrome inset the toolbar clears (the macOS traffic
     /// lights) — at boot and on fullscreen moves.
     fn set_chrome_clearance(&mut self, width: f32) {
-        self.ui_ctx().set(::hikit::chrome::ChromeClearance(width));
+        self.ui_ctx()
+            .set(::hikit::chrome::ChromeClearance(gfx::Pt(width)));
     }
 
     /// The shell's form, set once at boot (`HIMARK_FORM_*`): the
@@ -673,10 +675,10 @@ impl HimarkEngineExt for Himark {
                 .selection_rects(range.start, range.length)
                 .into_iter()
                 .map(|(x, y, width, height)| HimarkRect {
-                    x,
-                    y,
-                    width,
-                    height,
+                    x: x.0,
+                    y: y.0,
+                    width: width.0,
+                    height: height.0,
                 })
                 .collect()
         })
@@ -692,10 +694,10 @@ impl HimarkEngineExt for Himark {
             client.first_rect(range.start, range.length)
         })?
         .map(|(x, y, width, height)| HimarkRect {
-            x,
-            y,
-            width,
-            height,
+            x: x.0,
+            y: y.0,
+            width: width.0,
+            height: height.0,
         })
     }
 
@@ -705,7 +707,9 @@ impl HimarkEngineExt for Himark {
         x: f32,
         y: f32,
     ) -> Option<u32> {
-        self.with_ime_client(window, |client| client.char_index_at(x, y))?
+        self.with_ime_client(window, |client| {
+            client.char_index_at(gfx::Pt(x), gfx::Pt(y))
+        })?
     }
 
     fn substring(

@@ -2789,6 +2789,7 @@ name = "gfx"
 version = "0.1.0"
 dependencies = [
  "fontique",
+ "serde",
  "skrifa 0.46.2",
  "unicode-script",
 ]
@@ -4086,6 +4087,7 @@ dependencies = [
  "documents",
  "editor",
  "futures",
+ "gfx",
  "hiahp",
  "hikit",
  "himark",

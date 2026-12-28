@@ -5,7 +5,7 @@ use crate::tool_group::{
     ToolCallSpec, ToolGroup, ToolRowCommand, ToolRowKey, ToolRowsCommand, ToolUpdate,
 };
 use editor::{editor_view::EditorCommand, editor_view::EditorView, env};
-use gfx::{Rect, Size};
+use gfx::{Pt, Rect, Size};
 use hikit::tree_item::TreeItemCommand;
 use imba::{
     arena::Arena,
@@ -46,7 +46,7 @@ pub enum CellCommand {
 
     Rewrite(text::text::Text),
 
-    Rewrap(f32),
+    Rewrap(Pt),
 
     ResolveDiff(Result<crate::file_edit::BuiltFileEdit, String>),
 
@@ -114,10 +114,10 @@ enum CellBody {
     /// buffer meanwhile; `grown` says how the landing catches up.
     PendingText {
         markdown: String,
-        width: f32,
+        width: Pt,
         /// The band's height while the build runs: what the row was
         /// sized at, so the first paint does not collapse it.
-        estimate: f32,
+        estimate: Pt,
         /// Which build this cell waits for. A re-laid cell under the
         /// same key must not mount an older build's document.
         nonce: u64,
@@ -127,7 +127,7 @@ enum CellBody {
     PendingDiff {
         header: DiffHeader,
 
-        width: f32,
+        width: Pt,
     },
 
     /// A proper INLINE diff face over the edit — the editor crate's
@@ -187,18 +187,18 @@ pub struct Cell {
 #[derive(Clone, Copy)]
 pub(crate) struct Grid {
     /// Where the text column starts — the gutter's width.
-    pub edge: f32,
-    pub column: f32,
-    pub gap: f32,
+    pub edge: Pt,
+    pub column: Pt,
+    pub gap: Pt,
 }
 
 impl Grid {
-    pub(crate) fn of(store: &Store, width: f32, bare: bool) -> Self {
+    pub(crate) fn of(store: &Store, width: Pt, bare: bool) -> Self {
         if bare {
             return Self {
-                edge: 0.0,
-                column: width.max(1.0),
-                gap: 0.0,
+                edge: Pt(0.0),
+                column: width.max(Pt(0.5)),
+                gap: Pt(0.0),
             };
         }
         let theme = env::Themes::of(store);
@@ -208,7 +208,7 @@ impl Grid {
             .chat_text_edge;
         Self {
             edge,
-            column: (width - edge - chat.text_trailing).max(120.0),
+            column: (width - edge - chat.text_trailing).max(Pt(60.0)),
             gap: chat.row_gap,
         }
     }
@@ -284,9 +284,9 @@ impl Cell {
         ui: &UiCtx,
         kind: CellKind,
         markdown: &str,
-        content_width: f32,
+        content_width: Pt,
         fx: &mut Effects<'_, EditorCommand>,
-    ) -> (Self, f32) {
+    ) -> (Self, Pt) {
         Self::build_text(
             store,
             ui,
@@ -314,8 +314,8 @@ impl Cell {
         store: &Store,
         kind: CellKind,
         markdown: &str,
-        content_width: f32,
-    ) -> (Self, f32) {
+        content_width: Pt,
+    ) -> (Self, Pt) {
         let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
         let grid = Grid::of(store, content_width, false);
         let lines = markdown.lines().count().clamp(1, 40) as f32;
@@ -349,9 +349,9 @@ impl Cell {
         ui: &UiCtx,
         kind: CellKind,
         text: text::text::Text,
-        content_width: f32,
+        content_width: Pt,
         fx: &mut Effects<'_, EditorCommand>,
-    ) -> (Self, f32) {
+    ) -> (Self, Pt) {
         Self::build_text_in(store, ui, kind, text, content_width, false, fx)
     }
 
@@ -362,9 +362,9 @@ impl Cell {
         ui: &UiCtx,
         kind: CellKind,
         text: text::text::Text,
-        content_width: f32,
+        content_width: Pt,
         fx: &mut Effects<'_, EditorCommand>,
-    ) -> (Self, f32) {
+    ) -> (Self, Pt) {
         Self::build_text_in(store, ui, kind, text, content_width, true, fx)
     }
 
@@ -373,10 +373,10 @@ impl Cell {
         ui: &UiCtx,
         kind: CellKind,
         text: text::text::Text,
-        content_width: f32,
+        content_width: Pt,
         bare: bool,
         fx: &mut Effects<'_, EditorCommand>,
-    ) -> (Self, f32) {
+    ) -> (Self, Pt) {
         note_mount();
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
@@ -404,7 +404,7 @@ impl Cell {
                     editor,
                     reports_geometry: false,
                     location: None,
-                    gutter_width: 0.0,
+                    gutter_width: Pt(0.0),
                     base: None,
                 }),
                 bare,
@@ -413,11 +413,7 @@ impl Cell {
         )
     }
 
-    pub(crate) fn pending_diff(
-        store: &Store,
-        header: DiffHeader,
-        content_width: f32,
-    ) -> (Self, f32) {
+    pub(crate) fn pending_diff(store: &Store, header: DiffHeader, content_width: Pt) -> (Self, Pt) {
         let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
         let height = Self::header_band(&chrome) + Grid::of(store, content_width, false).gap;
         (
@@ -437,8 +433,8 @@ impl Cell {
         store: &Store,
         ui: &UiCtx,
         specs: Vec<ToolCallSpec>,
-        content_width: f32,
-    ) -> (Self, f32) {
+        content_width: Pt,
+    ) -> (Self, Pt) {
         let grid = Grid::of(store, content_width, false);
         let (group, rows_height) = ToolGroup::new(store, ui, specs, Self::tools_width(store, grid));
         (
@@ -452,7 +448,7 @@ impl Cell {
     }
 
     /// A turn's own quiet line: born laid, nothing to build.
-    pub(crate) fn line(store: &Store, role: LineRole, text: &str) -> (Self, f32) {
+    pub(crate) fn line(store: &Store, role: LineRole, text: &str) -> (Self, Pt) {
         let cell = Self {
             kind: CellKind::Notice,
             body: CellBody::Line {
@@ -468,23 +464,23 @@ impl Cell {
     /// The tool rows hang their chevrons into the gutter: the rows
     /// start a chevron's hang plus the tree's text inset before the
     /// text column, so a call's name lands ON the column's edge.
-    fn tools_lead(store: &Store, grid: Grid) -> f32 {
+    fn tools_lead(store: &Store, grid: Grid) -> Pt {
         let theme = env::Themes::of(store);
         let hang = theme.part(::hikit::chrome::ChatChrome::KEY).chevron_hang;
         let text_x = theme.part(::hikit::chrome::TreeChrome::KEY).text_x;
-        (grid.edge - hang - text_x).max(0.0)
+        (grid.edge - hang - text_x).max(Pt(0.0))
     }
 
-    fn tools_width(store: &Store, grid: Grid) -> f32 {
+    fn tools_width(store: &Store, grid: Grid) -> Pt {
         grid.edge + grid.column - Self::tools_lead(store, grid)
     }
 
     /// The diff header: one quiet row.
-    fn header_band(chrome: &ChatChrome) -> f32 {
+    fn header_band(chrome: &ChatChrome) -> Pt {
         chrome.tool_row_height
     }
 
-    fn line_height(chrome: &ChatChrome) -> f32 {
+    fn line_height(chrome: &ChatChrome) -> Pt {
         chrome.usage_line
     }
 
@@ -493,10 +489,10 @@ impl Cell {
     /// land through the COMMAND road (the editor-repair law): a
     /// landing that changed content re-splices its lists with this,
     /// and the list's paint report stays a belt, not the mechanism.
-    pub(crate) fn measured_height(&self, store: &Store) -> f32 {
+    pub(crate) fn measured_height(&self, store: &Store) -> Pt {
         let chrome = env::Themes::of(store).part(::hikit::chrome::ChatChrome::KEY);
         // The gap is width-free: only the column depends on the width.
-        let gap = Grid::of(store, 1000.0, self.bare).gap;
+        let gap = Grid::of(store, Pt(500.0), self.bare).gap;
         let content = match &self.body {
             CellBody::Tools(group) => group.rows_height(),
             CellBody::Line { .. } => Self::line_height(&chrome),
@@ -578,7 +574,7 @@ impl Cell {
             editor,
             reports_geometry: false,
             location: None,
-            gutter_width: 0.0,
+            gutter_width: Pt(0.0),
             base: None,
         });
         // The stream did not wait for the build: catch the cell up.
@@ -631,7 +627,7 @@ impl Cell {
                 let gutter = theme.part(::editor::theme::EditorGutterChrome::KEY).width;
                 // Diff bodies run edge-to-edge — the fold strips and
                 // washes bump the chat's edges exactly.
-                let editor_width = (width - gutter).max(120.0);
+                let editor_width = (width - gutter).max(Pt(60.0));
                 let mut throwaway = imba::effect::Batch::new();
                 let quiet = &mut throwaway.effects();
 
@@ -683,7 +679,7 @@ impl Cell {
                     editor: left_editor,
                     reports_geometry: false,
                     location: None,
-                    gutter_width: 0.0,
+                    gutter_width: Pt(0.0),
                     base: None,
                 };
                 let right = EditorView {
@@ -691,7 +687,7 @@ impl Cell {
                     editor: right_editor,
                     reports_geometry: false,
                     location: None,
-                    gutter_width: 0.0,
+                    gutter_width: Pt(0.0),
                     base: None,
                 };
                 let mut view = editor::unified_diff::UnifiedDiffView::new(
@@ -1012,7 +1008,7 @@ impl View for Cell {
     }
 }
 
-fn chrome_gutter(store: &Store) -> f32 {
+fn chrome_gutter(store: &Store) -> Pt {
     env::Themes::of(store)
         .part(::editor::theme::EditorGutterChrome::KEY)
         .width
@@ -1020,7 +1016,7 @@ fn chrome_gutter(store: &Store) -> f32 {
 
 struct CellWidget<Inner> {
     inner: Inner,
-    rewrap: Option<f32>,
+    rewrap: Option<Pt>,
 }
 
 impl<'a, Inner: Widget<'a, CellCommand>> Widget<'a, CellCommand> for CellWidget<Inner> {
@@ -1085,7 +1081,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
         let CardFrame { cell, store, ui } = self;
         let theme = env::Themes::of(store);
         let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let grid = Grid::of(store, width, cell.bare);
         let under = imba::layout::Insets {
             bottom: grid.gap,
@@ -1101,8 +1097,8 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
                     store,
                     ui,
                     Constraints {
-                        min: Size::new(rows_width, 0.0),
-                        max: Size::new(rows_width, f32::MAX),
+                        min: Size::new(rows_width, Pt(0.0)),
+                        max: Size::new(rows_width, Pt::MAX),
                     },
                 )
                 .map(CellCommand::ToolRows);
@@ -1142,12 +1138,12 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
         };
         let header_h = match header {
             Some(_) => Cell::header_band(&chrome),
-            None => 0.0,
+            None => Pt(0.0),
         };
         // A diff body runs edge to edge — its own line gutter is its
         // margin; prose keeps the text column.
         let (body_x, editor_target) = match &cell.body {
-            CellBody::Diff { .. } => (0.0, (width - chrome_gutter(store)).max(120.0)),
+            CellBody::Diff { .. } => (Pt::ZERO, (width - chrome_gutter(store)).max(Pt(60.0))),
             _ => (grid.edge, grid.column),
         };
         let editor = cell.editor_view();
@@ -1157,8 +1153,8 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
                     view.display(arena, store, ui),
                     arena,
                     Constraints {
-                        min: Size::new(editor_target, 0.0),
-                        max: Size::new(editor_target + chrome_gutter(store), f32::MAX),
+                        min: Size::new(editor_target, Pt(0.0)),
+                        max: Size::new(editor_target + chrome_gutter(store), Pt::MAX),
                     },
                 )
                 .map(CellCommand::Diff),
@@ -1177,7 +1173,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
                     .map(|thunk| thunk.size().height.max(chrome.min_cell_height))
             })
             .or(pending_height)
-            .unwrap_or(0.0);
+            .unwrap_or(Pt(0.0));
 
         let mut row = imba::layout::ZBox::new(arena)
             .child(imba::layout::spacer(width, header_h + body_height));
@@ -1188,7 +1184,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
                     arena,
                     Constraints {
                         min: Size::new(editor_target, body_height),
-                        max: Size::new(editor_target + editor.gutter_width, f32::MAX),
+                        max: Size::new(editor_target + editor.gutter_width, Pt::MAX),
                     },
                 )
                 .map(CellCommand::Editor)
@@ -1228,7 +1224,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
 
         let rewrap = match &cell.body {
             CellBody::Markdown(editor) => {
-                ((editor.layout_width() - editor_target).abs() > 1.0).then_some(editor_target)
+                ((editor.layout_width() - editor_target).abs() > Pt(0.5)).then_some(editor_target)
             }
             CellBody::Diff { view, .. } => {
                 let laid = view
@@ -1236,7 +1232,7 @@ impl<'a> imba::layout::Layout<'a, CellCommand> for CardFrame<'a> {
                     .right
                     .document
                     .layout_width(view.split.right.editor);
-                ((laid - editor_target).abs() > 1.0).then_some(editor_target)
+                ((laid - editor_target).abs() > Pt(0.5)).then_some(editor_target)
             }
             _ => None,
         };
@@ -1257,12 +1253,12 @@ pub(crate) fn voice<'a, Command: 'a>(
     ui: &UiCtx,
     chrome: &ChatChrome,
     grid: Grid,
-    line: f32,
+    line: Pt,
     label: &'static str,
 ) -> impl imba::layout::Layout<'a, Command> + imba::layout::LayoutValue + 'a {
     imba::layout::ZBox::new(arena)
         .child(imba::layout::spacer(
-            (grid.edge - chrome.gutter_pad).max(0.0),
+            (grid.edge - chrome.gutter_pad).max(Pt(0.0)),
             line,
         ))
         .child_aligned(
@@ -1280,7 +1276,7 @@ fn diff_header<'a>(
     ui: &UiCtx,
     header: &DiffHeader,
     pending: bool,
-    height: f32,
+    height: Pt,
 ) -> impl imba::layout::Layout<'a, CellCommand> + imba::layout::LayoutValue + 'a {
     use imba::layout::LayoutExt as _;
     let theme = env::Themes::of(store);
@@ -1308,7 +1304,7 @@ fn diff_header<'a>(
     }
     let uri = header.uri.clone();
     imba::layout::ZBox::new(arena)
-        .child(imba::layout::spacer(0.0, height))
+        .child(imba::layout::spacer(Pt(0.0), height))
         .child_aligned(imba::layout::Alignment::CenterStart, words)
         .on_event(move |_arena: &Arena, event: &Event<'_>, _size: Size| {
             match (event, uri.clone()) {

@@ -10,7 +10,7 @@
 use crate::diff_canvas::CanvasFile;
 use editor::env;
 use editor::{location::ResourceLocation, unified_diff::UnifiedDiffCommand};
-use gfx::{Paint, Rect, Size};
+use gfx::{Paint, Pt, Rect, Size};
 use imba::effect::Effects;
 use imba::event::{Event, EventResult};
 use imba::thunk_ext::ThunkExt;
@@ -40,13 +40,13 @@ pub enum HeaderAction {
 #[derive(Clone)]
 pub enum RowCommand {
     /// The placeholder painted un-armed: build me, at this width.
-    Arm(f32),
+    Arm(Pt),
 
     Header(HeaderAction),
 
     Diff(UnifiedDiffCommand),
 
-    Rewrap(f32),
+    Rewrap(Pt),
 }
 
 impl std::fmt::Display for RowCommand {
@@ -99,12 +99,12 @@ pub struct DiffRow {
     /// (plus the SetHeight/settle churn each resize drags in) is the
     /// resize storm. A rewrap only runs once the same target arrives
     /// twice — i.e. the width held still for a frame.
-    pub(crate) rewrap_ask: Option<f32>,
+    pub(crate) rewrap_ask: Option<Pt>,
 
     /// The width the standing build ran at — the reconcile relaunches
     /// a stale row at this width so the fresh build lands into the
     /// same geometry (the old view keeps showing until it does).
-    pub(crate) built_width: Option<f32>,
+    pub(crate) built_width: Option<Pt>,
 }
 
 pub(crate) fn trace_wrap() -> bool {
@@ -112,11 +112,11 @@ pub(crate) fn trace_wrap() -> bool {
 }
 
 /// The file band's height — the insets around the name's line box.
-pub(crate) fn header_band(theme: &editor::theme::Theme) -> f32 {
+pub(crate) fn header_band(theme: &editor::theme::Theme) -> Pt {
     crate::diff_header::file_band_height_of(&theme.part(::hikit::chrome::DiffChrome::KEY))
 }
 
-pub(crate) fn reserved_body(theme: &editor::theme::Theme, file: &CanvasFile) -> f32 {
+pub(crate) fn reserved_body(theme: &editor::theme::Theme, file: &CanvasFile) -> Pt {
     let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
     let line = chrome.title_size * 1.5;
     let known = file.added.is_some() || file.removed.is_some();
@@ -134,7 +134,7 @@ pub(crate) fn reserved_body(theme: &editor::theme::Theme, file: &CanvasFile) -> 
 /// band is the sticky row, and air inside it would pin with it. Every
 /// writer of a diff row's height adds it: the reserved estimate, the
 /// landing, the resize, and the painted row.
-pub(crate) fn body_air(theme: &editor::theme::Theme) -> f32 {
+pub(crate) fn body_air(theme: &editor::theme::Theme) -> Pt {
     theme.part(::hikit::chrome::DiffChrome::KEY).band_air
 }
 
@@ -293,7 +293,7 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
         use imba::layout::LayoutExt as _;
         let RowFrame { row, store, ui } = self;
         let theme = env::Themes::of(store);
-        let width = constraints.max.width.max(1.0);
+        let width = constraints.max.width.max(Pt(0.5));
         let gutter = theme.part(::editor::theme::EditorGutterChrome::KEY).width;
         let ground = theme.part(::editor::theme::InkChrome::KEY).ground.0;
 
@@ -358,13 +358,13 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
                     )
                 }
                 RowBody::Built { pane } => {
-                    let editor_target = (width - gutter).max(120.0);
+                    let editor_target = (width - gutter).max(Pt(60.0));
                     let body = imba::layout::Layout::layout(
                         pane.display(arena, store, ui),
                         arena,
                         Constraints {
-                            min: Size::new(editor_target, 0.0),
-                            max: Size::new(editor_target + gutter, f32::MAX),
+                            min: Size::new(editor_target, Pt(0.0)),
+                            max: Size::new(editor_target + gutter, Pt::MAX),
                         },
                     )
                     .map(RowCommand::Diff);
@@ -390,10 +390,10 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
                         let body_height = reserved_body(&theme, &diff.file);
                         let mut face =
                             imba::container::container(arena, Size::new(width, body_height));
-                        face.place_boxed(0.0, 0.0, imba::ThunkBox::new(arena, body));
+                        face.place_boxed(Pt(0.0), Pt(0.0), imba::ThunkBox::new(arena, body));
                         face.place_boxed(
-                            0.0,
-                            0.0,
+                            Pt(0.0),
+                            Pt(0.0),
                             skeleton_layout(arena, &theme, &diff.file, width, body_height),
                         );
                         return imba::ThunkBox::new(
@@ -417,7 +417,7 @@ impl<'a> imba::layout::Layout<'a, RowCommand> for RowFrame<'a> {
                                         .right
                                         .document
                                         .layout_width(view.split.right.editor);
-                                    let armed = (laid - editor_target).abs() > 1.0;
+                                    let armed = (laid - editor_target).abs() > Pt(0.5);
                                     if armed && trace_wrap() {
                                         eprintln!(
                                             "[wrap] arm {}: laid {laid} target {editor_target}",
@@ -460,8 +460,8 @@ pub(crate) fn skeleton_layout<'a>(
     arena: &'a Arena,
     theme: &editor::theme::Theme,
     file: &CanvasFile,
-    width: f32,
-    height: f32,
+    width: Pt,
+    height: Pt,
 ) -> imba::ThunkBox<'a, RowCommand> {
     let chrome = theme.part(::hikit::chrome::ChatChrome::KEY);
     let line = chrome.title_size * 1.5;
@@ -479,8 +479,8 @@ pub(crate) fn skeleton_layout<'a>(
         .part(::editor::theme::WindowChrome::KEY)
         .code_text_edge;
     let trailing = theme.part(::hikit::chrome::DiffChrome::KEY).band_pad_right;
-    let thunk =
-        imba::leaf::leaf::<RowCommand>(width, height).paint_instead(move |_arena, canvas, rect| {
+    let thunk = imba::leaf::leaf::<RowCommand>(width, height).paint_instead(
+        move |_arena, canvas, grid, rect| {
             let mut paint = Paint::default();
             paint.set_anti_alias(true);
             let bars = ((rect.height() / line).floor() as usize).max(1);
@@ -494,9 +494,11 @@ pub(crate) fn skeleton_layout<'a>(
                     false => removed_color,
                 });
                 let bar_rect = Rect::from_xywh(rect.left + inset, top, bar_width, line * 0.55);
-                canvas.draw_round_rect(bar_rect, 4.0, 4.0, &paint);
+                let radius = grid.length(Pt(2.0));
+                canvas.draw_round_rect(grid.rect(bar_rect), radius, radius, &paint);
             }
-        });
+        },
+    );
     imba::ThunkBox::new(arena, thunk)
 }
 

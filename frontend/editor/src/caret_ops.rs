@@ -193,7 +193,7 @@ impl Document {
                 Some(hit) => hit,
                 None => (
                     if down { window.end } else { window.start },
-                    goal.unwrap_or(0.0),
+                    goal.unwrap_or(gfx::Pt::ZERO),
                 ),
             };
             moved.push(
