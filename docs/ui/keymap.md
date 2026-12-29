@@ -65,7 +65,7 @@ its own (§6).
 more modifiers (`cmd`, `ctrl`, `alt`, `shift`, any order) then ONE
 key. Keys: a single character (stored lowercased — shift is always the
 explicit modifier), or a name: `enter`, `tab`, `escape`, `backspace`,
-`delete`, `space`, `up`, `down`, `left`, `right`, `home`, `end`,
+`delete`, `space`, `minus`, `up`, `down`, `left`, `right`, `home`, `end`,
 `pageup`, `pagedown`, `f1`…`f12`. Unknown key or modifier → the parse
 error names the entry. Duplicate chords: serde's map keeps the last —
 accepted, not detected.

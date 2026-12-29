@@ -134,6 +134,8 @@ impl Chord {
             "backspace" => Key::Backspace,
             "delete" => Key::Delete,
             "space" => Key::Char(' '),
+            // A chord splits at `-`, so the key itself needs a name.
+            "minus" => Key::Char('-'),
             "up" => Key::Up,
             "down" => Key::Down,
             "left" => Key::Left,
@@ -313,6 +315,7 @@ mod tests {
         assert_eq!(chord("ctrl-alt-left").key, Key::Left);
         assert_eq!(chord("f5").key, Key::F(5));
         assert_eq!(chord("cmd-[").key, Key::Char('['));
+        assert_eq!(chord("cmd-minus").key, Key::Char('-'));
         assert_eq!(chord("escape").key, Key::Escape);
 
         assert!(Chord::parse("cmd-meta-t").unwrap_err().contains("meta"));

@@ -47,7 +47,8 @@ impl BridgeView {
         let drag = rune::el::effect(self.mark)
             .focusable(true)
             .on_drag_any(move |d, _tx| {
-                let point = gfx::Point::new(Pt(d.x), Pt(d.y));
+                let zoom = zoom(&engine);
+                let point = gfx::Point::new(Pt(d.x) / zoom, Pt(d.y) / zoom);
                 let at = engine.now();
                 let mut app = engine.raw().borrow_mut();
                 match d.phase {
@@ -84,11 +85,12 @@ impl BridgeView {
 
         let engine = self.engine.clone();
         let moved = drag.on_pointer_move_local::<S>(move |_s, p, _tx| {
+            let zoom = zoom(&engine);
             let mut app = engine.raw().borrow_mut();
             app.dispatch_bridge(
                 bridge,
                 Event::MouseMove {
-                    point: gfx::Point::new(Pt(p.x), Pt(p.y)),
+                    point: gfx::Point::new(Pt(p.x) / zoom, Pt(p.y) / zoom),
                     mods: imba::event::Modifiers::default(),
                 },
                 None,
@@ -98,7 +100,8 @@ impl BridgeView {
 
         let engine = self.engine.clone();
         let secondary = moved.on_secondary_press_local::<S>(move |_s, p, _tx| {
-            let point = gfx::Point::new(Pt(p.x), Pt(p.y));
+            let zoom = zoom(&engine);
+            let point = gfx::Point::new(Pt(p.x) / zoom, Pt(p.y) / zoom);
             let at = engine.now();
             let mut app = engine.raw().borrow_mut();
             app.dispatch_bridge(
@@ -132,12 +135,13 @@ impl BridgeView {
                 }
             };
             let at = engine.now();
+            let zoom = zoom(&engine);
             engine.raw().borrow_mut().scroll_phased_at_time(
                 bridge,
-                Pt(w.x),
-                Pt(w.y),
-                Pt(-w.dx),
-                Pt(-w.dy),
+                Pt(w.x) / zoom,
+                Pt(w.y) / zoom,
+                Pt(-w.dx) / zoom,
+                Pt(-w.dy) / zoom,
                 phase,
                 at,
             );
@@ -234,10 +238,10 @@ impl<S: 'static> rune::Compositor<S> for BridgeCompositor {
                 instance.clip
             };
             // The slot record is in device pixels and carries its
-            // own pixels per point (`EffectSite::scale`): the grid's
-            // density, and what turns the slot back into the points
+            // own pixels per point (`EffectSite::scale`): with the
+            // app's zoom the grid's density, and what turns the slot back into the points
             // the bridge lays out in.
-            let density = instance.params[3].max(0.01);
+            let density = instance.params[3].max(0.01) * zoom(&self.engine);
             let width = Pt(rect[2] / density).max(Pt(1.0));
             let height = Pt(rect[3] / density).max(Pt(1.0));
 
@@ -291,4 +295,10 @@ impl<S: 'static> rune::Compositor<S> for BridgeCompositor {
     fn animating(&self) -> bool {
         self.animating.get()
     }
+}
+
+/// The app's interface zoom: rune's layout points are this many to
+/// one of the bridge's points.
+fn zoom(engine: &Engine) -> f32 {
+    himark::zoom::InterfaceZoom::of(engine.raw().borrow().store()).0
 }

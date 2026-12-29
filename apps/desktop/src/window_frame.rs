@@ -60,13 +60,23 @@ impl WindowFrame {
         }
     }
 
+    /// The app's interface zoom: gpui's logical pixels are this many
+    /// to one of the engine's points.
+    fn zoom(&self) -> f32 {
+        self.engine
+            .with_app(|app| himark::zoom::InterfaceZoom::of(app.store()).0)
+    }
+
+    /// The toolbar's height in gpui's logical pixels.
     fn toolbar_height(&self) -> f32 {
-        self.engine.with_app(|app| app.toolbar_height())
+        self.engine.with_app(|app| app.toolbar_height()) * self.zoom()
     }
 
     /// Tell the toolbar how much of its trailing edge the buttons
-    /// take, and repaint the bridge when that changed.
+    /// take, and repaint the bridge when that changed. `clearance` is
+    /// in gpui's logical pixels; the toolbar hears points.
     fn clear(&mut self, clearance: f32, cx: &mut Context<Self>) {
+        let clearance = clearance / self.zoom();
         if self.clearance == clearance {
             return;
         }
@@ -79,8 +89,8 @@ impl WindowFrame {
         self.bridge.update(cx, |_, cx| cx.notify());
     }
 
-    /// The middle of the toolbar words' capitals, in points
-    /// from the band's top — the line the eye reads the band on,
+    /// The middle of the toolbar words' capitals, in gpui's logical
+    /// pixels from the band's top — the line the eye reads the band on,
     /// which sits below the band's own middle.
     #[cfg(target_os = "macos")]
     fn words_line(&self) -> f32 {
@@ -88,7 +98,7 @@ impl WindowFrame {
             let chrome =
                 editor::env::Themes::of(app.store()).part(hikit::chrome::ToolbarChrome::KEY);
             (chrome.title_baseline - chrome.title_size * (CAP_HEIGHT / 2.0)).0
-        })
+        }) * self.zoom()
     }
 
     /// Stand the traffic lights on the words' line, as far from the
@@ -105,7 +115,7 @@ impl WindowFrame {
         window.set_traffic_light_position(point(px(inset), px(inset)));
         // The toolbar leads past the buttons: the host's geometry,
         // in points, as the engine's.
-        let clearance = inset + TRAFFIC_LIGHTS_WIDTH + TRAFFIC_LIGHTS_GAP;
+        let clearance = (inset + TRAFFIC_LIGHTS_WIDTH + TRAFFIC_LIGHTS_GAP) / self.zoom();
         self.engine
             .with_app(|app| app.set_chrome_clearance(clearance));
     }

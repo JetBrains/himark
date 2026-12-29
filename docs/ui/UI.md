@@ -1026,6 +1026,13 @@ points are points already; a shell that receives device pixels divides
 by the scale. The shell builds the root `Event::Paint` with the
 window's density and a zero origin.
 
+The interface zoom (`himark::zoom::InterfaceZoom`, moved by
+`view.zoom-in`, `view.zoom-out`, `view.zoom-reset`) is a second factor
+at the same boundary, one for the whole app: a shell paints at its
+surface's pixels per point times the zoom and gives the window its
+host size divided by the zoom, dividing what comes in and multiplying
+what goes out likewise. Layout sees a zoom as a resize.
+
 ### Paint: layout reports back
 
 Constraints flow down at layout; paint is the return path. The paint pass

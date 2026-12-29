@@ -549,9 +549,25 @@ mod app {
         #[cfg(not(target_feature = "atomics"))]
         fn drain_worker(&mut self) {}
 
+        /// The app's interface zoom: CSS pixels are this many to a
+        /// point.
+        fn zoom(&self) -> f32 {
+            himark::zoom::InterfaceZoom::of(self.state.store()).0
+        }
+
+        /// The window's size in points.
+        fn window_size(&self) -> gfx::Size {
+            let zoom = self.zoom();
+            gfx::Size::new(
+                gfx::Pt(self.logical_width) / zoom,
+                gfx::Pt(self.logical_height) / zoom,
+            )
+        }
+
         fn draw(&mut self) -> bool {
             self.resize_canvas();
-            let size = gfx::Size::new(gfx::Pt(self.logical_width), gfx::Pt(self.logical_height));
+            let size = self.window_size();
+            let density = gfx::Density(self.scale * self.zoom());
             let pixels = gfx::Size::new(
                 gfx::Px(self.width.max(1) as f32),
                 gfx::Px(self.height.max(1) as f32),
@@ -565,9 +581,9 @@ mod app {
             scene.clear();
             let atlas = renderer.sprite_atlas().clone();
             let painter = ScenePainter::new(scene, &*atlas, text, pixels, self.scale);
-            let reconciling =
-                self.state
-                    .draw_window_sized(self.window, &painter, size, gfx::Density(self.scale));
+            let reconciling = self
+                .state
+                .draw_window_sized(self.window, &painter, size, density);
             drop(painter);
             scene.finish();
             renderer.draw(scene);
@@ -925,12 +941,12 @@ mod app {
             let changed = app.state.dispatch_timed(
                 app.window,
                 imba::event::Event::Scroll {
-                    delta_x: gfx::Pt((event.delta_x * multiplier) as f32),
+                    delta_x: gfx::Pt((event.delta_x * multiplier) as f32) / app.zoom(),
                     point: gfx::Point::new(
-                        gfx::Pt(event.mouse.target_x as f32),
-                        gfx::Pt(event.mouse.target_y as f32),
+                        gfx::Pt(event.mouse.target_x as f32) / app.zoom(),
+                        gfx::Pt(event.mouse.target_y as f32) / app.zoom(),
                     ),
-                    delta_y: gfx::Pt((event.delta_y * multiplier) as f32),
+                    delta_y: gfx::Pt((event.delta_y * multiplier) as f32) / app.zoom(),
                     gesture: &app.scroll_gesture,
                 },
                 size,
@@ -977,8 +993,8 @@ mod app {
 
     fn touch_point(app: &WebApp, touch: &EmscriptenTouchPoint) -> gfx::Point {
         gfx::Point::new(
-            gfx::Pt(touch.target_x as f32),
-            gfx::Pt(touch.target_y as f32),
+            gfx::Pt(touch.target_x as f32) / app.zoom(),
+            gfx::Pt(touch.target_y as f32) / app.zoom(),
         )
     }
 
@@ -1194,8 +1210,8 @@ mod app {
             let app = &mut *user_data.cast::<WebApp>();
             let event = &*event;
             let point = gfx::Point::new(
-                gfx::Pt(event.target_x as f32),
-                gfx::Pt(event.target_y as f32),
+                gfx::Pt(event.target_x as f32) / app.zoom(),
+                gfx::Pt(event.target_y as f32) / app.zoom(),
             );
             let mods = imba::event::Modifiers {
                 shift: event.shift_key,
@@ -1214,7 +1230,7 @@ mod app {
                         button: imba::event::MouseButton::Right,
                         count: 1,
                     },
-                    gfx::Size::new(gfx::Pt(app.logical_width), gfx::Pt(app.logical_height)),
+                    app.window_size(),
                     event.timestamp / 1000.0,
                 );
                 app.needs_redraw |= changed;
@@ -1235,7 +1251,7 @@ mod app {
                     button: imba::event::MouseButton::Left,
                     count,
                 },
-                gfx::Size::new(gfx::Pt(app.logical_width), gfx::Pt(app.logical_height)),
+                app.window_size(),
                 event.timestamp / 1000.0,
             );
             app.needs_redraw |= changed;
@@ -1246,11 +1262,11 @@ mod app {
 
     /// The canvas fills the viewport at (0, 0), so client coordinates
     /// remain canvas-relative even when a window listener receives input
-    /// outside the canvas. CSS pixels are the editor's points.
+    /// outside the canvas. CSS pixels over the zoom are the editor's points.
     fn window_mouse_point(app: &WebApp, event: &EmscriptenMouseEvent) -> gfx::Point {
         gfx::Point::new(
-            gfx::Pt(event.client_x as f32),
-            gfx::Pt(event.client_y as f32),
+            gfx::Pt(event.client_x as f32) / app.zoom(),
+            gfx::Pt(event.client_y as f32) / app.zoom(),
         )
     }
 

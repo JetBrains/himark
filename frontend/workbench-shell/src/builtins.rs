@@ -210,6 +210,61 @@ impl HimarkCommand for ToggleTheme {
     }
 }
 
+/// One step of the interface zoom, for every window of the app. The
+/// shells read `InterfaceZoom` at their boundary; nothing here lays
+/// anything out.
+pub(crate) enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+impl Zoom {
+    const STEP: f32 = 0.1;
+    const SMALLEST: f32 = 0.5;
+    const LARGEST: f32 = 3.0;
+
+    fn applied(&self, zoom: f32) -> f32 {
+        // Whole steps, so ten steps up and ten down land where they
+        // started.
+        let steps = (zoom / Self::STEP).round();
+        let next = match self {
+            Zoom::In => (steps + 1.0) * Self::STEP,
+            Zoom::Out => (steps - 1.0) * Self::STEP,
+            Zoom::Reset => 1.0,
+        };
+        next.clamp(Self::SMALLEST, Self::LARGEST)
+    }
+}
+
+impl HimarkCommand for Zoom {
+    fn id(&self) -> &'static str {
+        match self {
+            Zoom::In => "view.zoom-in",
+            Zoom::Out => "view.zoom-out",
+            Zoom::Reset => "view.zoom-reset",
+        }
+    }
+    fn name(&self) -> String {
+        match self {
+            Zoom::In => "Zoom In",
+            Zoom::Out => "Zoom Out",
+            Zoom::Reset => "Reset Zoom",
+        }
+        .to_owned()
+    }
+    fn perform(
+        &self,
+        store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        _bound: &imba::focus::Bindings,
+        _fx: &mut crate::app::AppFx<'_>,
+    ) {
+        let zoom = himark::zoom::InterfaceZoom::of(store).0;
+        store.put(himark::zoom::InterfaceZoom(self.applied(zoom)));
+    }
+}
+
 /// Selects an explicit theme, unlike [ToggleTheme] — the host calls this to
 /// follow the OS appearance (at startup and when the system theme changes).
 pub(crate) struct SetTheme {
@@ -328,6 +383,9 @@ pub(crate) fn register_builtins(store: &mut Store) {
     Commands::register(store, Arc::new(ToggleTheme));
     Commands::register(store, Arc::new(SetTheme { dark: true }));
     Commands::register(store, Arc::new(SetTheme { dark: false }));
+    Commands::register(store, Arc::new(Zoom::In));
+    Commands::register(store, Arc::new(Zoom::Out));
+    Commands::register(store, Arc::new(Zoom::Reset));
     Commands::register(store, Arc::new(ChatComposer));
     Commands::register(store, Arc::new(AddFolder));
 
@@ -346,4 +404,36 @@ pub(crate) fn register_builtins(store: &mut Store) {
         store,
         Arc::new(crate::higent::open_session::OpenNewSession { host: None }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Zoom;
+
+    #[test]
+    fn zoom_steps_are_whole_and_return_to_where_they_started() {
+        let mut zoom = 1.0;
+        for _ in 0..7 {
+            zoom = Zoom::In.applied(zoom);
+        }
+        assert!((zoom - 1.7).abs() < 1e-5, "{zoom}");
+        for _ in 0..7 {
+            zoom = Zoom::Out.applied(zoom);
+        }
+        assert_eq!(zoom, 1.0);
+    }
+
+    #[test]
+    fn zoom_stays_within_its_range_and_resets_to_one() {
+        let mut zoom = 1.0;
+        for _ in 0..100 {
+            zoom = Zoom::Out.applied(zoom);
+        }
+        assert_eq!(zoom, 0.5);
+        for _ in 0..100 {
+            zoom = Zoom::In.applied(zoom);
+        }
+        assert_eq!(zoom, 3.0);
+        assert_eq!(Zoom::Reset.applied(zoom), 1.0);
+    }
 }

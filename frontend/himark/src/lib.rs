@@ -20,6 +20,7 @@ pub mod shell;
 pub mod startup_profile;
 pub mod stats;
 pub mod stats_chrome;
+pub mod zoom;
 // The UI kit lives in its own crate; the re-exports below are
 // migration scaffolding — consumers move to `hikit` paths as they
 // convert, and himark shrinks toward the protocol layer.
