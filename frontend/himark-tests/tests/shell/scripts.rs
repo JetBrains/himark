@@ -53,49 +53,66 @@ const CREATED: &str = "ahp-chat:/created";
 // ----------------------------------------------------------------------
 // The scripted wire.
 
-#[derive(Default)]
 struct Wire {
-    /// The snapshot a subscribe to `CHAT` answers; every other chat
-    /// starts empty.
-    snapshot: Mutex<Option<ChatState>>,
-    /// What each chat's poll answers next, by chat.
-    batches: Mutex<std::collections::HashMap<String, std::collections::VecDeque<Vec<StateAction>>>>,
-    parked: Mutex<Vec<std::task::Waker>>,
-    /// Every action the client dispatched, with its channel.
+    /// The host of the session and chat channels, and the rebase loop
+    /// on it (docs/channels.md).
+    scripted_host: Arc<ahp_wire::channels::testing::ScriptedHost>,
+    channels: ahp_wire::channels::Channels,
+    /// Every action the client dispatched beside the rebase loop, with
+    /// its channel.
     dispatched: Mutex<Vec<(String, StateAction)>>,
 }
 
 impl Wire {
+    /// A host that serves the scripted session and its chats, each
+    /// chat empty.
+    fn new() -> Self {
+        let (scripted_host, channels) =
+            ahp_wire::channels::testing::ScriptedHost::start(&ahp_wire::wire::test_runtime());
+        let wire = Self {
+            scripted_host,
+            channels,
+            dispatched: Mutex::default(),
+        };
+        for chat in [CHAT, OTHER, CREATED] {
+            wire.serve(chat_state(chat, Vec::new()));
+        }
+        wire.scripted_host.serve(
+            SESSION,
+            ahp_types::state::SnapshotState::Session(Box::new(session_state())),
+        );
+        wire
+    }
+
+    /// The state a subscribe of the chat is answered with.
+    fn serve(&self, state: ChatState) {
+        self.scripted_host.serve(
+            &state.resource.clone(),
+            ahp_types::state::SnapshotState::Chat(Box::new(state)),
+        );
+    }
+
     fn feed(&self, batch: Vec<StateAction>) {
         self.feed_to(CHAT, batch)
     }
 
-    /// One batch of actions from the host on a chat's channel.
+    /// The host applies `batch` to a chat, on its own account.
     fn feed_to(&self, chat: &str, batch: Vec<StateAction>) {
-        self.batches
-            .lock()
-            .expect("batches")
-            .entry(chat.to_owned())
-            .or_default()
-            .push_back(batch);
-        for waker in self.parked.lock().expect("parked").drain(..) {
-            waker.wake();
+        for action in batch {
+            self.scripted_host.push(chat, action);
         }
     }
 
     /// The turns the client started, in order: the id it minted, the
     /// prompt and the channel.
     fn sent(&self) -> Vec<(String, String, String)> {
-        self.dispatched
-            .lock()
-            .expect("dispatched")
-            .iter()
+        self.scripted_host
+            .sent()
+            .into_iter()
             .filter_map(|(channel, action)| match action {
-                StateAction::ChatTurnStarted(started) => Some((
-                    started.turn_id.clone(),
-                    started.message.text.clone(),
-                    channel.clone(),
-                )),
+                StateAction::ChatTurnStarted(started) => {
+                    Some((started.turn_id, started.message.text, channel))
+                }
                 _ => None,
             })
             .collect()
@@ -174,6 +191,10 @@ impl ahp_wire::client::SessionClient for Seat {
         ready(Ok(SessionUri::new(SESSION)))
     }
 
+    fn channels(&self) -> ahp_wire::channels::Channels {
+        self.0.channels.clone()
+    }
+
     unreached! {
         resolve_session_config(working_directory: Option<String>, config: Option<serde_json::Map<String, Value>>) -> ClientFuture<Result<ahp_types::commands::ResolveSessionConfigResult, String>>;
         dispose_session(session: SessionUri) -> ClientFuture<Result<(), String>>;
@@ -181,33 +202,6 @@ impl ahp_wire::client::SessionClient for Seat {
 }
 
 impl ahp_wire::client::ChatClient for Seat {
-    fn subscribe_chat(&self, chat: ChatUri) -> ClientFuture<Result<ChatState, String>> {
-        let snapshot = match chat.as_str() {
-            CHAT => self.0.snapshot.lock().expect("snapshot").clone(),
-            _ => None,
-        };
-        ready(Ok(
-            snapshot.unwrap_or_else(|| chat_state(chat.as_str(), Vec::new()))
-        ))
-    }
-
-    fn poll_chat(&self, chat: ChatUri) -> ClientFuture<Vec<StateAction>> {
-        let wire = Arc::clone(&self.0);
-        Box::pin(std::future::poll_fn(move |cx| {
-            wire.parked.lock().expect("parked").push(cx.waker().clone());
-            let batch = wire
-                .batches
-                .lock()
-                .expect("batches")
-                .get_mut(chat.as_str())
-                .and_then(std::collections::VecDeque::pop_front);
-            match batch {
-                Some(batch) => std::task::Poll::Ready(batch),
-                None => std::task::Poll::Pending,
-            }
-        }))
-    }
-
     fn start_turn(
         &self,
         _chat: ChatUri,
@@ -215,7 +209,7 @@ impl ahp_wire::client::ChatClient for Seat {
         _attachments: Option<Vec<ahp_types::state::MessageAttachment>>,
         _model: Option<ahp_types::state::ModelSelection>,
     ) -> ClientFuture<Result<(), String>> {
-        unreachable!("sending is write-ahead: the client dispatches chat/turnStarted")
+        unreachable!("a send is an action applied to the chat channel")
     }
 
     fn create_chat(&self, _session: SessionUri) -> ClientFuture<Result<ChatUri, String>> {
@@ -223,6 +217,8 @@ impl ahp_wire::client::ChatClient for Seat {
     }
 
     unreached! {
+        subscribe_chat(chat: ChatUri) -> ClientFuture<Result<ChatState, String>>;
+        poll_chat(chat: ChatUri) -> ClientFuture<Vec<StateAction>>;
         fetch_turns(chat: ChatUri, cursor: Option<String>) -> ClientFuture<Result<TurnsPage, String>>;
         cancel_turn(chat: ChatUri, turn: TurnId) -> ClientFuture<()>;
         read_file_edit(before: Option<String>, after: Option<String>) -> ClientFuture<Result<ahp_wire::client::FileEditContents, String>>;
@@ -305,7 +301,7 @@ fn chat_state(chat: &str, turns: Vec<Turn>) -> ChatState {
 fn started(turn: &str, text: &str) -> StateAction {
     StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: turn.to_owned(),
-        started_at: String::new(),
+        started_at: "2026-12-12T00:00:00.000Z".to_owned(),
         message: message(text),
         queued_message_id: None,
         meta: None,
@@ -482,7 +478,7 @@ impl Bench {
             }
         }));
 
-        let wire = Arc::new(Wire::default());
+        let wire = Arc::new(Wire::new());
         let seat = Arc::new(Seat(Arc::clone(&wire)));
         let host = hiahp::engine::register_client(
             &mut app,
@@ -538,6 +534,14 @@ impl Bench {
                 size,
             );
         }
+    }
+
+    /// Pump until the rebase loop, which sends on its own task, has
+    /// sent `count` turns.
+    fn await_sent(&mut self, count: usize) {
+        self.pump_until("the turns reached the host", |bench| {
+            bench.wire.sent().len() >= count
+        });
     }
 
     fn pump_until(&mut self, what: &str, mut done: impl FnMut(&Bench) -> bool) {
@@ -971,8 +975,7 @@ fn show_fronts_the_document_in_the_runs_window() {
 #[test]
 fn the_session_reads_answer_the_facades_json() {
     let mut bench = Bench::boot();
-    *bench.wire.snapshot.lock().unwrap() =
-        Some(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
+    bench.wire.serve(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
     let answered = bench.run(
         "reads",
         r#"export default async (himark) => {
@@ -1066,6 +1069,7 @@ fn a_scripts_send_leaves_the_chat_as_the_composers_send_does() {
             return chat.send("hello");
         };"#,
     );
+    scripted.await_sent(1);
     let sent = scripted.wire.sent();
     assert_eq!(
         answered,
@@ -1537,8 +1541,7 @@ fn numbered_turn(index: usize) -> Turn {
 fn a_long_chat_reads_as_an_array_of_turns_touched_one_at_a_time() {
     const TURNS: usize = 2000;
     let mut bench = Bench::boot();
-    *bench.wire.snapshot.lock().unwrap() =
-        Some(chat_state(CHAT, (0..TURNS).map(numbered_turn).collect()));
+    bench.wire.serve(chat_state(CHAT, (0..TURNS).map(numbered_turn).collect()));
     let answered = bench.run(
         "long",
         r#"export default async (himark) => {
@@ -1599,8 +1602,7 @@ fn a_long_chat_reads_as_an_array_of_turns_touched_one_at_a_time() {
 #[test]
 fn a_record_with_optional_fields_reads_as_a_plain_object() {
     let mut bench = Bench::boot();
-    *bench.wire.snapshot.lock().unwrap() =
-        Some(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
+    bench.wire.serve(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
     let answered = bench.run(
         "records",
         r#"export default async (himark) => {
@@ -1691,8 +1693,7 @@ fn foreign_turn(id: &str, prompt: &str, reply: &str) -> Vec<StateAction> {
 #[test]
 fn a_snapshot_does_not_move_when_the_host_folds_a_turn() {
     let mut bench = Bench::boot();
-    *bench.wire.snapshot.lock().unwrap() =
-        Some(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
+    bench.wire.serve(chat_state(CHAT, vec![completed_turn("t1", "first", "one")]));
     bench.launch(
         "still",
         r#"export default async (himark) => {
@@ -2293,7 +2294,7 @@ fn the_example_scripts_run() {
     ];
     for (name, source, ends) in EXAMPLES {
         let mut bench = Bench::boot();
-        *bench.wire.snapshot.lock().unwrap() = Some(chat_state(
+        bench.wire.serve(chat_state(
             CHAT,
             vec![completed_turn("t1", "first\nwith detail", "one")],
         ));
@@ -2336,6 +2337,7 @@ fn second_opinion_asks_and_reports(bench: &mut Bench) {
     const QUESTION: &str =
         "Another agent was asked:\n\nfirst\nwith detail\n\nIt answered:\n\none\n\n\
         Review the answer. List what is wrong, unverified or missing. Be specific and brief.";
+    bench.await_sent(1);
     let sent = bench.wire.sent();
     assert_eq!(
         sent.len(),
@@ -2360,6 +2362,7 @@ fn second_opinion_asks_and_reports(bench: &mut Bench) {
     let record = bench.finished("second-opinion");
     assert_eq!(record.error, None, "log: {:?}", record.log);
     assert_eq!(record.result.as_deref(), Some("\"It is unverified.\""));
+    bench.await_sent(2);
     let sent = bench.wire.sent();
     assert_eq!(
         sent[1..]

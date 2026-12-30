@@ -43,32 +43,55 @@ macro_rules! unreached {
     };
 }
 
-struct Seat;
+/// The session client: its channel is served by a scripted host.
+struct Seat {
+    channels: ahp_wire::channels::Channels,
+}
+
+impl Seat {
+    fn new() -> Self {
+        let (host, channels) =
+            ahp_wire::channels::testing::ScriptedHost::start(&ahp_wire::wire::test_runtime());
+        host.serve(
+            SESSION,
+            ahp_types::state::SnapshotState::Session(Box::new(session_state())),
+        );
+        Self { channels }
+    }
+}
+
+fn session_state() -> SessionState {
+    SessionState {
+        provider: "scripted".to_owned(),
+        title: "diagnosed session".to_owned(),
+        status: 0,
+        activity: None,
+        project: None,
+        origin: None,
+        working_directories: Some(vec![FOLDER.to_owned()]),
+        annotations: None,
+        lifecycle: SessionLifecycle::Ready,
+        creation_error: None,
+        server_tools: None,
+        active_clients: Vec::new(),
+        changesets: None,
+        config: None,
+        customizations: None,
+        input_needed: None,
+        chats: Vec::new(),
+        default_chat: None,
+        meta: None,
+    }
+}
 
 impl SessionClient for Seat {
     fn subscribe_session(&self, session: SessionUri) -> ClientFuture<Result<SessionState, String>> {
         assert_eq!(session.as_str(), SESSION);
-        Box::pin(std::future::ready(Ok(SessionState {
-            provider: "scripted".to_owned(),
-            title: "diagnosed session".to_owned(),
-            status: 0,
-            activity: None,
-            project: None,
-            origin: None,
-            working_directories: Some(vec![FOLDER.to_owned()]),
-            annotations: None,
-            lifecycle: SessionLifecycle::Ready,
-            creation_error: None,
-            server_tools: None,
-            active_clients: Vec::new(),
-            changesets: None,
-            config: None,
-            customizations: None,
-            input_needed: None,
-            chats: Vec::new(),
-            default_chat: None,
-            meta: None,
-        })))
+        Box::pin(std::future::ready(Ok(session_state())))
+    }
+
+    fn channels(&self) -> ahp_wire::channels::Channels {
+        self.channels.clone()
     }
 
     fn poll_session(
@@ -154,6 +177,7 @@ impl ahp_wire::client::ChangesClient for Parked {
         Box::pin(std::future::pending())
     }
     fn unsubscribe_changeset(&self, _channel: &ChannelUri) {}
+    fn recompute_changeset(&self, _channel: &ChannelUri) {}
 }
 
 impl ahp_wire::client::ResourceClient for Parked {
@@ -456,7 +480,7 @@ fn the_session_open_road_dials_diagnostics_and_squiggles_the_document() {
     let host = engine.register_agent_server(
         "diagnosed",
         ahp_wire::client::Client {
-            session: Arc::new(Seat),
+            session: Arc::new(Seat::new()),
             annotations: Arc::new(Parked),
             changes: Arc::new(Parked),
             resources: Arc::new(Parked),
@@ -773,7 +797,7 @@ fn semantic_tokens_and_inlay_hints_dress_the_open_document() {
     let host = engine.register_agent_server(
         "enriched",
         ahp_wire::client::Client {
-            session: Arc::new(Seat),
+            session: Arc::new(Seat::new()),
             annotations: Arc::new(Parked),
             changes: Arc::new(Parked),
             resources: Arc::new(Parked),

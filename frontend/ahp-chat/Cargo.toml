@@ -8,6 +8,7 @@ license = "Apache-2.0"
 ahp-locations = { path = "../ahp-locations" }
 recents = { path = "../recents" }
 ahp-lsp = { path = "../ahp-lsp" }
+ahp-state = { path = "../ahp-state" }
 ahp-types = "0.9"
 canvas = { path = "../canvas" }
 ahp-wire = { path = "../ahp-wire" }

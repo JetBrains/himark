@@ -16,10 +16,10 @@
 //! * A turn start RESETS the live turn's parts. A replayed stream
 //!   therefore rebuilds it to exactly one copy — no rewind marker, no
 //!   latch, no cell arithmetic.
-//! * Sending is write-ahead: the client mints the turn id, folds its
-//!   own `chat/turnStarted`, and dispatches that same action. The
-//!   host's echo re-applies it and changes nothing, so there is no
-//!   placeholder to reconcile and nothing to leave the composer stuck.
+//! * Sending is speculative (docs/channels.md): the client mints the
+//!   turn id and applies its own `chat/turnStarted` to the chat
+//!   channel. The row is the turn itself, so there is no placeholder,
+//!   and a turn that the host never takes is undone by an offer.
 //!
 //! Everything here is a persistent value and every fold is a pure
 //! function: `fold` takes a conversation and an action and returns the
@@ -747,11 +747,10 @@ impl Conversation {
     }
 
     // ------------------------------------------------------------------
-    // The write-ahead send.
+    // The send.
 
-    /// Mint the client's own `chat/turnStarted`: the id is ours, the
-    /// row appears at once, and the host's echo of this very action
-    /// folds to nothing.
+    /// Mint the client's own `chat/turnStarted`: the id is ours, and
+    /// the row appears when the action is applied to the chat channel.
     pub fn opening(
         turn: &TurnId,
         text: &str,

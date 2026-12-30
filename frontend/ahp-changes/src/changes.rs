@@ -1,37 +1,48 @@
 // Copyright © 2026 JetBrains s.r.o.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The changes WIRE driver: owns the changeset subscribe/poll
-//! chains and the session-catalog feed for one session, and applies
-//! every landing through the `Changes` collection's public mutation
-//! doors. The collection holds NO client, channel, session or poll
-//! state — that is all here, in the driver's own row, minted by the
-//! session ceremony beside the collection it drives.
+//! The changes WIRE driver: subscribes the change-set channels of
+//! the folders (docs/channels.md), reads the change-set catalogue of
+//! the sessions that list them, and applies every offer through the
+//! `Changes` collection's public mutation doors. The collection holds
+//! NO client, channel or session state — that is all here, in the
+//! driver's own row, minted by the session ceremony beside the
+//! collection it drives.
 
 use std::sync::Arc;
 
+use ahp_state::changeset::ChangesetState;
+use ahp_state::session::SessionState;
 use ahp_types::actions::StateAction;
-use ahp_types::state::{ChangesetFile, ChangesetState, ChangesetStatus};
-use ahp_wire::effects::{PollChangesetEffect, SubscribeChangesetEffect};
+use ahp_types::state::{ChangesetFile, ChangesetStatus};
+use ahp_wire::channels::{self, Offer};
+use ahp_wire::client::{ChannelUri, HostId};
 use changesview::hichanges::{
     before_ref_location, ChangeAction, ChangeEntry, ChangeSets, Changes, ChangesStatus,
     DigestedChangeset,
 };
 use editor::{location::ResourceLocation, location::ResourceType};
 use himark_ahp_ext_types::history as history_wire;
-use imba::command::{Fx, Verb};
-use imba::{effect::AnyEffect, store::Store};
+use imba::command::Fx;
+use imba::store::Store;
 
-/// One folder's wire: the claimed channel once a catalogue answers,
-/// and the poll-loop serial (only
-/// the CURRENT loop's landing re-arms — a superseding subscribe
-/// bumps it; docs/perf-issue.md §4 measure 5).
+/// One folder's wire: the claimed channel once a catalogue answers.
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct FolderWire {
-    pub channel: Option<ahp_wire::client::ChannelUri>,
-    pub serial: u64,
+    pub channel: Option<ChannelUri>,
 }
+
+/// Subscribes the channel of a session for the driver that reads its
+/// catalogue. One channel has one subscription, and the mirror of the
+/// session follows the same one, so the session's own collection
+/// gives this: it hands the catalogue back through `adopt_session`
+/// and `adopt_catalog`, and a closed channel through `session_closed`.
+pub type FollowSession = Arc<
+    dyn Fn(&mut Store, &mut Fx<'_>, imba::store::Id<ChangesWire>, &ahp_wire::SessionId)
+        + Send
+        + Sync,
+>;
 
 /// The driver's row — wire state only. One for a host: the change
 /// sets of a folder are a fact of the machine, and a session only
@@ -46,9 +57,11 @@ pub struct ChangesWire {
     /// (mint, or the heal after a placeholder rekey).
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
 
-    /// The client of the host, known from the first folder that a
-    /// session lists: every channel of this driver rides it.
-    client: Option<ahp_wire::client::Client>,
+    follow: FollowSession,
+
+    /// The host and its client, known from the first folder that a
+    /// session lists: every channel of this driver is the host's.
+    host: Option<(HostId, ahp_wire::client::Client)>,
 
     /// The sessions whose catalogue this driver reads.
     sessions: rpds::HashTrieSetSync<ahp_wire::client::SessionUri>,
@@ -59,23 +72,29 @@ pub struct ChangesWire {
         rpds::HashTrieMapSync<ahp_wire::client::SessionUri, changesview::hichanges::FolderListId>,
 
     folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
+
+    /// The channels of the folders that were detached, until a
+    /// command that has effects unsubscribes them.
+    dropped: rpds::VectorSync<ChannelUri>,
 }
 
 impl ChangesWire {
-    /// Test seam: seed the host's client and a folder's wire the way
-    /// `ensure_folder` would after routing — the unit tests drive
-    /// landings without a host.
+    /// Test seam: seed the host and a folder's wire the way
+    /// `ensure_folder` would after routing, and subscribe the
+    /// folder's channel — the unit tests play the offers of a host
+    /// with `channels::subscribed_on`, `host_applies` and
+    /// `host_replaces_state`.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn seed_folder_for_tests(
         store: &mut Store,
         wire: imba::store::Id<ChangesWire>,
-        client: ahp_wire::client::Client,
+        host: (HostId, ahp_wire::client::Client),
         folder: ResourceLocation,
         held: FolderWire,
     ) {
         update(store, wire, |row| {
-            row.client = Some(client);
+            row.host = Some(host);
             row.folders.insert_mut(folder, held);
         });
     }
@@ -84,15 +103,18 @@ impl ChangesWire {
         changes: imba::store::Id<ChangeSets>,
         history_wire: imba::store::Id<crate::history::HistoryWire>,
         uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
+        follow: FollowSession,
     ) -> Self {
         Self {
             changes,
             history_wire,
             uris,
-            client: None,
+            follow,
+            host: None,
             sessions: rpds::HashTrieSetSync::new_sync(),
             session_lists: rpds::HashTrieMapSync::new_sync(),
             folders: rpds::HashTrieMapSync::new_sync(),
+            dropped: rpds::VectorSync::new_sync(),
         }
     }
 
@@ -177,9 +199,11 @@ pub fn sync_folders(
     }
     Changes::set_folders(store, changes, list, &folders);
     detach_unused_folders(store, wire);
+    unsubscribe_dropped(store, wire, fx);
 }
 
-/// The session is gone: its folders and its catalogue feed leave.
+/// The session is gone: its folders leave, and its catalogue is read
+/// no more.
 pub fn remove_session(
     store: &mut Store,
     wire: imba::store::Id<ChangesWire>,
@@ -200,7 +224,8 @@ pub fn remove_session(
     detach_unused_folders(store, wire);
 }
 
-/// Detach each folder that no session has.
+/// Detach each folder that no session has. Its channel is
+/// unsubscribed by `unsubscribe_dropped`.
 fn detach_unused_folders(store: &mut Store, wire: imba::store::Id<ChangesWire>) {
     let Some(row) = of(store, wire) else {
         return;
@@ -208,14 +233,34 @@ fn detach_unused_folders(store: &mut Store, wire: imba::store::Id<ChangesWire>) 
     let history_wire = row.history_wire;
     let in_use = Changes::all_folders(store, row.changes);
     update(store, wire, |row| {
-        row.folders = row
-            .folders
-            .iter()
-            .filter(|(folder, _)| in_use.contains(folder))
-            .map(|(folder, held)| (folder.clone(), held.clone()))
-            .collect();
+        for (folder, held) in row.folders.clone().iter() {
+            if in_use.contains(folder) {
+                continue;
+            }
+            row.folders.remove_mut(folder);
+            if let Some(channel) = &held.channel {
+                row.dropped.push_back_mut(channel.clone());
+            }
+        }
     });
     crate::history::keep_folders(store, history_wire, &in_use);
+}
+
+/// Unsubscribe the channels of the folders that were detached.
+fn unsubscribe_dropped(store: &mut Store, wire: imba::store::Id<ChangesWire>, fx: &mut Fx<'_>) {
+    let Some(row) = of(store, wire).filter(|row| !row.dropped.is_empty()) else {
+        return;
+    };
+    let (dropped, host) = (row.dropped.clone(), row.host.clone());
+    update(store, wire, |row| {
+        row.dropped = rpds::VectorSync::new_sync();
+    });
+    let Some((host, _)) = host else {
+        return;
+    };
+    for channel in dropped.iter() {
+        channels::unsubscribe(store, fx, host, channel);
+    }
 }
 
 /// `folder` is a folder of `session`: the host is told that the
@@ -252,112 +297,173 @@ pub fn ensure_folder(
     let listed = listed_folders.contains(&folder);
 
     update(store, wire, |row| {
-        row.client = Some(client.clone());
+        row.host = Some((host, client.clone()));
         row.session_lists.insert_mut(session.clone(), list);
     });
     if !attached {
         update(store, wire, |row| {
-            row.folders.insert_mut(
-                folder.clone(),
-                FolderWire {
-                    channel: None,
-                    serial: 0,
-                },
-            );
+            row.folders
+                .insert_mut(folder.clone(), FolderWire { channel: None });
         });
         // The MODEL half: the set exists (a canvas may have opened it
         // detached already — the door is idempotent and keeps it).
         Changes::ensure_working_set(store, changes, &folder);
-        crate::history::ensure_folder(store, history_wire, &folder, &client);
+        crate::history::ensure_folder(store, history_wire, &folder, host, &client);
     }
+    let held = channels::state::<SessionState>(store, host, &session.as_channel());
     if !listed {
         listed_folders.push(folder.clone());
         Changes::set_folders(store, changes, list, &listed_folders);
         Changes::nudge_folder(store, changes, &folder);
-        let directory = uris.uri_of(&folder).into_string();
-        fx.push(
-            AnyEffect::new(ahp_wire::effects::DispatchChatActionEffect {
-                client: client.session.clone(),
-                channel: session.as_channel(),
-                action: StateAction::SessionWorkingDirectorySet(
-                    ahp_types::actions::SessionWorkingDirectorySetAction { directory },
-                ),
-            })
-            .map(move |result| Verb::Dynamic(Arc::new(Dispatched { result }))),
-        );
+        // An action applies to the state that the channel has. Before
+        // the first offer of the session's channel there is none, and
+        // `adopt_session` tells the host then.
+        if held.is_some() {
+            tell_folder(store, &scope, uris.uri_of(&folder).into_string());
+        }
     }
     if !feed_known {
         update(store, wire, |row| {
             row.sessions.insert_mut(session.clone());
         });
-        let landing = scope.clone();
-        fx.push(
-            AnyEffect::new(ahp_wire::effects::SubscribeSessionEffect {
-                client: client.session.clone(),
-                session: session.clone(),
-            })
-            .map(move |result| {
-                Verb::Dynamic(Arc::new(SessionLanded {
-                    home: landing.clone(),
-                    wire,
-                    result,
-                }))
-            }),
+        let follow = of(store, wire).map(|row| Arc::clone(&row.follow));
+        if let Some(follow) = follow {
+            follow(store, fx, wire, &scope);
+        }
+    }
+    // A channel that has its state has made its first reconcile: the
+    // catalogue it holds is claimed here. One that has none brings
+    // the catalogue with that reconcile.
+    if let Some(state) = held.filter(|_| !attached || !feed_known) {
+        adopt_catalog(
+            store,
+            &scope,
+            wire,
+            state.changesets().unwrap_or_default(),
+            fx,
         );
     }
 }
 
-/// Re-ask the standing working-copy changesets whole (the refresh
-/// chip): mark computing, re-subscribe — the snapshot supersedes the
-/// old poll loop by serial.
+/// Tell the host that the agent of `session` works in `directory`.
+/// `ensure_folder` runs inside the commands of other entities, so the
+/// action is applied from the request queue.
+fn tell_folder(store: &mut Store, session: &ahp_wire::SessionId, directory: String) {
+    imba::command::Requests::push(
+        store,
+        Arc::new(ahp_wire::SessionAction {
+            host: session.host,
+            session: session.session.clone(),
+            action: StateAction::SessionWorkingDirectorySet(
+                ahp_types::actions::SessionWorkingDirectorySetAction { directory },
+            ),
+        }),
+    );
+}
+
+/// Ask the host to compute the standing working-copy change sets
+/// again (the refresh chip). What it computes arrives on the channels
+/// as actions.
 pub fn refetch(
     store: &mut Store,
     wire: imba::store::Id<ChangesWire>,
     only: Option<&ResourceLocation>,
-    fx: &mut Fx<'_>,
 ) {
     let Some(row) = of(store, wire) else {
         return;
     };
-    let changes = row.changes;
-    let riding: Vec<(ResourceLocation, ahp_wire::client::ChannelUri)> = row
+    let Some((_, client)) = &row.host else {
+        return;
+    };
+    for (_, held) in row
         .folders
         .iter()
         .filter(|(folder, _)| only.is_none_or(|only| *folder == only))
-        .filter_map(|(folder, held)| Some((folder.clone(), held.channel.clone()?)))
-        .collect();
-    let (Some(uris), Some(client)) = (row.uris.clone(), row.client.clone()) else {
-        return;
-    };
-    if riding.is_empty() {
-        return;
-    }
-    for (folder, _) in &riding {
-        Changes::mark_folder_computing(store, changes, folder);
-        Changes::nudge_folder(store, changes, folder);
-    }
-    for (folder, channel) in riding {
-        fx.push(subscribe_set(
-            wire,
-            folder,
-            client.clone(),
-            channel,
-            uris.clone(),
-        ));
+    {
+        if let Some(channel) = &held.channel {
+            client.changes.recompute_changeset(channel);
+        }
     }
 }
 
-/// The session channel's catalog action, routed here from whichever
-/// poller drained it.
-pub fn adopt_session_catalog(
+/// The channel of a session gave its state, with no actions: its
+/// catalogue is claimed. With the `first` offer of the channel the
+/// host is told the folders that the session lists here and does not
+/// hold (`ensure_folder` could not tell it: there was no state to
+/// apply the action to).
+pub fn adopt_session(
     store: &mut Store,
     home: &ahp_wire::SessionId,
     wire: imba::store::Id<ChangesWire>,
-    changed: &ahp_types::actions::SessionChangesetsChangedAction,
+    state: &SessionState,
+    first: bool,
     fx: &mut Fx<'_>,
 ) {
-    let entries = digest_catalog(changed.changesets.as_deref().unwrap_or_default());
-    subscribe_fresh(store, home, wire, entries, fx);
+    if first {
+        if let Some(uris) = of(store, wire).and_then(|row| row.uris.clone()) {
+            for folder in folders_of_session(store, wire, &home.session) {
+                let directory = uris.uri_of(&folder).into_string();
+                let known = state
+                    .working_directories()
+                    .is_some_and(|mut held| held.any(|held| held == directory));
+                if !known {
+                    tell_folder(store, home, directory);
+                }
+            }
+        }
+    }
+    adopt_catalog(
+        store,
+        home,
+        wire,
+        state.changesets().unwrap_or_default(),
+        fx,
+    );
+}
+
+/// The channel of a session closed: the host refused the subscribe,
+/// or a reconnect found the session gone. Only a folder that waits
+/// for this catalogue fails: one that another session's catalogue
+/// already served stands. The next folder sync of the session
+/// subscribes anew.
+pub fn session_closed(
+    store: &mut Store,
+    wire: imba::store::Id<ChangesWire>,
+    session: &ahp_wire::client::SessionUri,
+    reason: &str,
+) {
+    let Some(row) = of(store, wire) else {
+        return;
+    };
+    eprintln!("[hichanges] session channel closed: {reason}");
+    let (changes, history_wire) = (row.changes, row.history_wire);
+    let riding: Vec<ResourceLocation> = folders_of_session(store, wire, session)
+        .into_iter()
+        .filter(|folder| {
+            row.folders
+                .get(folder)
+                .is_some_and(|held| held.channel.is_none())
+        })
+        .collect();
+    update(store, wire, |row| {
+        row.sessions.remove_mut(session);
+    });
+    for folder in &riding {
+        Changes::fold_error(store, changes, folder, reason);
+    }
+    Changes::nudge_all_in(store, changes);
+    crate::history::session_failed(store, history_wire, &riding, reason);
+}
+
+/// The change-set catalogue of a session, as its channel holds it.
+pub fn adopt_catalog(
+    store: &mut Store,
+    home: &ahp_wire::SessionId,
+    wire: imba::store::Id<ChangesWire>,
+    changesets: &[ahp_types::state::Changeset],
+    fx: &mut Fx<'_>,
+) {
+    subscribe_fresh(store, home, wire, digest_catalog(changesets), fx);
 }
 
 /// Match catalog entries to the folders of a session that hold no
@@ -388,9 +494,9 @@ pub fn claim_channels(
         .collect()
 }
 
-/// Claim catalog channels for the folders riding this session's
-/// feed, then subscribe each fresh claim. Pure WIRE bookkeeping —
-/// the collection first hears of it when a snapshot lands.
+/// Claim catalog channels for the folders of this session, then
+/// subscribe each fresh claim. Pure WIRE bookkeeping — the collection
+/// first hears of it when the first offer of a channel lands.
 fn subscribe_fresh(
     store: &mut Store,
     home: &ahp_wire::SessionId,
@@ -415,121 +521,105 @@ fn subscribe_fresh(
     Changes::nudge_all_in(store, changes);
 
     crate::history::subscribe_fresh(store, history_wire, &session_folders, &entries, fx);
-    let Some((uris, client)) =
-        of(store, wire).and_then(|row| Some((row.uris.clone()?, row.client.clone()?)))
-    else {
+    unsubscribe_dropped(store, wire, fx);
+    let Some((uris, host)) = of(store, wire).and_then(|row| {
+        let (host, _) = row.host.as_ref()?;
+        Some((row.uris.clone()?, *host))
+    }) else {
         return;
     };
     for (folder, channel) in fresh {
-        fx.push(subscribe_set(
-            wire,
-            folder,
-            client.clone(),
-            channel,
-            uris.clone(),
-        ));
+        subscribe_set(store, fx, wire, host, folder, &channel, uris.clone());
     }
 }
 
-/// One folder's changeset subscribe — the snapshot comes home as
-/// `SnapshotLanded`, DIGESTED in the landing map on the effect
-/// worker; the UI thread receives finished entries
-/// (docs/perf-issue.md §2).
+/// Subscribe the change set of one folder. Its offers and its close
+/// go to the `Changes` collection.
 fn subscribe_set(
-    wire: imba::store::Id<ChangesWire>,
-    folder: ResourceLocation,
-    client: ahp_wire::client::Client,
-    channel: ahp_wire::client::ChannelUri,
-    uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
-) -> imba::effect::AnyEffect<Verb> {
-    AnyEffect::new(SubscribeChangesetEffect {
-        client: client.changes.clone(),
-        channel,
-    })
-    .map(move |result| {
-        Verb::Dynamic(Arc::new(SnapshotLanded {
-            wire,
-            result: result.map(|state| digest_state(&*uris, &folder, &state)),
-            folder,
-        }))
-    })
-}
-
-/// The driver's own poll relaunch: the next batch of the folder's
-/// channel comes home as `PollDrained`, digested on the worker.
-/// Bumps the folder's poll serial — the loop this launch starts is
-/// the one standing loop.
-fn relaunch_poll(
     store: &mut Store,
-    wire: imba::store::Id<ChangesWire>,
-    folder: &ResourceLocation,
     fx: &mut Fx<'_>,
+    wire: imba::store::Id<ChangesWire>,
+    host: HostId,
+    folder: ResourceLocation,
+    channel: &ChannelUri,
+    uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
 ) {
-    let Some(row) = of(store, wire) else {
-        return;
-    };
-    let Some(uris) = row.uris.clone() else {
-        return;
-    };
-    let Some(held) = row.folders.get(folder) else {
-        return;
-    };
-    let Some(channel) = held.channel.clone() else {
-        return;
-    };
-    let Some(client) = row.client.clone() else {
-        return;
-    };
-    let serial = held.serial + 1;
-    update(store, wire, |row| {
-        if let Some(mut held) = row.folders.get(folder).cloned() {
-            held.serial = serial;
-            row.folders.insert_mut(folder.clone(), held);
-        }
-    });
-    let landing = folder.clone();
-    fx.push(
-        AnyEffect::new(PollChangesetEffect {
-            client: client.changes.clone(),
-            channel,
-        })
-        .map(move |actions| {
-            Verb::Dynamic(Arc::new(PollDrained {
-                wire,
-                serial,
-                actions: digest_actions(&*uris, &landing, &actions),
-                folder: landing,
-            }))
-        }),
+    channels::subscribe::<ChangesetState>(
+        store,
+        fx,
+        host,
+        channel,
+        Arc::new(FolderSetOfferFunction { wire, folder, uris }),
     );
 }
 
-fn relaunch_session_poll(
-    store: &Store,
-    home: &ahp_wire::SessionId,
-    wire: imba::store::Id<ChangesWire>,
-    fx: &mut Fx<'_>,
-) {
-    let Some(client) = of(store, wire)
-        .filter(|row| row.sessions.contains(&home.session))
-        .and_then(|row| row.client.clone())
-    else {
-        return;
-    };
-    let landing = home.clone();
-    fx.push(
-        AnyEffect::new(ahp_wire::effects::PollSessionEffect {
-            client: client.session.clone(),
-            session: home.session.clone(),
-        })
-        .map(move |actions| {
-            Verb::Dynamic(Arc::new(SessionPolled {
-                home: landing.clone(),
-                wire,
-                actions,
-            }))
-        }),
-    );
+/// The offer function of a folder's change-set channel.
+pub struct FolderSetOfferFunction {
+    pub wire: imba::store::Id<ChangesWire>,
+    pub folder: ResourceLocation,
+    pub uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
+}
+
+impl FolderSetOfferFunction {
+    /// The set of the folder becomes what `state` says, or fails
+    /// with the reason why its channel closed.
+    fn adopt(
+        &self,
+        store: &mut Store,
+        ui: &imba::ui::UiCtx,
+        fx: &mut Fx<'_>,
+        state: Result<&ChangesetState, &str>,
+    ) {
+        let Some(changes) = of(store, self.wire).map(|row| row.changes) else {
+            return; // the driver went while the message was made
+        };
+        let digested = state
+            .map(|state| digest_state(&*self.uris, &self.folder, state))
+            .map_err(str::to_owned);
+        Changes::adopt_snapshot(store, changes, &self.folder, digested);
+        run_tail(ui, store, changes, fx);
+    }
+}
+
+impl channels::OfferFunction<ChangesetState> for FolderSetOfferFunction {
+    /// The actions received fold into the set, in order. An offer
+    /// that undoes a speculation has no action that says so: the set
+    /// is built from its state.
+    fn offer(
+        &self,
+        store: &mut Store,
+        ui: &imba::ui::UiCtx,
+        fx: &mut Fx<'_>,
+        offer: &Offer<ChangesetState>,
+    ) {
+        if offer.undoes() {
+            return self.adopt(store, ui, fx, Ok(&offer.new_state));
+        }
+        let Some(changes) = of(store, self.wire).map(|row| row.changes) else {
+            return;
+        };
+        let actions = digest_actions(
+            &*self.uris,
+            &self.folder,
+            offer.received.iter().map(|action| action.get()),
+        );
+        Changes::fold_folder(store, changes, &self.folder, actions);
+        run_tail(ui, store, changes, fx);
+    }
+
+    fn reconcile(
+        &self,
+        store: &mut Store,
+        ui: &imba::ui::UiCtx,
+        fx: &mut Fx<'_>,
+        reconcile: &channels::Reconcile<ChangesetState>,
+    ) {
+        self.adopt(store, ui, fx, Ok(&reconcile.new_state));
+    }
+
+    fn closed(&self, store: &mut Store, ui: &imba::ui::UiCtx, fx: &mut Fx<'_>, reason: &str) {
+        self.adopt(store, ui, fx, Err(reason));
+    }
 }
 
 /// The landing's application tail: the stripe bases under the
@@ -555,211 +645,10 @@ fn run_tail(
     }
 }
 
-/// A changeset subscribe answered for one folder's set.
-struct SnapshotLanded {
-    wire: imba::store::Id<ChangesWire>,
-    folder: ResourceLocation,
-    result: Result<changesview::hichanges::DigestedChangeset, String>,
-}
-
-impl imba::command::DynamicCommand for SnapshotLanded {
-    fn id(&self) -> &'static str {
-        "changes.snapshot"
-    }
-    fn name(&self) -> String {
-        "Changes Snapshot".to_owned()
-    }
-    fn perform(&self, store: &mut Store, ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        apply_snapshot(store, ui, self.wire, &self.folder, self.result.clone(), fx);
-    }
-}
-
-/// The snapshot landing's application — store-level so tests drive
-/// it the way the command does.
-pub fn apply_snapshot(
-    store: &mut Store,
-    ui: &imba::ui::UiCtx,
-    wire: imba::store::Id<ChangesWire>,
-    folder: &ResourceLocation,
-    result: Result<changesview::hichanges::DigestedChangeset, String>,
-    fx: &mut Fx<'_>,
-) {
-    let Some(changes) = of(store, wire).map(|row| row.changes) else {
-        return; // the state went while the ask flew
-    };
-    let adopted = result.is_ok();
-    Changes::adopt_snapshot(store, changes, folder, result);
-    run_tail(ui, store, changes, fx);
-    if adopted {
-        relaunch_poll(store, wire, folder, fx);
-    }
-}
-
-/// A changeset poll drained for one folder's set.
-struct PollDrained {
-    wire: imba::store::Id<ChangesWire>,
-    folder: ResourceLocation,
-    serial: u64,
-    actions: Vec<changesview::hichanges::ChangeAction>,
-}
-
-impl imba::command::DynamicCommand for PollDrained {
-    fn id(&self) -> &'static str {
-        "changes.polled"
-    }
-    fn name(&self) -> String {
-        "Changes Poll".to_owned()
-    }
-    fn perform(&self, store: &mut Store, ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        apply_poll(
-            store,
-            ui,
-            self.wire,
-            &self.folder,
-            self.serial,
-            self.actions.clone(),
-            fx,
-        );
-    }
-}
-
-/// The poll landing's application — store-level so tests drive it
-/// the way the command does.
-#[doc(hidden)]
-pub fn apply_poll(
-    store: &mut Store,
-    ui: &imba::ui::UiCtx,
-    wire: imba::store::Id<ChangesWire>,
-    folder: &ResourceLocation,
-    serial: u64,
-    actions: Vec<changesview::hichanges::ChangeAction>,
-    fx: &mut Fx<'_>,
-) {
-    let Some(row) = of(store, wire) else {
-        return;
-    };
-    let changes = row.changes;
-    let current = row
-        .folders
-        .get(folder)
-        .is_some_and(|held| held.serial == serial);
-    Changes::fold_folder(store, changes, folder, actions);
-    run_tail(ui, store, changes, fx);
-    // Only the CURRENT loop re-arms: a superseding subscribe bumped
-    // the serial and owns the next poll. A stale landing still folds
-    // its batch — a drained action is never dropped — but it does
-    // not multiply loops (docs/perf-issue.md §2).
-    if current {
-        relaunch_poll(store, wire, folder, fx);
-    }
-}
-
-/// The session channel's own landing — the WIRE is the session's, so
-/// its address rides along; the driver it feeds is the id.
-struct SessionLanded {
-    home: ahp_wire::SessionId,
-    wire: imba::store::Id<ChangesWire>,
-    result: Result<ahp_types::state::SessionState, String>,
-}
-
-impl imba::command::DynamicCommand for SessionLanded {
-    fn id(&self) -> &'static str {
-        "changes.session-landed"
-    }
-    fn name(&self) -> String {
-        "Changes Catalog".to_owned()
-    }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        let Some(row) = of(store, self.wire) else {
-            return;
-        };
-        let (changes, history_wire) = (row.changes, row.history_wire);
-        match &self.result {
-            Ok(state) => {
-                let entries = digest_catalog(state.changesets.as_deref().unwrap_or_default());
-                subscribe_fresh(store, &self.home, self.wire, entries, fx);
-                relaunch_session_poll(store, &self.home, self.wire, fx);
-            }
-            Err(error) => {
-                eprintln!("[hichanges] session subscribe failed: {error}");
-                // Only a folder that waits for this catalogue fails:
-                // one that another session's catalogue already
-                // served stands.
-                let session_folders = folders_of_session(store, self.wire, &self.home.session);
-                let riding: Vec<ResourceLocation> = of(store, self.wire)
-                    .map(|row| {
-                        session_folders
-                            .into_iter()
-                            .filter(|folder| {
-                                row.folders
-                                    .get(folder)
-                                    .is_some_and(|held| held.channel.is_none())
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for folder in &riding {
-                    Changes::fold_error(store, changes, folder, error);
-                }
-                Changes::nudge_all_in(store, changes);
-                crate::history::session_failed(store, history_wire, &riding, error);
-            }
-        }
-    }
-}
-
-/// The pump's landing: this poller and higent's drain the SAME wire
-/// feed; the winner takes the whole batch, so hand every action kind
-/// to the shared application, not just the changeset ones.
-struct SessionPolled {
-    home: ahp_wire::SessionId,
-    wire: imba::store::Id<ChangesWire>,
-    actions: Vec<StateAction>,
-}
-
-impl imba::command::DynamicCommand for SessionPolled {
-    fn id(&self) -> &'static str {
-        "changes.session-polled"
-    }
-    fn name(&self) -> String {
-        "Changes Catalog Update".to_owned()
-    }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        // The installed shell road applies the batch now; the poll
-        // re-arms here either way.
-        if let Some(road) = store
-            .get::<ahp_wire::ChannelActionsRoad>()
-            .map(|road| road.0.clone())
-        {
-            road(store, &self.home, &self.actions, fx);
-        }
-        relaunch_session_poll(store, &self.home, self.wire, fx);
-    }
-}
-
-pub(crate) struct Dispatched {
-    pub(crate) result: Result<(), String>,
-}
-
-impl imba::command::DynamicCommand for Dispatched {
-    fn id(&self) -> &'static str {
-        "changes.dispatched"
-    }
-    fn name(&self) -> String {
-        "Changes Dispatch".to_owned()
-    }
-    fn perform(&self, _store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut Fx<'_>) {
-        if let Err(error) = &self.result {
-            eprintln!("[hichanges] workingDirectorySet failed: {error}");
-        }
-    }
-}
-
 // ---------------------------------------------------------------
 // WIRE → MIRROR digestion: the changeset payload translation, run
-// on the effect worker inside the landing maps — the model never
-// sees an ahp type (docs/entities.md; the collection speaks its own
-// mirrors).
+// in the offer function — the model never sees an ahp type
+// (docs/entities.md; the collection speaks its own mirrors).
 
 #[derive(serde::Deserialize)]
 struct WireSide {
@@ -843,22 +732,22 @@ pub fn digest_state(
 ) -> DigestedChangeset {
     DigestedChangeset {
         status: status_of_wire(
-            &state.status,
-            state.error.as_ref().map(|error| error.message.as_str()),
+            state.status(),
+            state.error().map(|error| error.message.as_str()),
         ),
         entries: state
-            .files
-            .iter()
+            .files()
             .filter_map(|file| entry_of(uris, folder, file))
             .collect(),
     }
 }
 
-pub fn digest_actions(
+pub fn digest_actions<'a>(
     uris: &dyn ahp_wire::client::ResourceUriMap,
     folder: &ResourceLocation,
-    actions: &[StateAction],
+    actions: impl IntoIterator<Item = &'a StateAction>,
 ) -> Vec<ChangeAction> {
+    let actions: Vec<&StateAction> = actions.into_iter().collect();
     // A full snapshot wholesale replaces the file list, so every file
     // mutation BEFORE the batch's last one is superseded — skip its
     // conversion entirely; only status changes survive in order
@@ -867,7 +756,7 @@ pub fn digest_actions(
         .iter()
         .rposition(|action| matches!(action, StateAction::ChangesetContentChanged(_)));
     let mut digested = Vec::new();
-    for (at, action) in actions.iter().enumerate() {
+    for (at, action) in actions.into_iter().enumerate() {
         let superseded = last_content.is_some_and(|last| at < last);
         match action {
             StateAction::ChangesetContentChanged(content) if !superseded => {
@@ -921,7 +810,7 @@ pub(crate) fn status_of_wire(status: &ChangesetStatus, error: Option<&str>) -> C
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct CatalogEntry {
-    pub uri: ahp_wire::client::ChannelUri,
+    pub uri: ChannelUri,
     pub description: Option<String>,
 
     pub kind: String,
@@ -948,9 +837,11 @@ pub(crate) fn entry_serves(folder: &ResourceLocation, entry: &CatalogEntry) -> b
     entry.description.as_deref() == Some(abs.as_str()) || entry.uri.as_str().ends_with(&abs)
 }
 
-/// The batch-tail changes lane: drain the model's refetch asks onto
-/// the wire — a clean collection costs a map read.
+/// The batch-tail changes lane: unsubscribe what was detached, and
+/// drain the model's refetch asks onto the wire — a clean collection
+/// costs a map read.
 pub fn sync(store: &mut Store, wire: imba::store::Id<ChangesWire>, fx: &mut Fx<'_>) {
+    unsubscribe_dropped(store, wire, fx);
     let Some(changes) = of(store, wire).map(|row| row.changes) else {
         return;
     };
@@ -958,6 +849,6 @@ pub fn sync(store: &mut Store, wire: imba::store::Id<ChangesWire>, fx: &mut Fx<'
         return;
     }
     for only in Changes::take_refetch_asks(store, changes) {
-        refetch(store, wire, only.as_ref(), fx);
+        refetch(store, wire, only.as_ref());
     }
 }

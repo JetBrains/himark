@@ -145,6 +145,12 @@ pub trait SessionClient: Send + Sync + 'static {
         channel: ChannelUri,
         action: StateAction,
     ) -> ClientFuture<Result<(), String>>;
+
+    /// The rebase loop of this client (docs/channels.md). A client
+    /// with no wire has no channels.
+    fn channels(&self) -> crate::channels::Channels {
+        crate::channels::Channels::none()
+    }
 }
 
 /// Where a host's tailnet enrollment stands, as `tailnetServe`
@@ -174,6 +180,20 @@ pub trait ChatClient: Send + Sync + 'static {
         chat: ChatUri,
         cursor: Option<String>,
     ) -> ClientFuture<Result<TurnsPage, String>>;
+
+    /// Ask for the page of turns behind `cursor`, for a chat whose
+    /// channel is on the rebase loop: the page arrives there, as the
+    /// `chat/turnsLoaded` action (docs/channels.md).
+    fn request_turns(
+        &self,
+        chat: ChatUri,
+        cursor: Option<String>,
+    ) -> ClientFuture<Result<(), String>> {
+        let _ = (chat, cursor);
+        Box::pin(std::future::ready(Err(
+            "this host serves no turns".to_owned()
+        )))
+    }
 
     fn start_turn(
         &self,
@@ -333,6 +353,11 @@ pub trait ChangesClient: Send + Sync + 'static {
     fn poll_changeset(&self, channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
 
     fn unsubscribe_changeset(&self, channel: &ChannelUri);
+
+    /// Ask the host to compute a subscribed change set again. It is
+    /// a request with no answer to wait for: what the host computes
+    /// arrives on the channel as actions.
+    fn recompute_changeset(&self, channel: &ChannelUri);
 }
 
 /// The history facet: the commit-history channel (history@1).
@@ -1047,6 +1072,7 @@ pub fn inert() -> Client {
             subscribe_changeset(channel: ChannelUri) -> ClientFuture<Result<ahp_types::state::ChangesetState, String>>;
             poll_changeset(channel: ChannelUri) -> ClientFuture<Vec<StateAction>>;
             unsubscribe_changeset(channel: &ChannelUri) -> ();
+            recompute_changeset(channel: &ChannelUri) -> ();
         }
     }
 

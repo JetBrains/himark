@@ -218,11 +218,20 @@ pub struct WireHost {
 
     last_seen: Arc<std::sync::atomic::AtomicI64>,
 
+    /// The id of the connection made last.
+    last_connection: Arc<AtomicU64>,
+
     connector: Arc<dyn crate::transport::Connector>,
 
     /// The documents that this client serves itself, over the
     /// resources of a host without the Documents extension.
     own_documents: Arc<crate::resource_documents::ResourceDocuments>,
+
+    /// The rebase loop of this client (docs/channels.md).
+    channels: crate::channels::Channels,
+
+    /// A task is keeping the connection up (`keep_connected`).
+    keeping: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Clone, Default)]
@@ -240,6 +249,9 @@ const RECONNECT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(3)
 const DOCUMENTS_GAP: &str = "wire/documentsGap";
 
 struct Active {
+    /// Which of this client's connections it is.
+    id: crate::channels::ConnectionId,
+
     client: ahp::Client,
 
     dead: Arc<std::sync::atomic::AtomicBool>,
@@ -326,7 +338,10 @@ impl WireHost {
         static CLIENT: AtomicU64 = AtomicU64::new(1);
         let tag = format!("client#{}", CLIENT.fetch_add(1, Ordering::Relaxed));
         tracing::info!(target: "ahp_wire", client = %tag, ?discovery, "client opened");
-        Self {
+        let (channels, arriving, landing) = crate::channels::Channels::unstarted();
+        let host = Self {
+            channels: channels.clone(),
+            keeping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             state: Arc::new(Mutex::new(Arc::new(WireState::default()))),
             reconnecting: Arc::new(tokio::sync::Mutex::new(())),
             connected: Arc::new(tokio::sync::Notify::new()),
@@ -336,13 +351,17 @@ impl WireHost {
             tag,
             client_id: uuid_v4(),
             last_seen: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            last_connection: Arc::new(AtomicU64::new(0)),
             connector,
             own_documents: crate::resource_documents::ResourceDocuments::new(
                 runtime.clone(),
                 uuid_v4(),
             ),
             runtime,
-        }
+        };
+        host.runtime
+            .spawn(channels.run(Arc::new(host.twin()), arriving, landing));
+        host
     }
 
     /// This host's resources, for the documents that the client
@@ -438,9 +457,34 @@ impl WireHost {
             tag: self.tag.clone(),
             client_id: self.client_id.clone(),
             last_seen: Arc::clone(&self.last_seen),
+            last_connection: Arc::clone(&self.last_connection),
             connector: Arc::clone(&self.connector),
             own_documents: Arc::clone(&self.own_documents),
+            channels: self.channels.clone(),
+            keeping: Arc::clone(&self.keeping),
         }
+    }
+
+    /// Keep the connection up for the channels of the rebase loop:
+    /// one task, started with the first of them, dials again whenever
+    /// the connection dies. Nothing of the loop asks for a connection
+    /// the way a poll does, so without this a dead connection would
+    /// stay dead until some request happened by.
+    fn keep_connected(&self) {
+        if self.keeping.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let me = self.twin();
+        self.runtime.spawn(async move {
+            loop {
+                if let Some(active) = me.try_active() {
+                    active.died().await;
+                }
+                if me.acquire().await.is_err() {
+                    tokio::time::sleep(RECONNECT_BACKOFF).await;
+                }
+            }
+        });
     }
 
     /// Start a reconnect in the background unless one is already on
@@ -745,6 +789,7 @@ impl WireHost {
         let dial_url = url.clone();
         let dial_tag = tag.clone();
         let last_seen = Arc::clone(&self.last_seen);
+        let client_id = self.client_id.clone();
         let client = {
             tokio::time::timeout(connect_deadline, async {
                 let transport = connector
@@ -755,7 +800,9 @@ impl WireHost {
                     .map_err(|error| format!("connect: {error}"))?;
                 let initialized = client
                     .initialize(
-                        "himark".to_owned(),
+                        // The id that the host puts in the origin of
+                        // its answer to a dispatch of this client.
+                        client_id,
                         vec![ahp_types::version::PROTOCOL_VERSION.to_owned()],
                         Vec::new(),
                     )
@@ -766,7 +813,8 @@ impl WireHost {
                 // again. A cursor from the old count would tell the new
                 // host every gap is covered and lose it; follow the host.
                 let behind = last_seen.load(std::sync::atomic::Ordering::Relaxed);
-                if initialized.server_seq < behind {
+                let restarted = initialized.server_seq < behind;
+                if restarted {
                     tracing::warn!(
                         target: "ahp_wire",
                         client = %dial_tag,
@@ -814,11 +862,17 @@ impl WireHost {
                             .collect()
                     })
                     .unwrap_or_default();
-                Ok::<_, String>((client, initialized.default_directory, identity, extensions))
+                Ok::<_, String>((
+                    client,
+                    initialized.default_directory,
+                    identity,
+                    extensions,
+                    restarted,
+                ))
             })
             .await
         };
-        let (client, default_directory, (machine, os, identity), extensions) = match client {
+        let (client, default_directory, (machine, os, identity), extensions, restarted) = match client {
             Ok(outcome) => outcome?,
             Err(_) => {
                 tracing::error!(
@@ -848,6 +902,11 @@ impl WireHost {
             None => (HashMap::new(), None, Vec::new()),
         };
         let active = Arc::new(Active {
+            id: crate::channels::ConnectionId(
+                self.last_connection
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1,
+            ),
             client,
             dead,
             died: tokio::sync::Notify::new(),
@@ -861,7 +920,7 @@ impl WireHost {
             agents: Mutex::new(agents),
         });
         if previous.is_some() {
-            match tokio::time::timeout(connect_deadline, self.resume(&active)).await {
+            match tokio::time::timeout(connect_deadline, self.resume(&active, restarted)).await {
                 Ok(outcome) => outcome?,
                 Err(_) => {
                     tracing::error!(
@@ -888,7 +947,7 @@ impl WireHost {
         Ok(active)
     }
 
-    async fn resume(&self, active: &Arc<Active>) -> Result<(), String> {
+    async fn resume(&self, active: &Arc<Active>, restarted: bool) -> Result<(), String> {
         let channels: Vec<Uri> = active
             .feeds
             .lock()
@@ -901,6 +960,19 @@ impl WireHost {
         if had_root {
             subscriptions.push(ROOT.to_owned());
         }
+        // The channels of the rebase loop ride the same reconnect:
+        // the host's result for them goes to the loop, which sends
+        // again what the host never received (docs/channels.md §7).
+        // The documents that the client serves are not the host's:
+        // no connection is lost under them.
+        let loop_channels: Vec<Uri> = self
+            .channels
+            .subscribed_channels()
+            .await
+            .into_iter()
+            .filter(|channel| !channel.starts_with(crate::resource_documents::CHANNEL_PREFIX))
+            .collect();
+        subscriptions.extend(loop_channels.iter().cloned());
         let idle_terminals = {
             let world = self.snapshot();
             world.terminals.is_empty() && world.orphans.is_empty()
@@ -908,6 +980,11 @@ impl WireHost {
         if subscriptions.is_empty() && idle_terminals {
             return Ok(());
         }
+        let mut loop_subscriptions = Vec::with_capacity(loop_channels.len());
+        for channel in &loop_channels {
+            loop_subscriptions.push(active.client.attach_subscription(channel).await);
+        }
+        let on_loop: std::collections::HashSet<&Uri> = loop_channels.iter().collect();
 
         // The local ends are attached BEFORE the reconnect request, so
         // nothing the host broadcasts after re-subscribing is missed —
@@ -924,7 +1001,7 @@ impl WireHost {
                 .expect("wire feeds")
                 .get(channel)
                 .cloned()
-                .expect("a carried channel keeps its feed");
+                .expect("a channel of the loop keeps its feed");
             attached.push((sub, feed));
         }
         let root_attached = if had_root {
@@ -964,13 +1041,24 @@ impl WireHost {
             last_seen,
             "reconnecting subscriptions"
         );
-        let result = active
+        // Read as JSON: the snapshots of a reconnect hold the states of
+        // extensions too, which `ReconnectResult` cannot.
+        let result: serde_json::Value = active
             .client
-            .reconnect(self.client_id.clone(), last_seen, subscriptions)
+            .request(
+                "reconnect",
+                ahp_types::commands::ReconnectParams {
+                    channel: ROOT.to_owned(),
+                    meta: None,
+                    client_id: self.client_id.clone(),
+                    last_seen_server_seq: last_seen,
+                    subscriptions,
+                },
+            )
             .await
             .map_err(|error| format!("reconnect: {error}"))?;
-        match result {
-            ahp_types::commands::ReconnectResult::Replay(replay) => {
+        match reconnect_result(result)? {
+            ReconnectAnswer::Replay(replay) => {
                 tracing::info!(
                     target: "ahp_wire",
                     client = %self.tag,
@@ -978,11 +1066,16 @@ impl WireHost {
                     missing = replay.missing.len(),
                     "reconnect replay"
                 );
+                let mut actions = Vec::new();
                 for envelope in replay.actions {
                     self.last_seen.fetch_max(
                         envelope.server_seq as i64,
                         std::sync::atomic::Ordering::Relaxed,
                     );
+                    if on_loop.contains(&envelope.channel) {
+                        actions.push(envelope);
+                        continue;
+                    }
                     if envelope.channel == ROOT {
                         if let StateAction::RootAgentsChanged(changed) = envelope.action {
                             if let Some(feed) = active.root.lock().expect("wire root").clone() {
@@ -1002,6 +1095,7 @@ impl WireHost {
                         feed.push_replayed(envelope.server_seq, envelope.action);
                     }
                 }
+                let mut missing = Vec::new();
                 for channel in replay.missing {
                     tracing::warn!(
                         target: "ahp_wire",
@@ -1009,14 +1103,26 @@ impl WireHost {
                         %channel,
                         "channel is GONE on the host — dropping its feed"
                     );
+                    if on_loop.contains(&channel) {
+                        missing.push(channel);
+                        continue;
+                    }
                     active.feeds.lock().expect("wire feeds").remove(&channel);
                 }
+                self.channels.connection_events().send(crate::channels::ConnectionEvent::Reconnected(
+                    crate::channels::Reconnected {
+                        connection: active.id,
+                        channels: loop_channels.clone(),
+                        restarted,
+                        result: crate::channels::ReconnectResult::Replay { actions, missing },
+                    },
+                ));
             }
-            ahp_types::commands::ReconnectResult::Snapshot(snapshot) => {
+            ReconnectAnswer::Snapshots(snapshots) => {
                 tracing::warn!(
                     target: "ahp_wire",
                     client = %self.tag,
-                    snapshots = snapshot.snapshots.len(),
+                    snapshots = snapshots.len(),
                     "reconnect replay TOO OLD — fresh snapshots, the gap is lost"
                 );
                 // A document is a chain of operations, and the gap is
@@ -1034,7 +1140,36 @@ impl WireHost {
                         serde_json::json!({ "type": DOCUMENTS_GAP }),
                     ));
                 }
+                // The cursor follows the host: the next reconnect asks
+                // from these states, not from before the gap again.
+                for taken in &snapshots {
+                    self.last_seen
+                        .fetch_max(taken.server_seq.0 as i64, std::sync::atomic::Ordering::Relaxed);
+                }
+                let snapshots = snapshots
+                    .into_iter()
+                    .filter(|taken| on_loop.contains(&taken.channel))
+                    .collect();
+                self.channels.connection_events().send(crate::channels::ConnectionEvent::Reconnected(
+                    crate::channels::Reconnected {
+                        connection: active.id,
+                        channels: loop_channels.clone(),
+                        restarted,
+                        result: crate::channels::ReconnectResult::Snapshots(snapshots),
+                    },
+                ));
             }
+        }
+        // After the reconnect's answer, as the feeds are: the loop
+        // takes the answer first and the live envelopes after it.
+        for sub in loop_subscriptions {
+            pump_to_loop(
+                sub,
+                self.channels.connection_events(),
+                Arc::clone(&self.last_seen),
+                self.tag.clone(),
+                Arc::clone(&active.dead),
+            );
         }
         for (sub, feed) in attached {
             pump_channel(
@@ -1264,6 +1399,12 @@ fn pump_channel(
     tokio::spawn(async move {
         while let Some(event) = sub.recv().await {
             if let ahp::SubscriptionEvent::Action(envelope) = event {
+                // A rejected action is applied by nobody: the host
+                // answers a dispatch it did not apply with the action
+                // and a reason (docs/channels.md §7).
+                if envelope.rejection_reason.is_some() {
+                    continue;
+                }
                 if !feed.push_live(&dead, &last_seen, envelope.server_seq, envelope.action) {
                     break;
                 }
@@ -1273,6 +1414,145 @@ fn pump_channel(
         }
         tracing::info!(target: "ahp_wire", client = %client, %channel, "pump ended");
     });
+}
+
+/// Pump one channel's envelopes to the rebase loop, whole: the loop
+/// reads the origin and the rejection of each. The envelope is
+/// posted before the cursor moves, so a reconnect that reads the
+/// cursor past an envelope finds it in the loop's events already; one
+/// that reads it before is answered the envelope again, and the loop
+/// drops the copy by its sequence number.
+fn pump_to_loop(
+    mut sub: ahp::SessionSubscription,
+    events: crate::channels::ConnectionEvents,
+    last_seen: Arc<std::sync::atomic::AtomicI64>,
+    client: String,
+    dead: Arc<std::sync::atomic::AtomicBool>,
+) {
+    let channel = sub.uri().to_owned();
+    tokio::spawn(async move {
+        while let Some(event) = sub.recv().await {
+            if dead.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            if let ahp::SubscriptionEvent::Action(envelope) = event {
+                let server_seq = envelope.server_seq as i64;
+                events.send(crate::channels::ConnectionEvent::Envelope(envelope));
+                last_seen.fetch_max(server_seq, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        tracing::info!(target: "ahp_wire", client = %client, %channel, "pump ended");
+    });
+}
+
+impl crate::channels::Connection for WireHost {
+    fn client_id(&self) -> String {
+        self.client_id.clone()
+    }
+
+    fn subscribe(
+        &self,
+        channel: Uri,
+        events: crate::channels::ConnectionEvents,
+    ) -> ClientFuture<Result<(), String>> {
+        if channel.starts_with(crate::resource_documents::CHANNEL_PREFIX) {
+            return Box::pin(std::future::ready(
+                self.own_documents.follow_document(&channel, events),
+            ));
+        }
+        self.keep_connected();
+        let last_seen = Arc::clone(&self.last_seen);
+        let tag = self.tag.clone();
+        Box::pin(self.run_subscribe(move |active| {
+            let (channel, events) = (channel.clone(), events.clone());
+            let (last_seen, tag) = (Arc::clone(&last_seen), tag.clone());
+            async move {
+                // Read as JSON: the state of an extension's channel is
+                // not one that `SubscribeResult` can hold.
+                let sub = active.client.attach_subscription(&channel).await;
+                let result: serde_json::Value = active
+                    .client
+                    .request("subscribe", serde_json::json!({ "channel": channel }))
+                    .await
+                    .map_err(|error| format!("subscribe {channel}: {error}"))?;
+                // See `subscribe_pumped`: a connection declared dead
+                // meanwhile is about to close, and the reconnect that
+                // replaced it did not carry this channel.
+                if active.dead.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(format!("subscribe {channel}: the connection died under it"));
+                }
+                let snapshot = channel_snapshot(&result["snapshot"])
+                    .ok_or_else(|| format!("subscribe {channel}: the host answered no state"))?;
+                events.send(crate::channels::ConnectionEvent::Subscribed {
+                    connection: active.id,
+                    channel,
+                    state: snapshot.state,
+                    server_seq: snapshot.server_seq,
+                });
+                pump_to_loop(sub, events, last_seen, tag, Arc::clone(&active.dead));
+                Ok(())
+            }
+        }))
+    }
+
+    fn unsubscribe(&self, channel: Uri) -> ClientFuture<()> {
+        if channel.starts_with(crate::resource_documents::CHANNEL_PREFIX) {
+            self.own_documents
+                .unsubscribe_document(&crate::client::ChannelUri::new(channel));
+            return Box::pin(std::future::ready(()));
+        }
+        // A dead connection takes its subscriptions with it, and the
+        // reconnect carries only the channels the loop still holds.
+        let Some(active) = self.try_active() else {
+            return Box::pin(std::future::ready(()));
+        };
+        Box::pin(async move {
+            let died = Arc::clone(&active).died();
+            tokio::select! {
+                _ = active.client.unsubscribe(channel) => {}
+                () = died => {}
+            }
+        })
+    }
+
+    fn send(
+        &self,
+        connection: crate::channels::ConnectionId,
+        channel: Uri,
+        client_seq: crate::channels::ClientSeq,
+        action: Arc<StateAction>,
+    ) -> ClientFuture<()> {
+        if channel.starts_with(crate::resource_documents::CHANNEL_PREFIX) {
+            let origin = ahp_types::actions::ActionOrigin {
+                client_id: self.client_id.clone(),
+                client_seq: client_seq.0 as i64,
+            };
+            self.own_documents.send_document(&channel, origin, &action);
+            return Box::pin(std::future::ready(()));
+        }
+        // A dispatch made for a connection that is gone is not written
+        // on the one that replaced it: the loop sends it again when it
+        // hears of the reconnect.
+        let Some(active) = self.try_active().filter(|active| active.id == connection) else {
+            tracing::info!(target: "ahp_wire", client = %self.tag, %channel, "dispatch not sent: its connection is gone; the reconnect sends it");
+            return Box::pin(std::future::ready(()));
+        };
+        Box::pin(async move {
+            let died = Arc::clone(&active).died();
+            let sent = active.client.notify(
+                "dispatchAction",
+                ahp_types::commands::DispatchActionParams {
+                    channel,
+                    client_seq: client_seq.0 as i64,
+                    action: (*action).clone(),
+                },
+            );
+            tokio::select! {
+                _ = sent => {}
+                () = died => {}
+            }
+        })
+    }
 }
 
 fn pump_root(
@@ -1589,6 +1869,10 @@ impl SessionClient for WireHost {
         }))
     }
 
+    fn channels(&self) -> crate::channels::Channels {
+        self.channels.clone()
+    }
+
     fn dispatch_action(
         &self,
         channel: crate::client::ChannelUri,
@@ -1681,6 +1965,29 @@ impl ChatClient for WireHost {
             }
 
             Ok(capture.await)
+        }))
+    }
+
+    fn request_turns(
+        &self,
+        chat: crate::client::ChatUri,
+        cursor: Option<String>,
+    ) -> ClientFuture<Result<(), String>> {
+        let chat = chat.into_string();
+        Box::pin(self.run_ask(move |active| async move {
+            let _: serde_json::Value = active
+                .client
+                .request(
+                    "fetchTurns",
+                    FetchTurnsParams {
+                        meta: None,
+                        channel: chat,
+                        cursor,
+                    },
+                )
+                .await
+                .map_err(|error| format!("fetchTurns: {error}"))?;
+            Ok(())
         }))
     }
 
@@ -1823,6 +2130,25 @@ impl ChangesClient for WireHost {
 
     fn unsubscribe_changeset(&self, channel: &crate::client::ChannelUri) {
         let _ = self.unsubscribe_channel(channel.as_str().to_owned());
+    }
+
+    fn recompute_changeset(&self, channel: &crate::client::ChannelUri) {
+        // The host computes a change set again whenever it is
+        // subscribed, and a connection holds one subscription of a
+        // channel however often it asks. So the request is a
+        // subscribe whose answer is dropped: no feed and no pump are
+        // made for it, and the actions arrive on the subscription
+        // that the channel has.
+        let Some(active) = self.try_active() else {
+            return;
+        };
+        let channel = channel.as_str().to_owned();
+        self.runtime.spawn(async move {
+            let _: Result<serde_json::Value, _> = active
+                .client
+                .request("subscribe", serde_json::json!({ "channel": channel }))
+                .await;
+        });
     }
 }
 
@@ -3390,4 +3716,42 @@ mod tests {
         );
         std::env::remove_var("HIMARK_AHP_URL");
     }
+}
+
+/// The host's answer to a reconnect.
+enum ReconnectAnswer {
+    Replay(ahp_types::commands::ReconnectReplayResult),
+    Snapshots(Vec<crate::channels::ChannelSnapshot>),
+}
+
+fn reconnect_result(result: serde_json::Value) -> Result<ReconnectAnswer, String> {
+    if result["type"] == "replay" {
+        return serde_json::from_value(result)
+            .map(ReconnectAnswer::Replay)
+            .map_err(|error| format!("reconnect: {error}"));
+    }
+    let serde_json::Value::Array(snapshots) = &result["snapshots"] else {
+        return Err(format!("reconnect: neither a replay nor snapshots: {result}"));
+    };
+    Ok(ReconnectAnswer::Snapshots(
+        snapshots.iter().filter_map(channel_snapshot).collect(),
+    ))
+}
+
+/// One snapshot of a reconnect: a state of the protocol where it reads
+/// as one, the state of an extension otherwise.
+fn channel_snapshot(snapshot: &serde_json::Value) -> Option<crate::channels::ChannelSnapshot> {
+    use crate::channels::{ChannelSnapshot, ChannelState, ServerSeq};
+    if let Ok(snapshot) = serde_json::from_value::<ahp_types::state::Snapshot>(snapshot.clone()) {
+        return Some(ChannelSnapshot {
+            channel: snapshot.resource,
+            state: ChannelState::Protocol(snapshot.state),
+            server_seq: ServerSeq(snapshot.from_seq as u64),
+        });
+    }
+    Some(ChannelSnapshot {
+        channel: snapshot["resource"].as_str()?.to_owned(),
+        state: ChannelState::Extension(snapshot["state"].clone()),
+        server_seq: ServerSeq(snapshot["fromSeq"].as_u64()?),
+    })
 }

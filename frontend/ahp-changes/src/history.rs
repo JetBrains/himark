@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The history WIRE driver: owns the per-folder history channel
-//! subscribe/poll chains, the commit-changeset fetches, and the
-//! grow/commit dispatch asks — and applies every landing through
+//! subscribe/poll chains, the subscriptions of the commits' change
+//! sets (docs/channels.md), and the grow/commit dispatch asks — and applies every landing through
 //! the `History` collection's public mutation doors, in the
 //! collection's own MIRROR types. The wire vocabulary (clients,
 //! channels, `history_wire` payloads) lives here and never in the
@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use crate::changes::{digest_actions, digest_state, entry_serves, CatalogEntry};
 use ahp_types::actions::StateAction;
-use ahp_wire::effects::{
-    DispatchChatActionEffect, PollChangesetEffect, SubscribeChangesetEffect, SubscribeHistoryEffect,
-};
+use ahp_state::changeset::ChangesetState;
+use ahp_wire::channels::{self, Offer};
+use ahp_wire::client::{ChannelUri, HostId};
+use ahp_wire::effects::{DispatchChatActionEffect, PollChangesetEffect, SubscribeHistoryEffect};
 use changesview::hichanges::Changes;
 use changesview::hihistory::{
     CommitAuthor, CommitInfo, CommitRef, History, HistoryDelta, HistoryHead, HistorySnapshot,
@@ -43,9 +44,9 @@ pub struct HistoryWire {
     changes: imba::store::Id<changesview::hichanges::ChangeSets>,
     uris: Option<Arc<dyn ahp_wire::client::ResourceUriMap>>,
 
-    /// The client of the host, known from the first folder attached:
-    /// every channel of this driver rides it.
-    client: Option<ahp_wire::client::Client>,
+    /// The host and its client, known from the first folder
+    /// attached: every channel of this driver is the host's.
+    host: Option<(HostId, ahp_wire::client::Client)>,
     folders: rpds::HashTrieMapSync<ResourceLocation, FolderWire>,
 }
 
@@ -59,7 +60,7 @@ impl HistoryWire {
             history,
             changes,
             uris,
-            client: None,
+            host: None,
             folders: rpds::HashTrieMapSync::new_sync(),
         }
     }
@@ -95,12 +96,13 @@ fn update(
     store.put_entity(wire, row);
 }
 
-/// Attach a folder: the client is carried from the changes driver's
-/// route; the model gets an empty row.
+/// Attach a folder: the host and its client are carried from the
+/// changes driver's route; the model gets an empty row.
 pub(crate) fn ensure_folder(
     store: &mut Store,
     wire: imba::store::Id<HistoryWire>,
     folder: &ResourceLocation,
+    host: HostId,
     client: &ahp_wire::client::Client,
 ) {
     let Some(row) = of(store, wire) else {
@@ -112,7 +114,7 @@ pub(crate) fn ensure_folder(
     let (history, changes) = (row.history, row.changes);
     let client = client.clone();
     update(store, wire, |row| {
-        row.client = Some(client);
+        row.host = Some((host, client));
         row.folders.insert_mut(
             folder.clone(),
             FolderWire {
@@ -126,7 +128,8 @@ pub(crate) fn ensure_folder(
 }
 
 /// Detach each folder that is not in `folders`. The polls of a
-/// detached folder end at their next landing.
+/// detached folder end at their next landing, and the change set of
+/// a commit of it is unsubscribed at its next offer.
 pub(crate) fn keep_folders(
     store: &mut Store,
     wire: imba::store::Id<HistoryWire>,
@@ -162,7 +165,7 @@ pub(crate) fn subscribe_fresh(
     if histories.is_empty() {
         return;
     }
-    let Some(client) = row.client.clone() else {
+    let Some((_, client)) = row.host.clone() else {
         return;
     };
     let fresh: Vec<(ResourceLocation, ahp_wire::client::ChannelUri)> = row
@@ -384,7 +387,7 @@ fn relaunch_poll(
     let Some(channel) = held.channel.clone() else {
         return;
     };
-    let Some(client) = row.client.clone() else {
+    let Some((_, client)) = row.host.clone() else {
         return;
     };
     let landing = folder.clone();
@@ -466,8 +469,8 @@ impl imba::command::DynamicCommand for Polled {
     }
 }
 
-/// Fetch a commit's files into its change set, then keep polling the
-/// commit's changeset channel while the set computes.
+/// Fetch a commit's files into its change set: the commit's channel
+/// is subscribed while the set computes.
 pub(crate) fn fetch_commit_files(
     store: &mut Store,
     wire: imba::store::Id<HistoryWire>,
@@ -482,137 +485,130 @@ pub(crate) fn fetch_commit_files(
     if Changes::commit_generation(store, changes, folder, commit) > 0 {
         return;
     }
-    let Some(held) = of(store, wire).and_then(|row| row.folders.get(folder)) else {
-        return;
-    };
-    let Some(channel) = held.commit_channels.get(commit.as_str()).cloned() else {
-        return;
-    };
-    let Some(uris) = of(store, wire).and_then(|row| row.uris.clone()) else {
-        return;
-    };
-    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
-        return;
-    };
-    // Mark the SET computing (it exists from the row's birth).
-    Changes::mark_commit_computing(store, changes, folder, commit);
-    let (landing, commit_id) = (folder.clone(), commit.to_owned());
-    fx.push(
-        AnyEffect::new(SubscribeChangesetEffect {
-            client: client.changes.clone(),
-            channel,
-        })
-        .map(move |result| {
-            Verb::Dynamic(Arc::new(CommitFilesLanded {
-                wire,
-                folder: landing.clone(),
-                commit: commit_id.clone(),
-                result: result.map(|state| digest_state(&*uris, &landing, &state)),
-            }))
-        }),
-    );
-}
-
-/// A commit's changeset snapshot landed: adopt onto the SET, then
-/// keep polling while it computes, let go once it is ready.
-struct CommitFilesLanded {
-    wire: imba::store::Id<HistoryWire>,
-    folder: ResourceLocation,
-    commit: changesview::hichanges::Revision,
-    result: Result<changesview::hichanges::DigestedChangeset, String>,
-}
-
-impl imba::command::DynamicCommand for CommitFilesLanded {
-    fn id(&self) -> &'static str {
-        "history.commit-files"
-    }
-    fn name(&self) -> String {
-        "Commit Files".to_owned()
-    }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        let Some(changes) = of(store, self.wire).map(|row| row.changes) else {
-            return;
-        };
-        Changes::adopt_commit_state(store, changes, &self.folder, &self.commit, &self.result);
-        settle_commit_fetch(store, self.wire, &self.folder, &self.commit, fx);
-    }
-}
-
-/// Streamed updates for a commit set's changeset channel.
-struct CommitFilesPolled {
-    wire: imba::store::Id<HistoryWire>,
-    folder: ResourceLocation,
-    commit: changesview::hichanges::Revision,
-    actions: Vec<changesview::hichanges::ChangeAction>,
-}
-
-impl imba::command::DynamicCommand for CommitFilesPolled {
-    fn id(&self) -> &'static str {
-        "history.commit-files-polled"
-    }
-    fn name(&self) -> String {
-        "Commit Files Update".to_owned()
-    }
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut Fx<'_>) {
-        let Some(changes) = of(store, self.wire).map(|row| row.changes) else {
-            return;
-        };
-        Changes::fold_commit_actions(
-            store,
-            changes,
-            &self.folder,
-            &self.commit,
-            self.actions.clone(),
-        );
-        settle_commit_fetch(store, self.wire, &self.folder, &self.commit, fx);
-    }
-}
-
-fn settle_commit_fetch(
-    store: &mut Store,
-    wire: imba::store::Id<HistoryWire>,
-    folder: &ResourceLocation,
-    commit: &changesview::hichanges::Revision,
-    fx: &mut Fx<'_>,
-) {
-    let Some(row) = of(store, wire) else {
-        return;
-    };
-    let changes = row.changes;
     let Some(held) = row.folders.get(folder) else {
         return;
     };
     let Some(channel) = held.commit_channels.get(commit.as_str()).cloned() else {
         return;
     };
-    let Some(set) = Changes::commit_set(store, changes, folder, commit) else {
+    let (Some(uris), Some((host, _))) = (row.uris.clone(), row.host.clone()) else {
         return;
     };
-    let Some(uris) = of(store, wire).and_then(|row| row.uris.clone()) else {
-        return;
-    };
-    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
-        return;
-    };
-    match set.status {
-        changesview::hichanges::ChangesStatus::Computing => {
-            let (landing, commit_id) = (folder.clone(), commit.to_owned());
-            fx.push(
-                AnyEffect::new(PollChangesetEffect {
-                    client: client.changes.clone(),
-                    channel,
-                })
-                .map(move |actions| {
-                    Verb::Dynamic(Arc::new(CommitFilesPolled {
-                        wire,
-                        folder: landing.clone(),
-                        commit: commit_id.clone(),
-                        actions: digest_actions(&*uris, &landing, &actions),
-                    }))
-                }),
-            );
+    // Mark the SET computing (it exists from the row's birth).
+    Changes::mark_commit_computing(store, changes, folder, commit);
+    channels::subscribe::<ChangesetState>(
+        store,
+        fx,
+        host,
+        &channel,
+        Arc::new(CommitSetOfferFunction {
+            wire,
+            host,
+            folder: folder.clone(),
+            commit: commit.to_owned(),
+            channel: channel.clone(),
+            uris,
+        }),
+    );
+}
+
+/// The offer function of a commit's change-set channel. A set that
+/// computes no more is whole, and its channel is unsubscribed.
+struct CommitSetOfferFunction {
+    wire: imba::store::Id<HistoryWire>,
+    host: HostId,
+    folder: ResourceLocation,
+    commit: changesview::hichanges::Revision,
+    channel: ChannelUri,
+    uris: Arc<dyn ahp_wire::client::ResourceUriMap>,
+}
+
+impl CommitSetOfferFunction {
+    /// The collection that holds the set. With the folder detached
+    /// while the set computed there is none, and the channel is
+    /// unsubscribed.
+    fn changes(&self, store: &mut Store, fx: &mut Fx<'_>) -> Option<imba::store::Id<changesview::hichanges::ChangeSets>> {
+        let changes = of(store, self.wire)
+            .filter(|row| row.folders.contains_key(&self.folder))
+            .map(|row| row.changes);
+        if changes.is_none() {
+            channels::unsubscribe(store, fx, self.host, &self.channel);
         }
-        _ => client.changes.unsubscribe_changeset(&channel),
+        changes
+    }
+
+    fn unsubscribe_when_whole(
+        &self,
+        store: &mut Store,
+        changes: imba::store::Id<changesview::hichanges::ChangeSets>,
+        fx: &mut Fx<'_>,
+    ) {
+        let computing = Changes::commit_set(store, changes, &self.folder, &self.commit)
+            .is_some_and(|set| {
+                matches!(set.status, changesview::hichanges::ChangesStatus::Computing)
+            });
+        if !computing {
+            channels::unsubscribe(store, fx, self.host, &self.channel);
+        }
+    }
+
+    fn adopt(&self, store: &mut Store, fx: &mut Fx<'_>, state: &ChangesetState) {
+        let Some(changes) = self.changes(store, fx) else {
+            return;
+        };
+        let digested = digest_state(&*self.uris, &self.folder, state);
+        Changes::adopt_commit_state(store, changes, &self.folder, &self.commit, &Ok(digested));
+        self.unsubscribe_when_whole(store, changes, fx);
+    }
+}
+
+impl channels::OfferFunction<ChangesetState> for CommitSetOfferFunction {
+    /// The actions received fold into the set, in order. An offer
+    /// that undoes a speculation has no action that says so: the set
+    /// is built from its state.
+    fn offer(
+        &self,
+        store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut Fx<'_>,
+        offer: &Offer<ChangesetState>,
+    ) {
+        if offer.undoes() {
+            return self.adopt(store, fx, &offer.new_state);
+        }
+        let Some(changes) = self.changes(store, fx) else {
+            return;
+        };
+        let actions = digest_actions(
+            &*self.uris,
+            &self.folder,
+            offer.received.iter().map(|action| action.get()),
+        );
+        Changes::fold_commit_actions(store, changes, &self.folder, &self.commit, actions);
+        self.unsubscribe_when_whole(store, changes, fx);
+    }
+
+    fn reconcile(
+        &self,
+        store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut Fx<'_>,
+        reconcile: &channels::Reconcile<ChangesetState>,
+    ) {
+        self.adopt(store, fx, &reconcile.new_state);
+    }
+
+    fn closed(&self, store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut Fx<'_>, reason: &str) {
+        let Some(changes) = of(store, self.wire).map(|row| row.changes) else {
+            return;
+        };
+        Changes::adopt_commit_state(
+            store,
+            changes,
+            &self.folder,
+            &self.commit,
+            &Err(reason.to_owned()),
+        );
     }
 }
 
@@ -636,7 +632,7 @@ pub(crate) fn grow(
     let Some(channel) = held.channel.clone() else {
         return;
     };
-    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
+    let Some((_, client)) = of(store, wire).and_then(|row| row.host.clone()) else {
         return;
     };
     fx.push(
@@ -651,7 +647,7 @@ pub(crate) fn grow(
                 },
             )),
         })
-        .map(move |result| Verb::Dynamic(Arc::new(crate::changes::Dispatched { result }))),
+        .map(move |result| Verb::Dynamic(Arc::new(Dispatched { result }))),
     );
 }
 
@@ -669,7 +665,7 @@ pub(crate) fn commit(
     let Some(channel) = held.channel.clone() else {
         return;
     };
-    let Some(client) = of(store, wire).and_then(|row| row.client.clone()) else {
+    let Some((_, client)) = of(store, wire).and_then(|row| row.host.clone()) else {
         return;
     };
     fx.push(
@@ -683,8 +679,28 @@ pub(crate) fn commit(
                 },
             )),
         })
-        .map(move |result| Verb::Dynamic(Arc::new(crate::changes::Dispatched { result }))),
+        .map(move |result| Verb::Dynamic(Arc::new(Dispatched { result }))),
     );
+}
+
+/// The answer to a dispatch on the history channel, which is not a
+/// channel of the rebase loop: a send that failed is logged.
+struct Dispatched {
+    result: Result<(), String>,
+}
+
+impl imba::command::DynamicCommand for Dispatched {
+    fn id(&self) -> &'static str {
+        "history.dispatched"
+    }
+    fn name(&self) -> String {
+        "History Dispatch".to_owned()
+    }
+    fn perform(&self, _store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut Fx<'_>) {
+        if let Err(error) = &self.result {
+            eprintln!("[hihistory] dispatch failed: {error}");
+        }
+    }
 }
 
 /// The batch-tail history lane: drain the model's asks onto the

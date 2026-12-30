@@ -7747,13 +7747,21 @@ fn a_dirless_session_gains_a_folder_and_switches_edits() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
-    assert!(
-        manifests()
-            .iter()
-            .any(|manifest| manifest.contains("files")),
-        "the grant persisted: {:?}",
-        manifests()
-    );
+    // The folder is in the mirror as soon as it is applied; the host
+    // saves it when the dispatch reaches it.
+    let started = std::time::Instant::now();
+    while !manifests()
+        .iter()
+        .any(|manifest| manifest.contains("files"))
+    {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "the grant persisted: {:?}",
+            manifests()
+        );
+        settle(&mut engine);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 #[test]

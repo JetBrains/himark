@@ -364,7 +364,7 @@ fn fetched_commit_files_expand_with_pinned_sides() {
         &Ok(ahp_changes::changes::digest_state(
             &FileUris,
             &folder,
-            &ready(vec![file]),
+            &ahp_state::WireState::of_wire(ready(vec![file])),
         )),
     );
     let mut items = rpds::HashTrieMapSync::new_sync();

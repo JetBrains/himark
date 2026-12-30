@@ -27,20 +27,6 @@ use super::state::HostStatus;
 pub(crate) struct HostFeeds {
     drains: rpds::HashTrieMapSync<HostId, CancellationToken>,
     listed: rpds::HashTrieSetSync<HostId>,
-    /// The sessions whose standing poll is in flight — ONE chain per
-    /// session: a re-entry (the drawer pick of a session already
-    /// open) must not start a second drain on the same feed.
-    polls: rpds::HashTrieSetSync<ahp_wire::SessionId>,
-}
-
-impl HostFeeds {
-    /// The session left the catalog: whatever poll it had is no
-    /// longer a chain to guard — a re-entry starts a fresh one.
-    pub(crate) fn forget_session_poll(store: &mut Store, key: &ahp_wire::SessionId) {
-        Self::update(store, |feeds| {
-            feeds.polls.remove_mut(key);
-        });
-    }
 }
 
 impl HostFeeds {
@@ -60,6 +46,7 @@ impl HostFeeds {
 /// yet, with the reason; `Reconnecting` of one whose link dropped.
 /// A nudge (`RetryHosts`, `RefreshHosts`) only asks sooner.
 pub fn sync_sessions_lane(store: &mut Store, fx: &mut Fx<'_>) {
+    super::channel::unsubscribe_left(store, fx);
     for (server, record) in Agents::list(store) {
         match record.status {
             HostStatus::Idle => connect(store, server, fx),
@@ -328,61 +315,5 @@ impl DynamicCommand for ConnectHost {
 
     fn perform(&self, store: &mut Store, _ui: &UiCtx, fx: &mut Fx<'_>) {
         connect(store, self.0, fx);
-    }
-}
-
-/// The session MIRROR's lifeline: one standing long-poll per entered
-/// session, draining the wire's session-channel feed into the local
-/// mirror (`channel::apply_channel_actions`) and re-arming itself.
-/// The chain's one legitimate end is a disposed session. A second
-/// ask while one is in flight is a no-op: one chain per session.
-pub fn relaunch_session_poll(store: &mut Store, key: ahp_wire::SessionId, fx: &mut Fx<'_>) {
-    let Some(client) = Servers::client(store, key.host) else {
-        return;
-    };
-    let in_flight = store
-        .get::<HostFeeds>()
-        .is_some_and(|feeds| feeds.polls.contains(&key));
-    if in_flight {
-        return;
-    }
-    HostFeeds::update(store, |feeds| {
-        feeds.polls.insert_mut(key.clone());
-    });
-    fx.push(
-        AnyEffect::new(ahp_wire::effects::PollSessionEffect {
-            client: client.session.clone(),
-            session: key.session.clone(),
-        })
-        .map(move |actions| {
-            Verb::once(SessionActionsLanded {
-                key: key.clone(),
-                actions,
-            })
-        }),
-    );
-}
-
-struct SessionActionsLanded {
-    key: ahp_wire::SessionId,
-    actions: Vec<ahp_types::actions::StateAction>,
-}
-
-impl DynamicOnceCommand for SessionActionsLanded {
-    fn perform(self: Box<Self>, store: &mut Store, _ui: &UiCtx, fx: &mut Fx<'_>) {
-        // This landing ENDS the in-flight poll; the re-arm below is
-        // the chain's next link.
-        HostFeeds::forget_session_poll(store, &self.key);
-        super::channel::apply_channel_actions(store, &self.key, &self.actions, fx);
-        if Agents::live_session(store, &self.key).is_some() {
-            relaunch_session_poll(store, self.key, fx);
-        } else {
-            // Anything else parked here is a mirror frozen for good,
-            // so the retirement leaves a trace.
-            eprintln!(
-                "[higent] session poll retired: {} is no longer live",
-                self.key.session.as_str()
-            );
-        }
     }
 }

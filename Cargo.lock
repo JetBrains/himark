@@ -187,6 +187,7 @@ dependencies = [
 name = "ahp-changes"
 version = "0.1.0"
 dependencies = [
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "changesview",
@@ -205,6 +206,7 @@ version = "0.1.0"
 dependencies = [
  "ahp-locations",
  "ahp-lsp",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",
@@ -300,6 +302,7 @@ dependencies = [
  "ahp-docsync",
  "ahp-locations",
  "ahp-lsp",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",
@@ -323,6 +326,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ahp-state"
+version = "0.1.0"
+dependencies = [
+ "ahp",
+ "ahp-types",
+ "jiff",
+ "operation",
+ "proptest",
+ "rebase",
+ "rope",
+ "rpds",
+ "serde_json",
+ "text",
+]
+
+[[package]]
 name = "ahp-types"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -338,12 +357,14 @@ name = "ahp-wire"
 version = "0.1.0"
 dependencies = [
  "ahp",
+ "ahp-state",
  "ahp-types",
  "base64 0.22.1",
  "editor",
  "himark-ahp-ext-types",
  "humantime",
  "imba",
+ "rebase",
  "rpds",
  "serde",
  "serde_json",
@@ -3642,6 +3663,7 @@ dependencies = [
  "ahp-locations",
  "ahp-lsp",
  "ahp-session",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",
@@ -4148,6 +4170,7 @@ dependencies = [
  "ahp-locations",
  "ahp-lsp",
  "ahp-session",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",
@@ -4231,6 +4254,7 @@ dependencies = [
  "peeker",
  "rebase",
  "recents",
+ "rpds",
  "serde_json",
  "tempfile",
  "terminals",
@@ -4249,6 +4273,7 @@ dependencies = [
  "ahp-locations",
  "ahp-lsp",
  "ahp-session",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",
@@ -7387,6 +7412,7 @@ name = "rebase"
 version = "0.1.0"
 dependencies = [
  "operation",
+ "rpds",
  "text",
  "tokio",
 ]
@@ -10997,6 +11023,7 @@ dependencies = [
  "ahp-locations",
  "ahp-lsp",
  "ahp-session",
+ "ahp-state",
  "ahp-types",
  "ahp-wire",
  "canvas",

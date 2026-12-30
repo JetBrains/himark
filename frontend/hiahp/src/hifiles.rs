@@ -9,7 +9,6 @@ use ::filetree::{SessionTree, SessionTreeView, TreeCommand};
 
 use std::sync::Arc;
 
-use imba::effect::AnyEffect;
 use imba::store::Store;
 
 use editor::location::ResourceLocation;
@@ -49,26 +48,28 @@ pub fn open_panel(
     panel
 }
 
-/// The remove-from-session dispatch: the ask rides the session's
-/// agent channel; the row itself leaves via the stale-roots gate
-/// when the echo lands.
+/// The remove-from-session ask: the folder leaves the session on
+/// its channel. The tree performs inside its own command, so the
+/// action is applied from the request queue; the row itself leaves
+/// via the stale-roots gate when the mirror of the session follows.
 fn remove_from_session(
     workspace: ahp_wire::SessionId,
-) -> Arc<dyn Fn(&Store, ResourceLocation) -> Option<AnyEffect<TreeCommand>> + Send + Sync> {
+) -> Arc<dyn Fn(&mut Store, ResourceLocation) + Send + Sync> {
     Arc::new(move |store, target| {
-        let client = ahp_wire::client::Servers::client(store, workspace.host)?;
-        let uris = ahp_session::session::state::Hosts::uris(store, workspace.host)?;
+        let Some(uris) = ahp_session::session::state::Hosts::uris(store, workspace.host) else {
+            return;
+        };
         use ahp_types::actions as wire;
         let directory = uris.uri_of(&target).as_str().to_owned();
-        Some(
-            AnyEffect::new(ahp_wire::effects::DispatchChatActionEffect {
-                client: client.session.clone(),
-                channel: workspace.session.as_channel(),
+        imba::command::Requests::push(
+            store,
+            Arc::new(ahp_wire::SessionAction {
+                host: workspace.host,
+                session: workspace.session.clone(),
                 action: wire::StateAction::SessionWorkingDirectoryRemoved(
                     wire::SessionWorkingDirectoryRemovedAction { directory },
                 ),
-            })
-            .map(TreeCommand::Dispatched),
-        )
+            }),
+        );
     })
 }

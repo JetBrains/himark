@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use ahp_types::actions::StateAction;
-use ahp_types::state::{ChatState, SessionState};
+use ahp_types::state::ChatState;
 use imba::effect::EffectHandler;
 
 use crate::client::{FileEditContents, RootInfo, ServerEvent, SessionsPage, TurnsPage};
 use crate::effects::{
     CancelTurnEffect, ConnectServerEffect, CreateChatEffect, CreateSessionEffect,
     DispatchChatActionEffect, DisposeSessionEffect, FetchFileEditEffect, FetchTurnsEffect,
-    ListSessionsEffect, PollChatActionsEffect, PollServerEffect, PollSessionEffect,
-    StartTurnEffect, SubscribeChatEffect, SubscribeSessionEffect,
+    ListSessionsEffect, PollChatActionsEffect, PollServerEffect, StartTurnEffect,
+    SubscribeChatEffect,
 };
 
 pub struct HandleConnectServer;
@@ -73,22 +73,6 @@ impl EffectHandler<DisposeSessionEffect> for HandleDisposeSession {
     }
 }
 
-pub struct HandleSubscribeSession;
-
-impl EffectHandler<SubscribeSessionEffect> for HandleSubscribeSession {
-    async fn handle(&self, effect: SubscribeSessionEffect) -> Result<SessionState, String> {
-        effect.client.subscribe_session(effect.session).await
-    }
-}
-
-pub struct HandlePollSession;
-
-impl EffectHandler<PollSessionEffect> for HandlePollSession {
-    async fn handle(&self, effect: PollSessionEffect) -> Vec<StateAction> {
-        effect.client.poll_session(effect.session).await
-    }
-}
-
 pub struct HandleCreateChat;
 
 impl EffectHandler<CreateChatEffect> for HandleCreateChat {
@@ -113,6 +97,14 @@ impl EffectHandler<FetchTurnsEffect> for HandleFetchTurns {
     }
 }
 
+pub struct HandleRequestTurns;
+
+impl EffectHandler<crate::effects::RequestTurnsEffect> for HandleRequestTurns {
+    async fn handle(&self, effect: crate::effects::RequestTurnsEffect) -> Result<(), String> {
+        effect.client.request_turns(effect.chat, effect.cursor).await
+    }
+}
+
 pub struct HandleStartTurn;
 
 impl EffectHandler<StartTurnEffect> for HandleStartTurn {
@@ -121,17 +113,6 @@ impl EffectHandler<StartTurnEffect> for HandleStartTurn {
             .client
             .start_turn(effect.chat, effect.text, effect.attachments, effect.model)
             .await
-    }
-}
-
-pub struct HandleSubscribeChangeset;
-
-impl EffectHandler<crate::effects::SubscribeChangesetEffect> for HandleSubscribeChangeset {
-    async fn handle(
-        &self,
-        effect: crate::effects::SubscribeChangesetEffect,
-    ) -> Result<ahp_types::state::ChangesetState, String> {
-        effect.client.subscribe_changeset(effect.channel).await
     }
 }
 

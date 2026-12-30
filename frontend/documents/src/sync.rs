@@ -68,11 +68,12 @@ impl SyncEdit {
     }
 }
 
-impl rebase::Action for SyncEdit {
-    type State = SyncState;
-
-    fn apply(self, state: &mut SyncState) -> Option<Self> {
-        let base = state.log.clone();
+impl SyncEdit {
+    /// The operation that this edit is on `state`, and the identity
+    /// that it is recorded under there; nothing when nothing of it is
+    /// left. An edit made on another state than this one is carried
+    /// over what happened between the two, and is a new instance.
+    pub fn on(&self, state: &SyncState) -> Option<(Operation, EditIdentity)> {
         let (op, identity) = match self {
             Self::Theirs { resolve } => (resolve(&state.text)?, EditIdentity::mint()),
 
@@ -81,25 +82,39 @@ impl rebase::Action for SyncEdit {
                 op,
                 identity,
             } => match made_on.head() == state.log.head() {
-                true => (op, identity),
+                true => (op.clone(), *identity),
 
                 false => {
-                    let arrow = bridge(&made_on, &state.log)
+                    let arrow = bridge(made_on, &state.log)
                         .filter(|arrow| arrow.old_len() == op.old_len())?;
                     (op.transform(&arrow), EditIdentity::mint())
                 }
             },
         };
-        if op.is_empty()
+        let nothing = op.is_empty()
             || op
                 .iter()
-                .all(|step| matches!(step, operation::op::Op::Retain(_)))
-        {
-            return None;
-        }
-        let old_len = state.text.byte_count().min(u32::MAX as usize) as u32;
-        state.text = state.text.edit(&op);
-        state.log.record_as(identity, &op, old_len);
+                .all(|step| matches!(step, operation::op::Op::Retain(_)));
+        (!nothing).then_some((op, identity))
+    }
+}
+
+impl SyncState {
+    /// Apply an operation and record it under `identity`.
+    pub fn edit(&mut self, op: &Operation, identity: EditIdentity) {
+        let old_len = self.text.byte_count().min(u32::MAX as usize) as u32;
+        self.text = self.text.edit(op);
+        self.log.record_as(identity, op, old_len);
+    }
+}
+
+impl rebase::Action for SyncEdit {
+    type State = SyncState;
+
+    fn apply(self, state: &mut SyncState) -> Option<Self> {
+        let base = state.log.clone();
+        let (op, identity) = self.on(state)?;
+        state.edit(&op, identity);
         Some(Self::Ours { base, op, identity })
     }
 }

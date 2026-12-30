@@ -120,6 +120,9 @@ editor = { path = "../editor" }
 text = { path = "../text" }
 operation = { path = "../operation" }
 rebase = { path = "../rebase" }
+ahp-state = { path = "../ahp-state" }
+rpds = "1"
+ahp-wire = { path = "../ahp-wire", features = ["test-support"] }
 terminals = { path = "../terminals" }
 filetree = { path = "../filetree" }
 locations = { path = "../locations" }
@@ -164,6 +167,10 @@ required-features = ["capi"]
 
 [[test]]
 name = "reconnect_tests"
+required-features = ["capi"]
+
+[[test]]
+name = "channel_tests"
 required-features = ["capi"]
 
 [[test]]

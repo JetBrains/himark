@@ -24,6 +24,7 @@
 pub mod codec;
 use codec::{resolve_wire, wire_operation};
 mod rules;
+pub mod speculation;
 
 use std::sync::Arc;
 

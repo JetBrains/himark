@@ -33,6 +33,7 @@ filetree = { path = "../filetree" }
 terminals = { path = "../terminals" }
 hikit = { path = "../hikit" }
 ahp-wire = { path = "../ahp-wire" }
+ahp-state = { path = "../ahp-state" }
 ahp-session = { path = "../ahp-session" }
 ahp-changes = { path = "../ahp-changes" }
 ahp-comments = { path = "../ahp-comments" }

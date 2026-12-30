@@ -29,7 +29,7 @@ fn open_view(
         workspace.trees,
         &folders,
         Arc::new(move |_store: &Store| mirror.lock().unwrap().clone()),
-        Arc::new(|_store: &Store, _target| None),
+        Arc::new(|_store: &mut Store, _target| {}),
         reveal,
         Rows::Compact,
         fx,
@@ -1387,7 +1387,7 @@ fn plain_rows_give_each_directory_a_row() {
             let folders = folders.clone();
             move |_store: &Store| folders.clone()
         }),
-        Arc::new(|_store: &Store, _target| None),
+        Arc::new(|_store: &mut Store, _target| {}),
         None,
         Rows::Plain,
         &mut imba::effect::Batch::new().effects(),

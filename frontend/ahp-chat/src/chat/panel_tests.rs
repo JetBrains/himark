@@ -14,7 +14,7 @@ use ahp_types::actions::{
 };
 use ahp_types::common::StringOrMarkdown;
 use ahp_types::state::{
-    ChatState, ErrorInfo, ErrorResponsePart, MarkdownResponsePart, Message, MessageKind,
+    ErrorInfo, ErrorResponsePart, MarkdownResponsePart, Message, MessageKind,
     MessageOrigin, PendingMessageKind, ResponsePart, ToolCallResult, Turn as WireTurn, TurnState,
 };
 
@@ -49,7 +49,27 @@ fn panel(store: &mut Store, chat: &str) -> ChatPanel {
         crate::chats::Catalog::noop(),
     );
     panel.state = Link::Ready;
+    // The record of the chat channel, standing on an empty chat: what
+    // the host does is played with `feed`, `land` and `land_older`.
+    channels::subscribed_on::<ChatState>(
+        store,
+        host,
+        &panel.chat.as_channel(),
+        ChatState::of_wire(snapshot(chat, Vec::new(), None)),
+    );
     panel
+}
+
+/// An offer reaches the panel, the way its offer function delivers it.
+fn offered(panel: &mut ChatPanel, store: &mut Store, offer: Offer<ChatState>) {
+    let mut batch = imba::effect::Batch::new();
+    panel.offer(store, ui(), &offer, &mut batch.effects());
+}
+
+/// A reconcile reaches the panel, the way its offer function delivers it.
+fn reconciled(panel: &mut ChatPanel, store: &mut Store, reconcile: Reconcile<ChatState>) {
+    let mut batch = imba::effect::Batch::new();
+    panel.reconcile(store, ui(), &reconcile, &mut batch.effects());
 }
 
 fn mount(panel: &mut ChatPanel, store: &mut Store) -> ChatViewId {
@@ -59,9 +79,16 @@ fn mount(panel: &mut ChatPanel, store: &mut Store) -> ChatViewId {
     id
 }
 
+/// The host confirms what was sent and applies `actions`.
 fn feed(panel: &mut ChatPanel, store: &mut Store, actions: Vec<StateAction>) {
-    let mut batch = imba::effect::Batch::new();
-    panel.apply_actions(store, ui(), actions, &mut batch.effects());
+    let offer = channels::host_applies::<ChatState>(
+        store,
+        panel.server,
+        &panel.chat.as_channel(),
+        actions,
+    )
+    .expect("the record of the chat");
+    offered(panel, store, offer);
 }
 
 fn send(panel: &mut ChatPanel, store: &mut Store, text: &str) -> bool {
@@ -89,14 +116,41 @@ fn submit(panel: &mut ChatPanel, store: &mut Store, view: ChatViewId, text: &str
     );
 }
 
-fn land(panel: &mut ChatPanel, store: &mut Store, state: ChatState) {
-    let mut batch = imba::effect::Batch::new();
-    panel.apply_snapshot(store, ui(), Ok(state), &mut batch.effects());
+/// The host answers a reconnect with its state: a reconcile.
+fn land(panel: &mut ChatPanel, store: &mut Store, state: ahp_types::state::ChatState) {
+    let reconcile = channels::host_replaces_state::<ChatState>(
+        store,
+        panel.server,
+        &panel.chat.as_channel(),
+        ChatState::of_wire(state),
+    )
+    .expect("the record of the chat");
+    reconciled(panel, store, reconcile);
 }
 
+/// The page behind the cursor arrives, as the action it is.
 fn land_older(panel: &mut ChatPanel, store: &mut Store, page: ahp_wire::client::TurnsPage) {
-    let mut batch = imba::effect::Batch::new();
-    panel.apply_older(store, ui(), Ok(page), &mut batch.effects());
+    feed(
+        panel,
+        store,
+        vec![StateAction::ChatTurnsLoaded(
+            ahp_types::actions::ChatTurnsLoadedAction {
+                turns: page.turns,
+                turns_next_cursor: page.next_cursor,
+            },
+        )],
+    );
+}
+
+/// Is the loader at the top of a mount armed: does it take an
+/// activation?
+fn loader_armed(panel: &ChatPanel, view: ChatViewId) -> bool {
+    let laid = panel.views.get(&view).expect("the view record");
+    let armed = matches!(
+        laid.rows.content().rows().next(),
+        Some(ChatRow::Loader { armed: true })
+    );
+    armed
 }
 
 // ----------------------------------------------------------------------
@@ -153,10 +207,12 @@ fn user(text: &str) -> Message {
     }
 }
 
+/// A turn starts at a timestamp: the wire state settles a turn only
+/// from a start that is one.
 fn started(turn: &str, text: &str) -> StateAction {
     StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: turn.to_owned(),
-        started_at: String::new(),
+        started_at: "2026-01-01T00:00:00.000Z".to_owned(),
         message: user(text),
         queued_message_id: None,
         meta: None,
@@ -315,8 +371,12 @@ fn said_turn(id: &str, prompt: &str, reply: &str) -> WireTurn {
     }
 }
 
-fn snapshot(chat: &str, turns: Vec<WireTurn>, cursor: Option<&str>) -> ChatState {
-    ChatState {
+fn snapshot(
+    chat: &str,
+    turns: Vec<WireTurn>,
+    cursor: Option<&str>,
+) -> ahp_types::state::ChatState {
+    ahp_types::state::ChatState {
         resource: chat.to_owned(),
         title: "a chat".to_owned(),
         status: 0,
@@ -336,7 +396,7 @@ fn snapshot(chat: &str, turns: Vec<WireTurn>, cursor: Option<&str>) -> ChatState
 }
 
 // ======================================================================
-// A. The send road: write-ahead, no placeholder.
+// A. The send road: applied to the speculative state, then sent.
 
 #[test]
 fn a_sent_message_is_on_screen_at_once() {
@@ -414,49 +474,170 @@ fn a_message_before_the_link_is_ready_is_not_sent() {
 }
 
 #[test]
-fn a_send_the_host_refused_says_so_in_place() {
+fn a_sent_message_is_on_screen_before_anything_is_answered() {
     let mut store = Store::new();
     let mut panel = panel(&mut store, "chat:a7");
+    let view = mount(&mut panel, &mut store);
+    let channel = panel.chat.as_channel();
+
+    // The effects of the send are never run: nothing leaves, and no
+    // host answers.
+    let mut batch = imba::effect::Batch::new();
+    assert!(panel.send_text(
+        &mut store,
+        ui(),
+        "mine".to_owned(),
+        None,
+        None,
+        &mut batch.effects(),
+    ));
+
+    assert_eq!(shown(&panel, view), "mine");
+    let turn = panel.sent().expect("the minted turn").clone();
+    let state =
+        channels::state::<ChatState>(&store, panel.server, &channel).expect("the record");
+    assert_eq!(
+        state.active_turn().map(|active| active.id()),
+        Some(turn.as_str()),
+        "the speculative state holds the turn"
+    );
+}
+
+#[test]
+fn a_message_on_a_channel_with_no_state_is_not_consumed() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:a7b");
+    // Another chat: no record stands for it.
+    panel.chat = ahp_wire::client::ChatUri::new("chat:nobody");
+
+    assert!(!send(&mut panel, &mut store, "mine"));
+    assert!(panel.conversation.is_empty());
+    assert!(panel.sent().is_none());
+}
+
+/// A rejection: no action received, and the speculation is gone.
+#[test]
+fn an_offer_that_undoes_a_sent_message_removes_its_row() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:a8");
+    let view = mount(&mut panel, &mut store);
+    let channel = panel.chat.as_channel();
+    feed(&mut panel, &mut store, streamed("t1", "one", "reply"));
+    feed(&mut panel, &mut store, vec![complete("t1")]);
+    let before =
+        channels::state::<ChatState>(&store, panel.server, &channel).expect("the record");
+    send(&mut panel, &mut store, "mine");
+    let turn = panel.conversation.live().expect("live").clone();
+    let after = channels::state::<ChatState>(&store, panel.server, &channel).expect("the record");
+    assert_eq!(keys(&panel, view), vec!["t1", turn.as_str()]);
+
+    offered(
+        &mut panel,
+        &mut store,
+        Offer::<ChatState> {
+            count: 1,
+            wire: before.clone(),
+            old_state: after,
+            new_state: before,
+            old_speculations: [ahp_state::Action::new(started(turn.as_str(), "mine"))]
+                .into_iter()
+                .collect(),
+            new_speculations: rpds::VectorSync::new_sync(),
+            received: rpds::VectorSync::new_sync(),
+        },
+    );
+
+    assert_eq!(keys(&panel, view), vec!["t1"], "the row is gone");
+    assert_eq!(shown(&panel, view), "one|reply");
+    assert!(!panel.conversation.is_running(), "no turn is in flight");
+}
+
+/// A reconnect answered with the host's state, which does not hold
+/// the turn: the host never received it, and it is sent again.
+#[test]
+fn a_reconcile_sends_again_the_message_that_the_hosts_state_lacks() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:a8b");
     let view = mount(&mut panel, &mut store);
     send(&mut panel, &mut store, "mine");
     let turn = panel.conversation.live().expect("live").clone();
 
-    let mut batch = imba::effect::Batch::new();
-    panel.apply_send_failed(
-        &mut store,
-        ui(),
-        turn,
-        "the host refused".to_owned(),
-        &mut batch.effects(),
-    );
+    land(&mut panel, &mut store, snapshot("chat:a8b", Vec::new(), None));
 
-    let shown = shown(&panel, view);
-    assert!(shown.contains("mine"), "the words are kept: {shown}");
-    assert!(
-        shown.contains("the host refused"),
-        "and the reason: {shown}"
+    assert_eq!(keys(&panel, view), vec![turn.as_str()], "under the id it had");
+    assert_eq!(shown(&panel, view), "mine");
+    assert_eq!(panel.sent(), Some(&turn));
+    let channel = panel.chat.as_channel();
+    let state = channels::state::<ChatState>(&store, panel.server, &channel).expect("the record");
+    assert_eq!(
+        state.active_turn().map(|active| active.id()),
+        Some(turn.as_str()),
+        "applied to the channel again, so sent"
     );
-    assert!(!panel.conversation.is_running(), "the turn is over");
 }
 
+/// The host's state holds the turn: it was received, and nothing is
+/// sent a second time.
 #[test]
-fn a_refused_send_frees_the_composer() {
+fn a_reconcile_does_not_send_again_a_message_that_the_host_has() {
     let mut store = Store::new();
-    let mut panel = panel(&mut store, "chat:a8");
+    let mut panel = panel(&mut store, "chat:a8c");
+    let view = mount(&mut panel, &mut store);
     send(&mut panel, &mut store, "mine");
     let turn = panel.conversation.live().expect("live").clone();
-    let mut batch = imba::effect::Batch::new();
-    panel.apply_send_failed(
+
+    let received = snapshot(
+        "chat:a8c",
+        vec![said_turn(turn.as_str(), "mine", "the reply")],
+        None,
+    );
+    let reconcile = channels::host_replaces_state::<ChatState>(
         &mut store,
-        ui(),
-        turn,
-        "nope".to_owned(),
-        &mut batch.effects(),
+        panel.server,
+        &panel.chat.as_channel(),
+        ChatState::of_wire(received),
+    )
+    .expect("the record of the chat");
+    let mut batch = imba::effect::Batch::new();
+    panel.reconcile(&mut store, ui(), &reconcile, &mut batch.effects());
+
+    assert_eq!(keys(&panel, view), vec![turn.as_str()]);
+    assert_eq!(shown(&panel, view), "mine|the reply");
+    assert!(!panel.conversation.is_running());
+    let channel = panel.chat.as_channel();
+    let state = channels::state::<ChatState>(&store, panel.server, &channel).expect("the record");
+    assert!(state.active_turn().is_none(), "nothing is applied again");
+}
+
+/// A reconcile is how a turn ends when no action told of it: what
+/// waited on the turn does not wait for ever.
+#[test]
+fn a_reconcile_past_the_end_of_a_turn_fires_the_steer_and_clears_the_ask() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:a8c");
+    feed(
+        &mut panel,
+        &mut store,
+        vec![
+            started("t1", "hi"),
+            tool_start("t1", "c1", "Bash"),
+            tool_ready("t1", "c1", "ls", false),
+        ],
+    );
+    send(&mut panel, &mut store, "instead");
+    assert!(panel.steers());
+    assert!(panel.stack.ask_turn().is_some());
+
+    land(
+        &mut panel,
+        &mut store,
+        snapshot("chat:a8c", vec![said_turn("t1", "hi", "done")], None),
     );
 
-    assert!(send(&mut panel, &mut store, "again"));
-    assert!(panel.steering.is_none(), "a real send, not a steer");
-    assert_eq!(model_ids(&panel).len(), 2);
+    assert!(!panel.steers());
+    assert!(panel.stack.ask_turn().is_none());
+    assert_eq!(model_ids(&panel).len(), 2, "the steer became a turn");
+    assert_eq!(panel.sent(), panel.conversation.live());
 }
 
 #[test]
@@ -789,8 +970,10 @@ fn a_snapshot_lands_its_page_in_the_mount() {
     assert_eq!(shown(&panel, view), "one|reply one|two|reply two");
 }
 
+/// A reconcile builds the conversation from the host's state alone:
+/// a turn that the state does not name is not kept.
 #[test]
-fn a_re_snapshot_keeps_the_history_it_does_not_name() {
+fn a_reconcile_shows_the_state_and_nothing_else() {
     let mut store = Store::new();
     let mut panel = panel(&mut store, "chat:e2");
     let view = mount(&mut panel, &mut store);
@@ -807,7 +990,98 @@ fn a_re_snapshot_keeps_the_history_it_does_not_name() {
         ),
     );
 
-    assert_eq!(keys(&panel, view), vec!["t1", "t2"]);
+    assert_eq!(keys(&panel, view), vec!["t2"]);
+    assert_eq!(model_ids(&panel), vec!["t2"]);
+}
+
+/// The wire state of a chat mid-turn: two settled turns, a cursor
+/// behind them, and a turn in flight with half a reply.
+fn mid_turn(chat: &str) -> ChatState {
+    let mut state = ChatState::of_wire(snapshot(
+        chat,
+        vec![
+            said_turn("t1", "one", "reply one"),
+            said_turn("t2", "two", "reply two"),
+        ],
+        Some("c1"),
+    ));
+    for action in streamed("t3", "three", "half a reply")
+        .into_iter()
+        .chain([queue_set("q1", "later")])
+    {
+        assert!(state.apply(&action), "the action applies: {action:?}");
+    }
+    state
+}
+
+#[test]
+fn a_snapshot_reconnect_mid_turn_equals_a_fresh_subscription() {
+    // A panel with a history of its own: a turn the host's state does
+    // not name, a page of older turns, a message sent and not taken.
+    let mut store = Store::new();
+    let mut held = panel(&mut store, "chat:e10");
+    let held_view = mount(&mut held, &mut store);
+    land(
+        &mut held,
+        &mut store,
+        snapshot("chat:e10", vec![said_turn("t0", "zero", "reply zero")], Some("c0")),
+    );
+    land_older(
+        &mut held,
+        &mut store,
+        ahp_wire::client::TurnsPage {
+            turns: vec![said_turn("old", "older", "reply older")],
+            next_cursor: None,
+        },
+    );
+    let channel = held.chat.as_channel();
+    let reconcile = channels::host_replaces_state::<ChatState>(
+        &mut store,
+        held.server,
+        &channel,
+        mid_turn("chat:e10"),
+    )
+    .expect("the record of the chat");
+    reconciled(&mut held, &mut store, reconcile);
+
+    // The same state, as the first reconcile of a chat just subscribed.
+    let mut fresh_store = Store::new();
+    let mut fresh = panel(&mut fresh_store, "chat:e10");
+    let fresh_view = mount(&mut fresh, &mut fresh_store);
+    let state = mid_turn("chat:e10");
+    channels::subscribed_on::<ChatState>(&mut fresh_store, fresh.server, &channel, state.clone());
+    reconciled(
+        &mut fresh,
+        &mut fresh_store,
+        channels::testing::first_reconcile(state),
+    );
+
+    assert_eq!(chat_json(&held), chat_json(&fresh));
+    assert_eq!(rows(&held, held_view), rows(&fresh, fresh_view));
+    assert_eq!(keys(&held, held_view), vec!["t1", "t2", "t3"]);
+    assert_eq!(held.conversation.live(), fresh.conversation.live());
+    assert_eq!(held.queue_oracle(), fresh.queue_oracle());
+    assert_eq!(loader_shown(&held, held_view), loader_shown(&fresh, fresh_view));
+    // And the stream goes on in both alike.
+    for (panel, store) in [(&mut held, &mut store), (&mut fresh, &mut fresh_store)] {
+        feed(panel, store, vec![delta("t3", "p1", ", and the rest")]);
+    }
+    assert_eq!(rows(&held, held_view), rows(&fresh, fresh_view));
+    assert!(shown(&held, held_view).ends_with("half a reply, and the rest"));
+}
+
+#[test]
+fn the_first_reconcile_sends_the_initial_prompt_and_a_later_reconcile_does_not() {
+    let mut store = Store::new();
+    let mut first = panel(&mut store, "chat:e11").with_initial_prompt("hello".to_owned());
+    let state = ChatState::of_wire(snapshot("chat:e11", Vec::new(), None));
+    reconciled(&mut first, &mut store, channels::testing::first_reconcile(state));
+    assert_eq!(model_ids(&first).len(), 1, "the prompt became a turn");
+    assert_eq!(first.sent(), first.conversation.live());
+
+    let mut later = panel(&mut store, "chat:e12").with_initial_prompt("hello".to_owned());
+    land(&mut later, &mut store, snapshot("chat:e12", Vec::new(), None));
+    assert!(later.conversation.is_empty(), "a reconnect sends nothing");
 }
 
 /// A standing cursor means older turns exist: the mount arms the
@@ -1723,21 +1997,50 @@ fn an_ask_is_answered_by_its_option_id() {
 fn older_turns_load_by_command() {
     let mut store = Store::new();
     let mut panel = panel(&mut store, "chat:api7");
+    let view = mount(&mut panel, &mut store);
     land(
         &mut panel,
         &mut store,
         snapshot(
             "chat:api7",
-            vec![said_turn("t2", "hi", "hello")],
-            Some("c1"),
+            vec![said_turn("t3", "hi", "hello")],
+            Some("c2"),
         ),
     );
     assert!(!panel.loading_older());
+    assert!(loader_armed(&panel, view));
 
     let effects = perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder);
     assert_eq!(effects, 1, "the page was asked for");
     assert!(panel.loading_older());
+    assert!(!loader_armed(&panel, view), "one ask at a time");
 
+    // The ask was made: that answers nothing. The page is not here.
+    perform(&mut panel, &mut store, ChatPanelCommand::OlderAsked(Ok(())));
+    assert!(panel.loading_older());
+    assert_eq!(model_ids(&panel), ["t3"]);
+
+    // The page arrives in an offer, with a cursor behind it: it joins
+    // the top, and the loader takes the next ask.
+    land_older(
+        &mut panel,
+        &mut store,
+        ahp_wire::client::TurnsPage {
+            turns: vec![said_turn("t2", "second", "two")],
+            next_cursor: Some("c1".to_owned()),
+        },
+    );
+    assert!(!panel.loading_older());
+    assert_eq!(panel.conversation.older().map(String::as_str), Some("c1"));
+    assert_eq!(model_ids(&panel), ["t2", "t3"]);
+    assert_eq!(keys(&panel, view), ["t2", "t3"]);
+    assert!(loader_armed(&panel, view), "armed for the page behind");
+
+    assert_eq!(
+        perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder),
+        1,
+        "the next page is asked for"
+    );
     land_older(
         &mut panel,
         &mut store,
@@ -1748,7 +2051,8 @@ fn older_turns_load_by_command() {
     );
     assert!(!panel.loading_older());
     assert_eq!(panel.conversation.older(), None);
-    assert_eq!(model_ids(&panel), ["t1", "t2"]);
+    assert_eq!(keys(&panel, view), ["t1", "t2", "t3"]);
+    assert!(!loader_shown(&panel, view));
 
     assert_eq!(
         perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder),
@@ -1758,11 +2062,51 @@ fn older_turns_load_by_command() {
 }
 
 #[test]
-fn mark_read_by_command_dispatches_once() {
+fn an_ask_for_older_turns_that_was_not_made_arms_the_loader_again() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api7b");
+    let view = mount(&mut panel, &mut store);
+    land(
+        &mut panel,
+        &mut store,
+        snapshot("chat:api7b", vec![said_turn("t2", "hi", "hello")], Some("c1")),
+    );
+    perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder);
+    assert!(!loader_armed(&panel, view));
+
+    perform(
+        &mut panel,
+        &mut store,
+        ChatPanelCommand::OlderAsked(Err("no connection".to_owned())),
+    );
+
+    assert!(!panel.loading_older());
+    assert!(loader_armed(&panel, view));
+    assert_eq!(
+        perform(&mut panel, &mut store, ChatPanelCommand::LoadOlder),
+        1,
+        "the ask is made again"
+    );
+}
+
+#[test]
+fn a_closed_channel_fails_the_link() {
+    let mut store = Store::new();
+    let mut panel = panel(&mut store, "chat:api7c");
+    perform(
+        &mut panel,
+        &mut store,
+        ChatPanelCommand::Closed("no such channel".to_owned()),
+    );
+    assert_eq!(panel.link(), &Link::Failed("no such channel".to_owned()));
+}
+
+#[test]
+fn mark_read_by_command_applies_one_session_action() {
     let mut store = Store::new();
     let mut panel = panel(&mut store, "chat:api8");
-    assert_eq!(
-        perform(&mut panel, &mut store, ChatPanelCommand::MarkRead),
-        1
-    );
+    perform(&mut panel, &mut store, ChatPanelCommand::MarkRead);
+    let requests = imba::command::Requests::drain(&mut store);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].id(), "session.action");
 }

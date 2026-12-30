@@ -5,6 +5,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [dependencies]
+ahp-state = { path = "../ahp-state" }
 ahp-types = "0.9"
 ahp-wire = { path = "../ahp-wire" }
 changesview = { path = "../changesview" }

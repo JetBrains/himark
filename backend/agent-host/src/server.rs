@@ -846,6 +846,30 @@ enum LspRoute {
     Pending(PathBuf),
 }
 
+tokio::task_local! {
+    /// The `origin` that the dispatch being handled still owes an
+    /// answer to, with its channel (`Host::dispatch_answered`). It is
+    /// scoped to the handling of that one dispatch: an action that the
+    /// host applies for a reason of its own, on any task, sees none.
+    static ANSWERING: std::cell::RefCell<Option<(Uri, ahp_types::actions::ActionOrigin)>>;
+}
+
+/// The `origin` for an envelope on `channel`, when the dispatch being
+/// handled is on that channel and has not been answered yet. Taken
+/// once: the first envelope is the answer.
+fn answer_for(channel: &Uri) -> Option<ahp_types::actions::ActionOrigin> {
+    ANSWERING
+        .try_with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match &*slot {
+                Some((owed, _)) if owed == channel => slot.take().map(|(_, origin)| origin),
+                _ => None,
+            }
+        })
+        .ok()
+        .flatten()
+}
+
 pub struct Host {
     state: Mutex<Arc<State>>,
     store: Store,
@@ -871,6 +895,21 @@ pub struct Host {
     lsp_inflight: Mutex<HashMap<(u64, u64), (Arc<crate::lsp::Server>, i64)>>,
 
     lsp_cancelled: Mutex<std::collections::HashSet<(u64, u64)>>,
+
+    /// The client behind each connection, as `initialize` or
+    /// `reconnect` named it: the `clientId` of the `origin` in the
+    /// answer to its dispatches.
+    clients: Mutex<HashMap<u64, String>>,
+
+    /// Held by a connection while it applies a dispatch. A reconnect
+    /// of the same client waits for it, so that the replay it answers
+    /// with has every dispatch that the earlier connection applied.
+    dispatching: Mutex<HashMap<u64, Arc<tokio::sync::Mutex<()>>>>,
+
+    /// The connections that a reconnect of their client replaced: a
+    /// dispatch that is still read from one is not applied. The client
+    /// sends again what the replay did not answer.
+    retired: Mutex<std::collections::HashSet<u64>>,
 
     pub(crate) trace: Arc<crate::trace::HostTrace>,
 
@@ -1147,6 +1186,9 @@ impl Host {
                 fsp,
                 lsp_inflight: Mutex::new(HashMap::new()),
                 lsp_cancelled: Mutex::new(std::collections::HashSet::new()),
+                clients: Mutex::new(HashMap::new()),
+                dispatching: Mutex::new(HashMap::new()),
+                retired: Mutex::new(std::collections::HashSet::new()),
                 trace: crate::trace::HostTrace::new(),
                 http: crate::http::HttpServer::new(),
                 #[cfg(unix)]
@@ -1426,7 +1468,7 @@ impl Host {
                     );
                     let params = notification.params.unwrap_or(Value::Null);
                     if notification.method == "dispatchAction" {
-                        self.dispatch(params).await;
+                        self.dispatch_answered(connection, outbox, params).await;
                     } else if notification.method == "lsp/$/cancelRequest" {
                         self.lsp_cancel(connection, &params);
                     } else if notification.method == "unsubscribe" {
@@ -1445,7 +1487,47 @@ impl Host {
         }
     }
 
+    fn dispatching_of(&self, connection: u64) -> Arc<tokio::sync::Mutex<()>> {
+        let mut dispatching = self.dispatching.lock().expect("dispatching");
+        Arc::clone(dispatching.entry(connection).or_default())
+    }
+
+    /// The client of `connection` reconnects: its earlier connections
+    /// apply no dispatch from here on, and the one that is being
+    /// applied is waited for.
+    async fn retire_earlier_connections(&self, connection: u64, params: &Value) {
+        let Some(client_id) = params["clientId"].as_str() else {
+            return;
+        };
+        let earlier: Vec<u64> = {
+            let mut clients = self.clients.lock().expect("clients");
+            let earlier: Vec<u64> = clients
+                .iter()
+                .filter(|(held, client)| **held < connection && client.as_str() == client_id)
+                .map(|(held, _)| *held)
+                .collect();
+            for held in &earlier {
+                clients.remove(held);
+            }
+            earlier
+        };
+        self.retired
+            .lock()
+            .expect("retired")
+            .extend(earlier.iter().copied());
+        for held in earlier {
+            let dispatching = self.dispatching_of(held);
+            let _applied = dispatching.lock().await;
+        }
+    }
+
     pub(crate) fn close_connection(self: &Arc<Self>, connection: u64) {
+        self.clients.lock().expect("clients").remove(&connection);
+        self.dispatching
+            .lock()
+            .expect("dispatching")
+            .remove(&connection);
+        self.retired.lock().expect("retired").remove(&connection);
         let mut abandoned: Vec<Uri> = Vec::new();
         let search = self.update(|state| {
             let channels: Vec<Uri> = state.subscribers.keys().cloned().collect();
@@ -1596,7 +1678,13 @@ impl Host {
         let params = request.params.unwrap_or(Value::Null);
         match request.method.as_str() {
             "initialize" => match serde_json::from_value::<InitializeParams>(params) {
-                Ok(params) => self.initialize(connection, outbox, id, params),
+                Ok(params) => {
+                    self.clients
+                        .lock()
+                        .expect("clients")
+                        .insert(connection, params.client_id.clone());
+                    self.initialize(connection, outbox, id, params)
+                }
                 Err(error) => rpc::failure(id, INVALID_PARAMS, error.to_string()),
             },
             "subscribe" => match serde_json::from_value::<SubscribeParams>(params) {
@@ -1654,7 +1742,10 @@ impl Host {
                 }
                 Err(error) => rpc::failure(id, INVALID_PARAMS, error.to_string()),
             },
-            "reconnect" => self.reconnect(connection, outbox, id, params),
+            "reconnect" => {
+                self.retire_earlier_connections(connection, &params).await;
+                self.reconnect(connection, outbox, id, params)
+            }
             method @ ("openDocument" | "storeDocument") if !self.serves_documents() => {
                 rpc::failure(id, METHOD_NOT_FOUND, format!("Method not found: {method}"))
             }
@@ -1772,6 +1863,12 @@ impl Host {
         id: u64,
         params: Value,
     ) -> JsonRpcMessage {
+        if let Some(client_id) = params["clientId"].as_str() {
+            self.clients
+                .lock()
+                .expect("clients")
+                .insert(connection, client_id.to_owned());
+        }
         let last_seen = params["lastSeenServerSeq"].as_i64().unwrap_or(0);
         let channels: Vec<Uri> = params["subscriptions"]
             .as_array()
@@ -1845,21 +1942,22 @@ impl Host {
             );
         }
 
-        let mut snapshots = Vec::new();
+        // The state of each channel, as a subscribe answers it. A
+        // document's state is of the Documents extension and no
+        // `SnapshotState`, so the snapshots are put together as JSON.
+        let mut snapshots: Vec<Value> = Vec::new();
         for channel in &channels {
-            // Document, history and diagnostics channels carry their
-            // own subscribe routing; the classic channels answer a
-            // reconnect Snapshot. Either way the load-bearing effect
-            // is re-subscribing the outbox so live broadcasts resume
-            // — the client keeps its own replica and ignores the
-            // snapshot payload on this path.
+            // History and diagnostics channels carry their own
+            // subscribe routing: their outbox is subscribed again so
+            // that live broadcasts resume, and the client keeps its
+            // own replica.
             if channel == himark_ahp_ext_types::documents::DOCUMENTS_CHANNEL {
                 self.update(|state| {
                     subscribe_outbox(state, channel, connection, outbox);
                     announce_documents(state);
                 });
             } else if channel.starts_with(crate::documents::CHANNEL_PREFIX) {
-                let _ = self.subscribe_document(connection, outbox, id, channel);
+                snapshots.extend(self.document_snapshot(connection, outbox, channel));
             } else if crate::history::channel_folder(channel).is_some() {
                 let _ = self.subscribe_history(connection, outbox, id, channel);
             } else if channel.starts_with(LSP_DIAGNOSTICS_PREFIX) {
@@ -1867,15 +1965,17 @@ impl Host {
             } else if channel.starts_with(LOCATIONS_PREFIX) {
                 let _ = self.subscribe_locations(connection, outbox, id, channel);
             } else if let Some(snapshot) = self.subscribe_channel(connection, outbox, channel) {
-                snapshots.push(snapshot);
+                snapshots.extend(serde_json::to_value(snapshot).ok());
             }
         }
-        rpc::success(
-            id,
-            ahp_types::commands::ReconnectResult::Snapshot(
-                ahp_types::commands::ReconnectSnapshotResult { snapshots },
-            ),
-        )
+        let mut result = serde_json::to_value(ahp_types::commands::ReconnectResult::Snapshot(
+            ahp_types::commands::ReconnectSnapshotResult {
+                snapshots: Vec::new(),
+            },
+        ))
+        .unwrap_or_default();
+        result["snapshots"] = Value::Array(snapshots);
+        rpc::success(id, result)
     }
 
     async fn subscribe(
@@ -2156,7 +2256,7 @@ impl Host {
                 channel: channel.clone(),
                 action,
                 server_seq,
-                origin: None,
+                origin: answer_for(channel),
                 rejection_reason: None,
             };
             let line = rpc::line(&rpc::notification("action", &envelope));
@@ -2422,6 +2522,71 @@ impl Host {
             serde_json::json!({"channel": ROOT, "session": session}),
         );
         rpc::success(id, Value::Null)
+    }
+
+    /// A client's dispatch, ANSWERED (docs/channels.md §7). The client
+    /// applied the action before it sent it and holds it as a
+    /// speculation until the host's envelope comes back with the
+    /// client's `origin`. So every dispatch gets exactly one such
+    /// envelope: the first action the dispatch applies on its channel
+    /// — the one sent, or the one the host made of it — or, when it
+    /// applied none, the action with a `rejectionReason`, to the
+    /// client alone. A document answers an edit that it applied the
+    /// same way, and one that it did not apply not at all: the edit
+    /// was made on a version that the document has left, and the edit
+    /// that moved it is what tells the client. The channels of history
+    /// answer in their own protocol.
+    async fn dispatch_answered(self: &Arc<Self>, connection: u64, outbox: &Outbox, params: Value) {
+        let dispatching = self.dispatching_of(connection);
+        let _dispatching = dispatching.lock().await;
+        if self.retired.lock().expect("retired").contains(&connection) {
+            return;
+        }
+        let channel = params["channel"].as_str().unwrap_or_default().to_owned();
+        let document = channel.starts_with(crate::documents::CHANNEL_PREFIX);
+        let own_protocol = crate::history::channel_folder(&channel).is_some();
+        let origin = params["clientSeq"]
+            .as_i64()
+            .filter(|_| !own_protocol)
+            .and_then(|client_seq| {
+                let client_id = self
+                    .clients
+                    .lock()
+                    .expect("clients")
+                    .get(&connection)
+                    .cloned()?;
+                Some(ahp_types::actions::ActionOrigin {
+                    client_id,
+                    client_seq,
+                })
+            });
+        let Some(origin) = origin else {
+            return self.dispatch(params).await;
+        };
+        let sent = params["action"].clone();
+        let unanswered = ANSWERING
+            .scope(
+                std::cell::RefCell::new(Some((channel.clone(), origin))),
+                async {
+                    self.dispatch(params).await;
+                    ANSWERING.with(|slot| slot.borrow_mut().take())
+                },
+            )
+            .await;
+        let Some((channel, origin)) = unanswered else {
+            return;
+        };
+        if document {
+            return;
+        }
+        let envelope = ahp_types::actions::ActionEnvelope {
+            channel,
+            action: serde_json::from_value(sent.clone()).unwrap_or(StateAction::Unknown(sent)),
+            server_seq: self.snapshot().server_seq as u64,
+            origin: Some(origin),
+            rejection_reason: Some("the host did not apply the action".to_owned()),
+        };
+        let _ = outbox.send(rpc::line(&rpc::notification("action", &envelope)));
     }
 
     async fn dispatch(self: &Arc<Self>, params: Value) {
@@ -4335,7 +4500,15 @@ impl Host {
         id: u64,
         channel: &Uri,
     ) -> JsonRpcMessage {
-        let snapshot = self.update(|state| {
+        match self.document_snapshot(connection, outbox, channel) {
+            Some(snapshot) => rpc::success(id, serde_json::json!({ "snapshot": snapshot })),
+            None => rpc::failure(id, NO_SUCH_CHANNEL, format!("no channel {channel}")),
+        }
+    }
+
+    /// Subscribe the connection to a document and answer its state.
+    fn document_snapshot(&self, connection: u64, outbox: &Outbox, channel: &Uri) -> Option<Value> {
+        self.update(|state| {
             let entry = state.documents.get(channel)?;
             let snapshot = serde_json::json!({
                 "resource": channel,
@@ -4344,11 +4517,7 @@ impl Host {
             });
             subscribe_outbox(state, channel, connection, outbox);
             Some(snapshot)
-        });
-        match snapshot {
-            Some(snapshot) => rpc::success(id, serde_json::json!({ "snapshot": snapshot })),
-            None => rpc::failure(id, NO_SUCH_CHANNEL, format!("no channel {channel}")),
-        }
+        })
     }
 
     /// documents@1 storeDocument: dump a mirrored document to a
@@ -4422,6 +4591,7 @@ impl Host {
         ) else {
             return;
         };
+        let origin = answer_for(channel);
         let feed = self.update(|state| {
             let mut entry = state.documents.get(channel)?.clone();
             let mut document = entry.document.clone();
@@ -4436,7 +4606,7 @@ impl Host {
                 channel: channel.clone(),
                 action: StateAction::Unknown(value),
                 server_seq: state.server_seq as u64,
-                origin: None,
+                origin: origin.clone(),
                 rejection_reason: None,
             };
             let line = rpc::line(&rpc::notification("action", &envelope));

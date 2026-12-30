@@ -988,6 +988,7 @@ fn run_session_request(
             let directory = directory_uri(store, session.host, path);
             dispatch(
                 store,
+                ui,
                 session,
                 StateAction::SessionWorkingDirectorySet(wire::SessionWorkingDirectorySetAction {
                     directory,
@@ -999,6 +1000,7 @@ fn run_session_request(
             let directory = directory_uri(store, session.host, path);
             dispatch(
                 store,
+                ui,
                 session,
                 StateAction::SessionWorkingDirectoryRemoved(
                     wire::SessionWorkingDirectoryRemovedAction { directory },
@@ -1006,22 +1008,16 @@ fn run_session_request(
                 fx,
             )
         }
-        SessionRequest::SetConfig { key, value } => {
-            // Write-ahead: the client's own reducer folds the change
-            // into the channel mirror, then the same action goes to
-            // the host, whose echo folds to the same values.
-            let action = StateAction::SessionConfigChanged(wire::SessionConfigChangedAction {
+        SessionRequest::SetConfig { key, value } => dispatch(
+            store,
+            ui,
+            session,
+            StateAction::SessionConfigChanged(wire::SessionConfigChangedAction {
                 config: std::iter::once((key.clone(), value.clone())).collect(),
                 replace: None,
-            });
-            ahp_session::session::channel::apply_channel_actions(
-                store,
-                session,
-                std::slice::from_ref(&action),
-                fx,
-            );
-            dispatch(store, session, action, fx)
-        }
+            }),
+            fx,
+        ),
         SessionRequest::MarkRead => match channel.default_chat.clone() {
             Some(chat) => {
                 let chats = ensure_chat(store, ui, session, &chat);
@@ -1033,35 +1029,32 @@ fn run_session_request(
     }
 }
 
-/// Dispatch a session action on the session's channel, the way the
-/// folder roads do.
-fn dispatch(store: &Store, session: &SessionId, action: StateAction, fx: &mut Fx<'_>) -> Progress {
-    match ahp_wire::client::Servers::client(store, session.host) {
-        Some(client) => {
-            fx.push(
-                imba::effect::AnyEffect::new(ahp_wire::effects::DispatchChatActionEffect {
-                    client: client.session.clone(),
-                    channel: session.session.as_channel(),
-                    action,
-                })
-                .map(|result| Verb::once(Dispatched { result })),
-            );
-            Progress::Done(Ok(Value::Null))
-        }
-        None => Progress::Done(Err("the host is not registered".to_owned())),
+/// Apply a session action to the session's channel: the mirror
+/// shows it at once and the rebase loop sends it. An action that
+/// means nothing on the state (a folder the session holds already)
+/// is no error.
+fn dispatch(
+    store: &mut Store,
+    ui: &UiCtx,
+    session: &SessionId,
+    action: StateAction,
+    fx: &mut Fx<'_>,
+) -> Progress {
+    let channel = session.session.as_channel();
+    if ahp_wire::channels::state::<ahp_state::session::SessionState>(store, session.host, &channel)
+        .is_none()
+    {
+        return Progress::Done(Err("the session's channel has no state".to_owned()));
     }
-}
-
-struct Dispatched {
-    result: Result<(), String>,
-}
-
-impl imba::command::DynamicOnceCommand for Dispatched {
-    fn perform(self: Box<Self>, _store: &mut Store, _ui: &UiCtx, _fx: &mut Fx<'_>) {
-        if let Err(error) = &self.result {
-            eprintln!("[api] a session dispatch failed: {error}");
-        }
-    }
+    ahp_wire::channels::apply::<ahp_state::session::SessionState>(
+        store,
+        ui,
+        fx,
+        session.host,
+        &channel,
+        action,
+    );
+    Progress::Done(Ok(Value::Null))
 }
 
 /// `agent.new-chat` without a window: ask the host to create a chat,

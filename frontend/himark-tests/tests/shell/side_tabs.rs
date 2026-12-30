@@ -102,7 +102,7 @@ impl himark::commands::HimarkCommand for ShowFiles {
             imba::store::Id::mint(),
             &folders,
             Arc::new(move |_store: &Store| mirror.clone()),
-            Arc::new(|_store: &Store, _target| None),
+            Arc::new(|_store: &mut Store, _target| {}),
             None,
             filetree::Rows::Compact,
             &mut discarded.effects(),

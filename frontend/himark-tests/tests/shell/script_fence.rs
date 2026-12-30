@@ -727,7 +727,11 @@ mod in_chat {
             chats,
             ahp_chat::chats::ChatsCommand::Panel(
                 uri.clone(),
-                ahp_chat::chat::ChatPanelCommand::Snapshot(Ok(state)),
+                ahp_chat::chat::ChatPanelCommand::Reconcile(std::sync::Arc::new(
+                    ahp_wire::channels::testing::first_reconcile(
+                        <ahp_state::chat::ChatState as ahp_state::WireState>::of_wire(state),
+                    ),
+                )),
             ),
         ))]);
         for _ in 0..20 {

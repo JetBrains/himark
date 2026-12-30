@@ -1091,6 +1091,7 @@ impl Hosts {
                 collections.changes,
                 collections.history_wire,
                 uris.clone(),
+                Arc::new(super::channel::follow_catalog),
             ),
         );
         store.put_entity(
@@ -1167,7 +1168,7 @@ impl Hosts {
     /// housekeeping over the same retract.
     pub(crate) fn dispose_state(store: &mut Store, session: &ahp_wire::SessionId) {
         let session = &Self::addressed(store, session);
-        super::driver::HostFeeds::forget_session_poll(store, session);
+        super::channel::leave(store, session);
         let Some(state) = store
             .get::<Hosts>()
             .and_then(|hosts| hosts.entries.get(&session.host))
@@ -1223,6 +1224,7 @@ impl Hosts {
         // to its new id, and the session stops naming its folders
         // under the old one: the next folder sync names them again.
         ahp_changes::changes::remove_session(store, state.changes_wire, &from.session);
+        super::channel::leave_catalog(store, from);
         ahp_comments::CommentsWire::stamp_session(store, state.comments_wire, &to.session);
         if from.host != to.host {
             // Crossed hosts: the session's stamped uri map is the old

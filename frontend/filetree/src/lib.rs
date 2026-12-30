@@ -730,10 +730,6 @@ pub enum TreeCommand {
         ok: bool,
     },
 
-    /// The remove-from-session dispatch answered; the row itself
-    /// leaves via the stale-roots gate when the echo lands.
-    Dispatched(Result<(), String>),
-
     Dismiss,
 
     Follow {
@@ -756,7 +752,6 @@ impl std::fmt::Display for TreeCommand {
             TreeCommand::CommitEdit => out.write_str("tree commit edit"),
             TreeCommand::CancelEdit => out.write_str("tree cancel edit"),
             TreeCommand::Mutated { .. } => out.write_str("tree mutated"),
-            TreeCommand::Dispatched(_) => out.write_str("tree dispatched"),
             TreeCommand::Dismiss => out.write_str("tree dismiss"),
             TreeCommand::Follow { .. } => out.write_str("tree follow"),
         }
@@ -806,13 +801,10 @@ pub struct SessionTreeView {
     /// display gate folds the drift in.
     folders: Arc<dyn Fn(&Store) -> Vec<ResourceLocation> + Send + Sync>,
 
-    /// The remove-from-session dispatch, injected at open — answers
-    /// the effect or `None` when the session cannot take it.
-    remove_from_session: Arc<
-        dyn Fn(&Store, ResourceLocation) -> Option<imba::effect::AnyEffect<TreeCommand>>
-            + Send
-            + Sync,
-    >,
+    /// The remove-from-session ask, injected at open: the folder
+    /// leaves the session on its channel, and the row leaves via the
+    /// stale-roots gate when the mirror of the session follows.
+    remove_from_session: Arc<dyn Fn(&mut Store, ResourceLocation) + Send + Sync>,
 
     /// the focused location and the focus generation it stands at.
     followed: u64,
@@ -853,11 +845,7 @@ impl SessionTreeView {
         trees: imba::store::Id<SessionTree>,
         folders: &[ResourceLocation],
         folders_mirror: Arc<dyn Fn(&Store) -> Vec<ResourceLocation> + Send + Sync>,
-        remove_from_session: Arc<
-            dyn Fn(&Store, ResourceLocation) -> Option<imba::effect::AnyEffect<TreeCommand>>
-                + Send
-                + Sync,
-        >,
+        remove_from_session: Arc<dyn Fn(&mut Store, ResourceLocation) + Send + Sync>,
         reveal: Option<ResourceLocation>,
         rows: Rows,
         fx: &mut imba::effect::Effects<'_, TreeCommand>,
@@ -1089,7 +1077,7 @@ impl SessionTreeView {
         &mut self,
         id: &str,
         target: ResourceLocation,
-        store: &Store,
+        store: &mut Store,
         ui: &UiCtx,
         fx: &mut imba::effect::Effects<'_, TreeCommand>,
     ) {
@@ -1125,9 +1113,7 @@ impl SessionTreeView {
                 );
             }
             REMOVE_ROOT => {
-                if let Some(effect) = (self.remove_from_session)(store, target) {
-                    let _ = fx.push(effect);
-                }
+                (self.remove_from_session)(store, target);
             }
             REVEAL => {
                 documents::reveal::FileManager::reveal(store, &target);
@@ -1726,11 +1712,6 @@ impl View for SessionTreeView {
                 if !self.tree.pending.contains(&parent) {
                     self.tree.pending.insert_mut(parent.clone());
                     let _ = fx.push(self.list_effect(parent));
-                }
-            }
-            TreeCommand::Dispatched(result) => {
-                if let Err(error) = result {
-                    eprintln!("[hifiles] session folder removal failed: {error}");
                 }
             }
             TreeCommand::Dismiss => {

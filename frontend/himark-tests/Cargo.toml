@@ -18,10 +18,11 @@ hiahp = { path = "../hiahp" }
 workbench-shell = { path = "../workbench-shell", features = ["test-support"] }
 workbench = { path = "../workbench", features = ["test-support"] }
 ahp-chat = { path = "../ahp-chat" }
+ahp-state = { path = "../ahp-state" }
 ahp-locations = { path = "../ahp-locations" }
 ahp-session = { path = "../ahp-session" }
 ahp-types = "0.9"
-ahp-wire = { path = "../ahp-wire" }
+ahp-wire = { path = "../ahp-wire", features = ["test-support"] }
 documents = { path = "../documents" }
 editor = { path = "../editor" }
 filetree = { path = "../filetree" }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ahp_types::actions::StateAction;
 use ahp_types::common::Uri;
-use ahp_types::state::{ChatState, SessionState};
+use ahp_types::state::ChatState;
 use imba::effect::Effect;
 
 use crate::client::{
@@ -134,36 +134,6 @@ impl Effect for DisposeSessionEffect {
     type Result = Result<(), String>;
 }
 
-pub struct SubscribeSessionEffect {
-    pub client: Arc<dyn SessionClient>,
-    pub session: SessionUri,
-}
-
-impl std::fmt::Display for SubscribeSessionEffect {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "subscribe session {}", self.session.as_str())
-    }
-}
-
-impl Effect for SubscribeSessionEffect {
-    type Result = Result<SessionState, String>;
-}
-
-pub struct PollSessionEffect {
-    pub client: Arc<dyn SessionClient>,
-    pub session: SessionUri,
-}
-
-impl std::fmt::Display for PollSessionEffect {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "poll session {}", self.session.as_str())
-    }
-}
-
-impl Effect for PollSessionEffect {
-    type Result = Vec<StateAction>;
-}
-
 pub struct CreateChatEffect {
     pub client: Arc<dyn ChatClient>,
     pub session: SessionUri,
@@ -211,6 +181,27 @@ impl Effect for FetchTurnsEffect {
     type Result = Result<TurnsPage, String>;
 }
 
+/// Ask the host for the page of turns behind `cursor`. The page is
+/// no answer to this ask: the host sends it as an action of the chat
+/// channel (`chat/turnsLoaded`), and it arrives in an offer like any
+/// other. The result is only whether the ask was made.
+pub struct RequestTurnsEffect {
+    pub client: Arc<dyn ChatClient>,
+    pub chat: ChatUri,
+
+    pub cursor: Option<String>,
+}
+
+impl std::fmt::Display for RequestTurnsEffect {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "request turns {}", self.chat.as_str())
+    }
+}
+
+impl Effect for RequestTurnsEffect {
+    type Result = Result<(), String>;
+}
+
 pub struct StartTurnEffect {
     pub client: Arc<dyn ChatClient>,
     pub chat: ChatUri,
@@ -234,21 +225,6 @@ impl Effect for StartTurnEffect {
 pub struct PollChatActionsEffect {
     pub client: Arc<dyn ChatClient>,
     pub chat: ChatUri,
-}
-
-pub struct SubscribeChangesetEffect {
-    pub client: Arc<dyn ChangesClient>,
-    pub channel: ChannelUri,
-}
-
-impl std::fmt::Display for SubscribeChangesetEffect {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "subscribe changeset {}", self.channel.as_str())
-    }
-}
-
-impl Effect for SubscribeChangesetEffect {
-    type Result = Result<ahp_types::state::ChangesetState, String>;
 }
 
 pub struct SubscribeHistoryEffect {

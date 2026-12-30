@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use gfx::Pt;
-use imba::effect::AnyEffect;
 use imba::store::Store;
 use imba::ui::UiCtx;
 
@@ -261,7 +260,7 @@ impl imba::store::Entity for Chats {
 
     fn destroy(&mut self, _store: &mut Store) {
         // The records are the collection's PRIVATE schema — nothing to
-        // retract; feed tokens die with the drop.
+        // retract.
     }
 }
 
@@ -315,27 +314,77 @@ impl imba::command::DynamicCommand for EnsureChatFeed {
         let Some(mut panel) = Chats::chat(store, chats, &self.chat) else {
             return;
         };
-        let Some(client) = ahp_wire::client::Servers::client(store, panel.server()) else {
+        let host = panel.server();
+        if ahp_wire::client::Servers::client(store, host).is_none() {
             panel.mark_failed("unregistered server".to_owned());
             Chats::put(store, chats, self.chat.clone(), panel);
             return;
-        };
+        }
         Chats::put(store, chats, self.chat.clone(), panel);
         eprintln!("[higent] chat feed SUBSCRIBES anew: {}", self.chat);
-        let chat = self.chat.clone();
-        let landing = self.chat.clone();
-        fx.push(
-            AnyEffect::new(ahp_wire::effects::SubscribeChatEffect {
-                client: client.chat.clone(),
-                chat,
-            })
-            .map(move |result| {
-                imba::command::Verb::at(
-                    chats,
-                    ChatsCommand::Panel(landing.clone(), ChatPanelCommand::Snapshot(result)),
-                )
+        ahp_wire::channels::subscribe::<ahp_state::chat::ChatState>(
+            store,
+            fx,
+            host,
+            &self.chat.as_channel(),
+            std::sync::Arc::new(ChatOfferFunction {
+                chats,
+                chat: self.chat.clone(),
             }),
         );
+    }
+}
+
+/// The offer function of a chat channel. The panel is held by its
+/// collection, so each message reaches it as an addressed command.
+/// Follow-ups are performed next and in push order: the panel takes
+/// the messages in the order the record took them.
+struct ChatOfferFunction {
+    chats: imba::store::Id<Chats>,
+    chat: ChatUri,
+}
+
+impl ChatOfferFunction {
+    fn to_panel(&self, fx: &mut imba::command::Fx<'_>, command: ChatPanelCommand) {
+        fx.follow_up(imba::command::Verb::at(
+            self.chats,
+            ChatsCommand::Panel(self.chat.clone(), command),
+        ));
+    }
+}
+
+impl ahp_wire::channels::OfferFunction<ahp_state::chat::ChatState> for ChatOfferFunction {
+    fn offer(
+        &self,
+        _store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut imba::command::Fx<'_>,
+        offer: &ahp_wire::channels::Offer<ahp_state::chat::ChatState>,
+    ) {
+        self.to_panel(fx, ChatPanelCommand::Offer(std::sync::Arc::new(offer.clone())));
+    }
+
+    fn reconcile(
+        &self,
+        _store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut imba::command::Fx<'_>,
+        reconcile: &ahp_wire::channels::Reconcile<ahp_state::chat::ChatState>,
+    ) {
+        self.to_panel(
+            fx,
+            ChatPanelCommand::Reconcile(std::sync::Arc::new(reconcile.clone())),
+        );
+    }
+
+    fn closed(
+        &self,
+        _store: &mut Store,
+        _ui: &imba::ui::UiCtx,
+        fx: &mut imba::command::Fx<'_>,
+        reason: &str,
+    ) {
+        self.to_panel(fx, ChatPanelCommand::Closed(reason.to_owned()));
     }
 }
 

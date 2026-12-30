@@ -3,7 +3,8 @@
 
 //! The chat, split Document/Editor-style (docs/model-view.md step 5):
 //! `ChatPanel` is the conversation MODEL — the transcript as cell
-//! SPECS, the stream fold, the permission ask, the feed — and it owns
+//! SPECS, the stream fold, the permission ask, the offer function of
+//! the chat channel (docs/channels.md) — and it owns
 //! its `ChatView` records, one per mount. A view is the laid
 //! furniture: the ListView of measured cells (heights are width-bound
 //! — the reason a single view could never mount twice), the scroll,
@@ -17,14 +18,14 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use ahp_types::actions::{
     ChatPendingMessageRemovedAction, ChatToolCallConfirmedAction, StateAction,
 };
+use ahp_state::chat::ChatState;
+use ahp_state::WireState as _;
 use ahp_types::state::{
-    ChatState, ConfirmationOption, ConfirmationOptionKind, PendingMessageKind,
-    ToolCallConfirmationReason, ToolInput,
+    ConfirmationOption, ConfirmationOptionKind, PendingMessageKind, ToolCallConfirmationReason,
+    ToolInput,
 };
-use ahp_wire::client::TurnsPage;
-use ahp_wire::effects::{
-    CancelTurnEffect, DispatchChatActionEffect, FetchTurnsEffect, PollChatActionsEffect,
-};
+use ahp_wire::channels::{self, Offer, Reconcile};
+use ahp_wire::effects::{CancelTurnEffect, RequestTurnsEffect};
 use editor::env;
 use gfx::{Pt, Rect, Size};
 use imba::{
@@ -160,19 +161,20 @@ pub enum ChatPanelCommand {
     Stack(StackCommand),
 
     Boot,
-    Snapshot(Result<ChatState, String>),
-    Older(Result<TurnsPage, String>),
 
-    /// The host took the turn we dispatched. Nothing to do — the row
-    /// has been on screen since we folded our own action.
-    Sent,
-    /// The host refused it: the turn we minted failed.
-    SendFailed {
-        turn: ahp_wire::client::TurnId,
-        error: String,
-    },
+    /// An offer of the chat channel (docs/channels.md), as the record
+    /// took it.
+    Offer(std::sync::Arc<Offer<ChatState>>),
+    /// The host gave a state of the chat channel.
+    Reconcile(std::sync::Arc<Reconcile<ChatState>>),
 
-    Actions(Vec<StateAction>),
+    /// The chat channel ended on the host, or was never there.
+    Closed(String),
+
+    /// Whether the ask for the page behind the cursor was made. The
+    /// page itself arrives in an offer.
+    OlderAsked(Result<(), String>),
+
     Send,
 
     /// Send a GIVEN text — the composer's send without a composer:
@@ -188,16 +190,20 @@ pub enum ChatPanelCommand {
     /// Tell the host the session was read.
     MarkRead,
 
-    Dispatched {
-        undo_queue: Option<String>,
-        result: Result<(), String>,
-    },
-
     Toolbar(super::session_toolbar::ToolbarCommand),
 
     Blurred(bool),
 
     ToolbarSync,
+}
+
+/// Does the chat know the turn: as its live turn, as one that ended,
+/// or as a message that waits for the live turn to end?
+fn holds_turn(state: &ChatState, turn: &str) -> bool {
+    state.active_turn().is_some_and(|active| active.id() == turn)
+        || state.turns().any(|held| held.id == turn)
+        || state.queued_messages().any(|queued| queued.id == turn)
+        || state.steering_message().is_some_and(|steering| steering.id == turn)
 }
 
 impl std::fmt::Display for ChatPanelCommand {
@@ -212,17 +218,15 @@ impl std::fmt::Display for ChatPanelCommand {
             ChatPanelCommand::Stack(command) => command.fmt(out),
             ChatPanelCommand::Toolbar(command) => command.fmt(out),
             ChatPanelCommand::Boot => out.write_str("chat boot"),
-            ChatPanelCommand::Snapshot(_) => out.write_str("chat snapshot"),
-            ChatPanelCommand::Older(_) => out.write_str("chat older"),
-            ChatPanelCommand::Sent => out.write_str("chat sent"),
-            ChatPanelCommand::SendFailed { .. } => out.write_str("chat send failed"),
-            ChatPanelCommand::Actions(_) => out.write_str("chat actions"),
+            ChatPanelCommand::Offer(_) => out.write_str("chat offer"),
+            ChatPanelCommand::Reconcile(_) => out.write_str("chat reconcile"),
+            ChatPanelCommand::Closed(_) => out.write_str("chat closed"),
+            ChatPanelCommand::OlderAsked(_) => out.write_str("chat older asked"),
             ChatPanelCommand::Send => out.write_str("chat send"),
             ChatPanelCommand::SendText(_) => out.write_str("chat send text"),
             ChatPanelCommand::LoadOlder => out.write_str("chat load older"),
             ChatPanelCommand::MarkRead => out.write_str("chat mark read"),
             ChatPanelCommand::Answer(_) => out.write_str("chat answer"),
-            ChatPanelCommand::Dispatched { .. } => out.write_str("chat dispatched"),
             ChatPanelCommand::Blurred(_) => out.write_str("chat blurred"),
             ChatPanelCommand::ToolbarSync => out.write_str("toolbar sync"),
         }
@@ -244,7 +248,8 @@ impl ChatViewId {
 /// One model mutation, as every view consumes it — each view lays
 /// the same op at its own width.
 enum ViewOp {
-    /// The whole conversation re-lays: a subscribe snapshot landed.
+    /// The whole conversation re-lays: a reconcile, or a fold that
+    /// moved the list itself.
     Reset {
         turns: rpds::VectorSync<model::Turn>,
         has_more: bool,
@@ -321,8 +326,6 @@ pub struct ChatPanel {
 
     fetch_token: Option<CancellationToken>,
 
-    poll_token: Option<CancellationToken>,
-
     /// A STEERED prompt: sent while a turn ran, so the run was
     /// cancelled and this fires the moment the turn ends — the
     /// Claude Code Esc-with-prompt shape. An explicit STOP drops it.
@@ -361,7 +364,6 @@ impl Clone for ChatPanel {
             conversation: self.conversation.clone(),
             stack: self.stack.clone(),
             fetch_token: self.fetch_token,
-            poll_token: self.poll_token,
             steering: self.steering.clone(),
             sent: self.sent.clone(),
             initial_prompt: self.initial_prompt.clone(),
@@ -460,7 +462,6 @@ impl ChatPanel {
             conversation: model::Conversation::default(),
             stack: WidgetStack::new(),
             fetch_token: None,
-            poll_token: None,
             steering: None,
             sent: None,
             initial_prompt: None,
@@ -930,83 +931,90 @@ impl ChatPanel {
         self.roll(store, ui, &[ViewOp::Loader { armed: false }], fx);
         self.fetch_token = Some(
             fx.push(
-                AnyEffect::new(FetchTurnsEffect {
+                AnyEffect::new(RequestTurnsEffect {
                     client: client.chat.clone(),
                     chat: self.chat.clone(),
                     cursor: Some(cursor),
                 })
-                .map(ChatPanelCommand::Older),
+                .map(ChatPanelCommand::OlderAsked),
             ),
         );
     }
 
-    /// The page behind the cursor. The model puts those turns before
-    /// everything it holds; a turn it already holds keeps its place.
-    fn apply_older(
+    /// The ask for the page behind the cursor was not made: the
+    /// loader takes an activation again. An ask that was made answers
+    /// nothing here; its page arrives in an offer, as
+    /// `chat/turnsLoaded`.
+    fn older_not_asked(
         &mut self,
         store: &mut Store,
         ui: &UiCtx,
-        result: Result<TurnsPage, String>,
+        error: String,
         fx: &mut Effects<'_, ChatPanelCommand>,
     ) {
+        eprintln!("[higent] fetchTurns failed: {error}");
         self.fetch_token = None;
-        match result {
-            Ok(page) => {
-                let before: rpds::HashTrieMapSync<ahp_wire::client::TurnId, ()> = self
-                    .conversation
-                    .turns()
-                    .map(|turn| (turn.id.clone(), ()))
-                    .collect();
-                let (next, _) = self.conversation.prepended(&page.turns, page.next_cursor);
-                self.conversation = next;
-                // Only the turns that were NOT already held join the top.
-                let landed: rpds::VectorSync<model::Turn> = self
-                    .conversation
-                    .turns()
-                    .filter(|turn| !before.contains_key(&turn.id))
-                    .cloned()
-                    .collect();
-                let has_more = self.conversation.older().is_some();
-                self.roll(
-                    store,
-                    ui,
-                    &[ViewOp::Prepend {
-                        turns: landed,
-                        has_more,
-                    }],
-                    fx,
-                );
-                // The prepend landed above the viewport: the settle
-                // pulse re-aims the scroll at the anchored row before
-                // this frame paints (docs/editor/viewport-preservation.md).
-                fx.settle();
-            }
-            Err(error) => {
-                eprintln!("[higent] fetchTurns failed: {error}");
-                self.roll(store, ui, &[ViewOp::Loader { armed: true }], fx);
-            }
+        self.roll(store, ui, &[ViewOp::Loader { armed: true }], fx);
+    }
+
+    /// The host applied actions to the chat channel, or a speculation
+    /// is gone (docs/channels.md §4). The actions fold in order; an
+    /// offer that undoes a speculation has no action that says so, and
+    /// the conversation is built from its state.
+    pub(crate) fn offer(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        offer: &Offer<ChatState>,
+        fx: &mut Effects<'_, ChatPanelCommand>,
+    ) {
+        if offer.undoes() {
+            self.build_from(store, ui, &offer.new_state, false, fx);
+        } else {
+            self.apply_actions(store, ui, offer.received.iter().map(|action| action.get()), fx);
         }
     }
 
-    /// The subscribe snapshot. The model merges it: the wire window is
-    /// the host's tail, the turn in flight is adopted, and history we
-    /// hold beyond the window is ours to keep.
-    fn apply_snapshot(
+    /// The host gave a state of the chat channel.
+    pub(crate) fn reconcile(
         &mut self,
         store: &mut Store,
         ui: &UiCtx,
-        result: Result<ChatState, String>,
+        reconcile: &Reconcile<ChatState>,
         fx: &mut Effects<'_, ChatPanelCommand>,
     ) {
-        let state = match result {
-            Ok(state) => state,
-            Err(error) => {
-                self.set_link(Link::Failed(error));
-                return;
+        let first = reconcile.old_state.is_none();
+        self.build_from(store, ui, &reconcile.new_state, first, fx);
+        // What the panel had applied and the host's state lacks was
+        // never received: it is applied again, and so sent. An action
+        // that means nothing on the host's state is not.
+        for action in reconcile.old_speculations.iter() {
+            let action = action.get();
+            if let StateAction::ChatTurnStarted(started) = action {
+                if holds_turn(&reconcile.new_state, &started.turn_id) {
+                    continue;
+                }
+                self.sent = Some(ahp_wire::client::TurnId::new(started.turn_id.as_str()));
             }
-        };
+            self.dispatch(store, ui, action.clone(), fx);
+        }
+    }
+
+    /// Build the conversation from a speculative state and from
+    /// nothing else: a merge into the held conversation keeps a
+    /// speculative turn that the host never took. `first` is the
+    /// state of the subscribe: the initial prompt is sent on it.
+    fn build_from(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        state: &ChatState,
+        first: bool,
+        fx: &mut Effects<'_, ChatPanelCommand>,
+    ) {
+        let state = state.to_wire();
         eprintln!(
-            "[higent] chat snapshot for {}: {} wire turns over {} held",
+            "[higent] chat reconcile for {}: {} wire turns over {} held",
             self.chat,
             state.turns.len(),
             self.conversation.len()
@@ -1027,8 +1035,14 @@ impl ChatPanel {
         self.stack
             .seed_queue(state.queued_messages.iter().flatten().cloned());
 
-        let (next, _) = self.conversation.landed(&state);
+        let (next, _) = model::Conversation::default().landed(&state);
         self.conversation = next;
+        // A page that was asked for is not in this state, and its
+        // action may never arrive: the loader of the rebuilt list
+        // takes the ask again.
+        if let Some(token) = self.fetch_token.take() {
+            fx.cancel(token);
+        }
         self.roll(
             store,
             ui,
@@ -1038,64 +1052,91 @@ impl ChatPanel {
             }],
             fx,
         );
-        self.mark_read(store, fx);
-        self.relaunch_poll(store, fx);
-        if let Some(prompt) = self.initial_prompt.take() {
+        self.mark_read(store);
+        // The turn that an ask or a steered prompt waited on ended
+        // where no action told of it.
+        let steer = match self.busy() {
+            true => None,
+            false => {
+                self.stack.clear_ask();
+                self.steering.take()
+            }
+        };
+        if let Some(prompt) = self.initial_prompt.take().filter(|_| first) {
             let _ = self.send_text(store, ui, prompt, None, None, fx);
+        }
+        if let Some(text) = steer {
+            let _ = self.send_text(store, ui, text, None, None, fx);
         }
     }
 
-    fn model_dispatch(
-        &self,
-        store: &Store,
+    /// Apply an action to the chat channel (docs/channels.md §5): to
+    /// the speculative state and to this panel at once; the rebase
+    /// loop sends it. An action that the host refuses comes back as
+    /// an offer that undoes it. Answers false when nothing was
+    /// applied.
+    fn dispatch(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
         action: StateAction,
-        undo_queue: Option<String>,
         fx: &mut Effects<'_, ChatPanelCommand>,
-    ) {
-        let Some(client) = self.client(store) else {
-            return;
-        };
-        fx.push(
-            AnyEffect::new(DispatchChatActionEffect {
-                client: client.session.clone(),
-                channel: self.chat.as_channel(),
-                action,
-            })
-            .map(move |result| ChatPanelCommand::Dispatched {
-                undo_queue: undo_queue.clone(),
-                result,
-            }),
-        );
+    ) -> bool {
+        let channel = self.chat.as_channel();
+        match channels::speculate::<ChatState, _>(store, fx, self.server, &channel, action) {
+            Some(offer) => {
+                self.offer(store, ui, &offer, fx);
+                true
+            }
+            None => {
+                eprintln!(
+                    "[higent] an action was not applied to {}: the channel has no state, or the action means nothing on it",
+                    self.chat
+                );
+                false
+            }
+        }
     }
 
     /// The panel is showing the session's latest state — tell the server so
     /// the session list drops its unread mark.
-    fn mark_read(&self, store: &Store, fx: &mut Effects<'_, ChatPanelCommand>) {
-        let Some(client) = self.client(store) else {
-            return;
-        };
-        fx.push(
-            AnyEffect::new(DispatchChatActionEffect {
-                client: client.session.clone(),
-                channel: self.session.as_channel(),
-                action: StateAction::SessionIsReadChanged(
-                    ahp_types::actions::SessionIsReadChangedAction { is_read: true },
-                ),
-            })
-            .map(|result| ChatPanelCommand::Dispatched {
-                undo_queue: None,
-                result,
+    fn mark_read(&self, store: &mut Store) {
+        self.session_action(
+            store,
+            StateAction::SessionIsReadChanged(ahp_types::actions::SessionIsReadChangedAction {
+                is_read: true,
             }),
         );
     }
 
-    fn answer(&mut self, store: &Store, index: usize, fx: &mut Effects<'_, ChatPanelCommand>) {
+    /// Apply an action to the channel of the panel's session. The
+    /// panel performs inside its own command, so the action is
+    /// applied from the request queue, in the order it was pushed.
+    fn session_action(&self, store: &mut Store, action: StateAction) {
+        imba::command::Requests::push(
+            store,
+            std::sync::Arc::new(ahp_wire::SessionAction {
+                host: self.server,
+                session: self.session.clone(),
+                action,
+            }),
+        );
+    }
+
+    fn answer(
+        &mut self,
+        store: &mut Store,
+        ui: &UiCtx,
+        index: usize,
+        fx: &mut Effects<'_, ChatPanelCommand>,
+    ) {
         let Some((turn, tool, option)) = self.stack.answer_payload(index) else {
             return;
         };
         let approved = matches!(option.kind, ConfirmationOptionKind::Approve);
-        self.model_dispatch(
+        let answered = self.dispatch(
             store,
+            ui,
             StateAction::ChatToolCallConfirmed(ChatToolCallConfirmedAction {
                 turn_id: turn,
                 tool_call_id: tool,
@@ -1108,10 +1149,14 @@ impl ChatPanel {
                 reason_message: None,
                 selected_option_id: Some(option.id.clone()),
             }),
-            None,
             fx,
         );
-        self.stack.clear_ask();
+        // The fold of the answer clears the ask. An answer that was
+        // not applied names a tool call the state does not hold: the
+        // ask is stale and goes all the same.
+        if !answered {
+            self.stack.clear_ask();
+        }
     }
 
     /// The turn STOP cancels: the stream we fold, else the turn
@@ -1140,65 +1185,86 @@ impl ChatPanel {
         });
     }
 
-    fn relaunch_poll(&mut self, store: &Store, fx: &mut Effects<'_, ChatPanelCommand>) {
-        if !matches!(self.state, Link::Ready) {
-            return;
-        }
-        let Some(client) = self.client(store) else {
-            return;
-        };
-        if let Some(token) = self.poll_token.take() {
-            fx.cancel(token);
-        }
-        self.poll_token = Some(
-            fx.push(
-                AnyEffect::new(PollChatActionsEffect {
-                    client: client.chat.clone(),
-                    chat: self.chat.clone(),
-                })
-                .map(ChatPanelCommand::Actions),
-            ),
-        );
-    }
-
     /// Fold a batch of wire actions into the conversation, then carry
     /// what each one MOVED to the views. The conversation is the only
     /// state that folds; the asks and the queue are panel furniture and
     /// ride beside it.
-    fn apply_actions(
+    fn apply_actions<'a>(
         &mut self,
         store: &mut Store,
         ui: &UiCtx,
-        actions: Vec<StateAction>,
+        actions: impl IntoIterator<Item = &'a StateAction>,
         fx: &mut Effects<'_, ChatPanelCommand>,
     ) {
         let mut ops: Vec<ViewOp> = Vec::new();
         let mut steer: Option<String> = None;
+        let mut paged = false;
         for action in actions {
-            self.furniture(&action);
+            self.furniture(action);
+            if let StateAction::ChatTurnsLoaded(page) = action {
+                self.fold_older(page, &mut ops);
+                paged = true;
+                continue;
+            }
             let ends = matches!(
                 action,
                 StateAction::ChatTurnComplete(_)
                     | StateAction::ChatTurnCancelled(_)
                     | StateAction::ChatError(_)
             );
-            let (next, change) = self.conversation.fold(&action);
+            let (next, change) = self.conversation.fold(action);
             let moved = change != model::Change::Nothing;
             self.conversation = next;
             self.ops_of(&change, &mut ops);
             if ends && moved {
                 self.stack.clear_ask();
                 steer = self.steering.take().or(steer);
-                if let StateAction::ChatTurnComplete(done) = &action {
+                if let StateAction::ChatTurnComplete(done) = action {
                     (self.catalog.note_turn)(store, self.server, &self.chat, &done.turn_id);
                 }
-                self.mark_read(store, fx);
+                self.mark_read(store);
             }
         }
         self.roll(store, ui, &ops, fx);
+        if paged {
+            // The page landed above the viewport: the settle pulse
+            // re-aims the scroll at the anchored row before this
+            // frame paints (docs/editor/viewport-preservation.md).
+            fx.settle();
+        }
         if let Some(text) = steer {
             let _ = self.send_text(store, ui, text, None, None, fx);
         }
+    }
+
+    /// The page behind the cursor (`chat/turnsLoaded`). The model puts
+    /// those turns before everything it holds; a turn it already holds
+    /// keeps its place, and only the others join the top of the views.
+    /// The page was asked for by `load_older`: the ask is over, and the
+    /// loader that the page leaves is armed.
+    fn fold_older(
+        &mut self,
+        page: &ahp_types::actions::ChatTurnsLoadedAction,
+        ops: &mut Vec<ViewOp>,
+    ) {
+        let joining: rpds::VectorSync<ahp_wire::client::TurnId> = page
+            .turns
+            .iter()
+            .map(|turn| ahp_wire::client::TurnId::new(turn.id.clone()))
+            .filter(|turn| self.conversation.turn(turn).is_none())
+            .collect();
+        let (next, _) = self
+            .conversation
+            .prepended(&page.turns, page.turns_next_cursor.clone());
+        self.conversation = next;
+        self.fetch_token = None;
+        ops.push(ViewOp::Prepend {
+            turns: joining
+                .iter()
+                .filter_map(|turn| self.conversation.turn(turn).cloned())
+                .collect(),
+            has_more: self.conversation.older().is_some(),
+        });
     }
 
     /// The ops a change asks the views for — dressed here ONCE, laid by
@@ -1328,8 +1394,10 @@ impl ChatPanel {
         self.views.insert_mut(id, view);
     }
 
-    /// Send a prompt. Returns true when the text was CONSUMED (sent
-    /// or parked as a steer) — the caller's cue to clear its draft.
+    /// Send a prompt. Returns true when the text was CONSUMED (applied
+    /// to the chat or parked as a steer) — the caller's cue to clear
+    /// its draft. False when nothing was applied: the text stays with
+    /// the caller.
     pub(crate) fn send_text(
         &mut self,
         store: &mut Store,
@@ -1342,9 +1410,6 @@ impl ChatPanel {
         if !matches!(self.state, Link::Ready) {
             return false;
         }
-        let Some(client) = self.client(store) else {
-            return false;
-        };
         if text.is_empty() {
             return false;
         }
@@ -1352,17 +1417,15 @@ impl ChatPanel {
         if self.busy() {
             // STEERING, the Claude Code Esc-with-prompt shape: a
             // prompt sent at a running agent drops the queue, cancels
-            // the turn, and fires the moment the turn ends. (The old
-            // road QUEUED here — into a queue nothing ever drained.)
+            // the turn, and fires the moment the turn ends.
             for (id, _) in self.stack.queue_oracle() {
-                self.stack.remove_queued(&id);
-                self.model_dispatch(
+                self.dispatch(
                     store,
+                    ui,
                     StateAction::ChatPendingMessageRemoved(ChatPendingMessageRemovedAction {
                         kind: PendingMessageKind::Queued,
                         id,
                     }),
-                    None,
                     fx,
                 );
             }
@@ -1370,12 +1433,11 @@ impl ChatPanel {
             self.stop(store, fx);
             return true;
         }
-        // WRITE-AHEAD, the protocol's own shape: the client MINTS the
-        // turn id, folds its own `chat/turnStarted`, and dispatches
-        // that very action. The row is on screen before the host has
-        // heard of it, and the host's echo re-applies the same action
-        // and changes nothing — there is no placeholder to reconcile,
-        // and nothing that can leave the composer stuck.
+        // The client MINTS the turn id and applies its own
+        // `chat/turnStarted` to the speculative state: the row is on
+        // screen before anything is sent, and the rebase loop sends
+        // the action. Sending has no result. A turn that the host
+        // never takes is undone by the offer that says so.
         self.minted += 1;
         let turn = ahp_wire::client::TurnId::new(format!(
             "himark-{}-{}",
@@ -1385,68 +1447,21 @@ impl ChatPanel {
                 .unwrap_or_default(),
             self.minted
         ));
-        self.sent = Some(turn.clone());
         let action = StateAction::ChatTurnStarted(model::Conversation::opening(
             &turn,
             &text,
             attachments,
             model,
         ));
-        let (next, change) = self.conversation.fold(&action);
-        self.conversation = next;
-        let mut ops: Vec<ViewOp> = Vec::new();
-        self.ops_of(&change, &mut ops);
-        self.roll(store, ui, &ops, fx);
-
-        let chat = self.chat.clone();
-        let failed = turn.clone();
-        fx.push(
-            AnyEffect::new(DispatchChatActionEffect {
-                client: client.session.clone(),
-                channel: chat.as_channel(),
-                action,
-            })
-            .map(move |result| match result {
-                Ok(()) => ChatPanelCommand::Sent,
-                Err(error) => ChatPanelCommand::SendFailed {
-                    turn: failed.clone(),
-                    error,
-                },
-            }),
-        );
+        let channel = self.chat.as_channel();
+        let Some(offer) =
+            channels::speculate::<ChatState, _>(store, fx, self.server, &channel, action)
+        else {
+            return false;
+        };
+        self.sent = Some(turn);
+        self.offer(store, ui, &offer, fx);
         true
-    }
-
-    /// A send the host never took: the turn we minted is FAILED, said
-    /// the way the protocol says a turn fails.
-    fn apply_send_failed(
-        &mut self,
-        store: &mut Store,
-        ui: &UiCtx,
-        turn: ahp_wire::client::TurnId,
-        error: String,
-        fx: &mut Effects<'_, ChatPanelCommand>,
-    ) {
-        eprintln!("[higent] the send was not delivered: {error}");
-        let action = StateAction::ChatError(ahp_types::actions::ChatErrorAction {
-            turn_id: turn.as_str().to_owned(),
-            duration: 0,
-            part: ahp_types::state::ErrorResponsePart {
-                error: ahp_types::state::ErrorInfo {
-                    error_type: "not-delivered".to_owned(),
-                    message: error,
-                    stack: None,
-                    meta: None,
-                },
-                resumable: None,
-            },
-            meta: None,
-        });
-        let (next, change) = self.conversation.fold(&action);
-        self.conversation = next;
-        let mut ops: Vec<ViewOp> = Vec::new();
-        self.ops_of(&change, &mut ops);
-        self.roll(store, ui, &ops, fx);
     }
 
     /// The diff header's OPEN: hand the wire uri to the app, which
@@ -1481,46 +1496,36 @@ impl ChatPanel {
                     );
                 }
             }
-            ChatPanelCommand::Snapshot(result) => self.apply_snapshot(store, ui, result, fx),
-            ChatPanelCommand::Older(result) => self.apply_older(store, ui, result, fx),
-            ChatPanelCommand::Sent => {}
-            ChatPanelCommand::SendFailed { turn, error } => {
-                self.apply_send_failed(store, ui, turn, error, fx)
-            }
-            ChatPanelCommand::Actions(actions) => {
-                self.apply_actions(store, ui, actions, fx);
-                self.relaunch_poll(store, fx);
+            ChatPanelCommand::Offer(offer) => self.offer(store, ui, &offer, fx),
+            ChatPanelCommand::Reconcile(reconcile) => self.reconcile(store, ui, &reconcile, fx),
+            ChatPanelCommand::Closed(reason) => self.set_link(Link::Failed(reason)),
+            ChatPanelCommand::OlderAsked(Ok(())) => {}
+            ChatPanelCommand::OlderAsked(Err(error)) => {
+                self.older_not_asked(store, ui, error, fx)
             }
             ChatPanelCommand::SendText(text) => {
                 let model = self.model_selection(store, ui);
                 let _ = self.send_text(store, ui, text, None, model, fx);
             }
             ChatPanelCommand::LoadOlder => self.load_older(store, ui, fx),
-            ChatPanelCommand::MarkRead => self.mark_read(store, fx),
-            ChatPanelCommand::Answer(index) => self.answer(store, index, fx),
-            ChatPanelCommand::Dispatched { undo_queue, result } => {
-                if let Err(error) = result {
-                    eprintln!("[higent] dispatch failed: {error}");
-                    if let Some(id) = undo_queue {
-                        self.stack.remove_queued(&id);
-                    }
-                }
-            }
+            ChatPanelCommand::MarkRead => self.mark_read(store),
+            ChatPanelCommand::Answer(index) => self.answer(store, ui, index, fx),
             ChatPanelCommand::Composer(ComposerCommand::Stop) => {
                 self.steering = None;
                 self.stop(store, fx);
             }
-            ChatPanelCommand::Stack(StackCommand::Answer(index)) => self.answer(store, index, fx),
+            ChatPanelCommand::Stack(StackCommand::Answer(index)) => {
+                self.answer(store, ui, index, fx)
+            }
             ChatPanelCommand::Stack(StackCommand::ToggleQueue) => self.stack.toggle_collapsed(),
             ChatPanelCommand::Stack(StackCommand::RemoveQueued(id)) => {
-                self.stack.remove_queued(&id);
-                self.model_dispatch(
+                self.dispatch(
                     store,
+                    ui,
                     StateAction::ChatPendingMessageRemoved(ChatPendingMessageRemovedAction {
                         kind: PendingMessageKind::Queued,
                         id,
                     }),
-                    None,
                     fx,
                 );
             }
@@ -1738,28 +1743,17 @@ impl ChatPanel {
                 self.views.insert_mut(id, view);
                 match ask {
                     crate::session_toolbar::ToolbarAsk::Edits(mode) => {
-                        if let Some(client) = self.client(store) {
-                            let mut config = serde_json::Map::new();
-                            config.insert("permissionMode".to_owned(), serde_json::json!(mode));
-                            fx.push(
-                                AnyEffect::new(DispatchChatActionEffect {
-                                    client: client.session.clone(),
-                                    channel: self.session.as_channel(),
-                                    action: StateAction::SessionConfigChanged(
-                                        ahp_types::actions::SessionConfigChangedAction {
-                                            config,
-                                            replace: None,
-                                        },
-                                    ),
-                                })
-                                .map(|result| {
-                                    ChatPanelCommand::Dispatched {
-                                        undo_queue: None,
-                                        result,
-                                    }
-                                }),
-                            );
-                        }
+                        let mut config = serde_json::Map::new();
+                        config.insert("permissionMode".to_owned(), serde_json::json!(mode));
+                        self.session_action(
+                            store,
+                            StateAction::SessionConfigChanged(
+                                ahp_types::actions::SessionConfigChangedAction {
+                                    config,
+                                    replace: None,
+                                },
+                            ),
+                        );
                     }
 
                     crate::session_toolbar::ToolbarAsk::AddFolder => {
@@ -1780,9 +1774,6 @@ impl ChatPanel {
                         // folder the session held is revoked. The
                         // grant goes first so the session is never
                         // folderless in between.
-                        let Some(client) = self.client(store) else {
-                            return;
-                        };
                         let held: Vec<String> = (self.catalog.channel)(store, &self.session_id())
                             .map(|channel| channel.working_directories.iter().cloned().collect())
                             .unwrap_or_default();
@@ -1799,19 +1790,7 @@ impl ChatPanel {
                             )
                         }));
                         for action in actions {
-                            fx.push(
-                                AnyEffect::new(DispatchChatActionEffect {
-                                    client: client.session.clone(),
-                                    channel: self.session.as_channel(),
-                                    action,
-                                })
-                                .map(|result| {
-                                    ChatPanelCommand::Dispatched {
-                                        undo_queue: None,
-                                        result,
-                                    }
-                                }),
-                            );
+                            self.session_action(store, action);
                         }
                     }
 

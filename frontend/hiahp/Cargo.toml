@@ -22,6 +22,7 @@ changesview = { path = "../changesview" }
 comments = { path = "../comments" }
 myersdiff = { path = "../myersdiff" }
 text = { path = "../text" }
+ahp-state = { path = "../ahp-state" }
 ahp-types = "0.9"
 ahp-wire = { path = "../ahp-wire" }
 ahp-chat = { path = "../ahp-chat" }

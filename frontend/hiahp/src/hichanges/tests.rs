@@ -90,11 +90,15 @@ impl ahp_wire::client::ResourceUriMap for FileUris {
     }
 }
 
-/// The wire roads, the way the landings travel them now: digest on
-/// one side (the effect worker's job), adopt/fold the finished
-/// entries on the other.
+/// The wire roads, the way the offer function travels them: digest
+/// on one side, adopt/fold the finished entries on the other.
 fn adopt_wire(changes: &mut Changes, folder: &ResourceLocation, state: &ChangesetState) {
-    changes.adopt(folder, digest_state(&FileUris, folder, state));
+    changes.adopt(folder, digest_state(&FileUris, folder, &wire_state(state)));
+}
+
+fn wire_state(state: &ChangesetState) -> ahp_state::changeset::ChangesetState {
+    use ahp_state::WireState as _;
+    ahp_state::changeset::ChangesetState::of_wire(state.clone())
 }
 
 fn fold_wire(changes: &mut Changes, folder: &ResourceLocation, actions: &[StateAction]) {
@@ -136,7 +140,6 @@ fn the_catalog_names_the_folders_channel() {
         folder(),
         FolderWire {
             channel: None,
-            serial: 0,
         },
     );
     let fresh = claim_channels(
@@ -159,7 +162,6 @@ fn the_catalog_names_the_folders_channel() {
             channel: Some(ahp_wire::client::ChannelUri::new(
                 "hihost-changes://tmp/repo",
             )),
-            serial: 0,
         },
     );
     let again = claim_channels(
@@ -178,7 +180,6 @@ fn a_lone_folder_takes_a_lone_foreign_entry() {
         folder(),
         FolderWire {
             channel: None,
-            serial: 0,
         },
     );
     let fresh = claim_channels(
@@ -562,105 +563,113 @@ fn a_later_snapshot_supersedes_earlier_file_mutations_in_the_batch() {
 }
 
 #[test]
-fn a_superseded_poll_folds_its_batch_but_never_rearms() {
-    use ahp_changes::changes::{apply_poll, apply_snapshot, ChangesWire, FolderWire};
+fn a_changeset_channel_follows_received_actions_and_reconciles() {
+    use ahp_changes::changes::{ChangesWire, FolderSetOfferFunction, FolderWire};
+    use ahp_wire::channels::{self, OfferFunction};
 
     let mut store = imba::store::Store::new();
     let ui = imba::ui::UiCtx::dont_use_too_slow();
     let wire_id: imba::store::Id<ChangesWire> = imba::store::Id::mint();
     let history_wire: imba::store::Id<ahp_changes::history::HistoryWire> = imba::store::Id::mint();
+    let host = ahp_wire::client::HostId::LOCAL;
+    let channel = ahp_wire::client::ChannelUri::new("hihost-changes://tmp/repo");
     store.put_entity(changes_id(), wired());
     store.put_entity(
         wire_id,
-        ChangesWire::wired(changes_id(), history_wire, Some(Arc::new(FileUris))),
+        ChangesWire::wired(
+            changes_id(),
+            history_wire,
+            Some(Arc::new(FileUris)),
+            Arc::new(|_, _, _, _| {}),
+        ),
     );
     ChangesWire::seed_folder_for_tests(
         &mut store,
         wire_id,
-        ahp_wire::client::inert(),
+        (host, ahp_wire::client::inert()),
         folder(),
         FolderWire {
-            channel: Some(ahp_wire::client::ChannelUri::new(
-                "hihost-changes://tmp/repo",
-            )),
-            serial: 0,
+            channel: Some(channel.clone()),
         },
     );
     changesview::hichanges::Changes::ensure_working_set(&mut store, changes_id(), &folder());
-    let launches = |batch: imba::effect::Batch<imba::command::Verb>| {
-        batch
-            .drain()
-            .into_iter()
-            .filter(|message| matches!(message, imba::effect::Message::Launch(..)))
-            .count()
+    let names = |store: &imba::store::Store| -> Vec<String> {
+        let mut names: Vec<String> = changesview::hichanges::Changes::of(store, changes_id())
+            .unwrap()
+            .folder_set(&folder())
+            .unwrap()
+            .files
+            .iter()
+            .map(|file| file.working.name().to_owned())
+            .collect();
+        names.sort_unstable();
+        names
     };
+    let function = FolderSetOfferFunction {
+        wire: wire_id,
+        folder: folder(),
+        uris: Arc::new(FileUris),
+    };
+    let fx = || imba::effect::Batch::new();
 
-    // The subscribe landing arms the ONE standing loop (serial 1).
-    let mut batch = imba::effect::Batch::new();
-    apply_snapshot(
+    // The first reconcile of the channel is the host's state: the
+    // set is built from it.
+    let subscribed = wire_state(&ready(vec![wire_file("one.md", None, false, (1, 0))]));
+    channels::subscribed_on(&mut store, host, &channel, subscribed.clone());
+    function.reconcile(
         &mut store,
         &ui,
-        wire_id,
-        &folder(),
-        Ok(digest_state(&FileUris, &folder(), &ready(vec![]))),
-        &mut batch.effects(),
+        &mut fx().effects(),
+        &channels::testing::first_reconcile(subscribed),
     );
-    assert_eq!(launches(batch), 1, "the snapshot arms the poll");
+    assert_eq!(names(&store), ["one.md"]);
 
-    // A re-subscribe supersedes the loop: its landing bumps the
-    // serial (to 2).
-    let mut batch = imba::effect::Batch::new();
-    apply_snapshot(
+    // Actions that the host applied fold in, in order.
+    let offer = channels::host_applies::<ahp_state::changeset::ChangesetState>(
         &mut store,
-        &ui,
-        wire_id,
-        &folder(),
-        Ok(digest_state(&FileUris, &folder(), &ready(vec![]))),
-        &mut batch.effects(),
-    );
-    assert_eq!(launches(batch), 1);
-
-    // The OLD loop's landing: the batch folds, the loop dies.
-    let mut batch = imba::effect::Batch::new();
-    apply_poll(
-        &mut store,
-        &ui,
-        wire_id,
-        &folder(),
-        1,
-        digest_actions(
-            &FileUris,
-            &folder(),
-            &[StateAction::ChangesetFileSet(ChangesetFileSetAction {
+        host,
+        &channel,
+        [
+            StateAction::ChangesetFileSet(ChangesetFileSetAction {
                 file: wire_file("late.md", None, false, (1, 0)),
-            })],
-        ),
-        &mut batch.effects(),
-    );
-    assert_eq!(launches(batch), 0, "a stale landing never rearms");
+            }),
+            StateAction::ChangesetStatusChanged(ChangesetStatusChangedAction {
+                status: ChangesetStatus::Computing,
+                error: None,
+            }),
+        ],
+    )
+    .expect("the record");
+    function.offer(&mut store, &ui, &mut fx().effects(), &offer);
+    assert_eq!(names(&store), ["late.md", "one.md"]);
     assert_eq!(
         changesview::hichanges::Changes::of(&store, changes_id())
             .unwrap()
             .folder_set(&folder())
             .unwrap()
-            .files
-            .len(),
-        1,
-        "its drained actions still fold"
+            .status,
+        ChangesStatus::Computing
     );
 
-    // The CURRENT loop keeps polling.
-    let mut batch = imba::effect::Batch::new();
-    apply_poll(
+    // A reconnect answered with the host's state: the actions that
+    // led to it are lost, and the set is what the state says.
+    let reconcile = channels::host_replaces_state::<ahp_state::changeset::ChangesetState>(
         &mut store,
-        &ui,
-        wire_id,
-        &folder(),
-        2,
-        Vec::new(),
-        &mut batch.effects(),
+        host,
+        &channel,
+        wire_state(&ready(vec![wire_file("only.md", None, false, (2, 0))])),
+    )
+    .expect("the record");
+    function.reconcile(&mut store, &ui, &mut fx().effects(), &reconcile);
+    assert_eq!(names(&store), ["only.md"]);
+    assert_eq!(
+        changesview::hichanges::Changes::of(&store, changes_id())
+            .unwrap()
+            .folder_set(&folder())
+            .unwrap()
+            .status,
+        ChangesStatus::Ready
     );
-    assert_eq!(launches(batch), 1, "the standing loop keeps polling");
 }
 
 /// PERF REGRESSION (docs/perf-issue.md §2): a poll batch carrying

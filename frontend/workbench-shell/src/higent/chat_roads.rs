@@ -35,11 +35,6 @@ pub(crate) fn install_shell_roads(store: &mut Store) {
     store.put(ahp_session::session::state::WindowGrip(Arc::new(
         |store, scope| crate::workspace::any_window_holds(store, scope),
     )));
-    store.put(ahp_wire::ChannelActionsRoad(Arc::new(
-        |store, home, actions, fx| {
-            ahp_session::session::channel::apply_channel_actions(store, home, actions, fx);
-        },
-    )));
     OpenEditedRoad::install(
         store,
         OpenEditedRoad(Arc::new(|store, server, _session, uri| {

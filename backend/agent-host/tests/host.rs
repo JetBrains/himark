@@ -91,10 +91,23 @@ impl Client {
         .await;
     }
 
+    /// The next action of the channel, as a client folds them: an
+    /// envelope with a `rejectionReason` is applied by nobody.
     async fn next_action(&mut self, channel: &str) -> Value {
+        loop {
+            let envelope = self.next_envelope(channel).await;
+            if envelope.get("rejectionReason").is_none() {
+                return envelope["action"].clone();
+            }
+        }
+    }
+
+    /// The next envelope of the channel, whole: the action with its
+    /// `origin` and `rejectionReason`.
+    async fn next_envelope(&mut self, channel: &str) -> Value {
         while let Some(message) = self.pending.pop_front() {
             if message["method"] == "action" && message["params"]["channel"] == channel {
-                return message["params"]["action"].clone();
+                return message["params"].clone();
             }
         }
         loop {
@@ -104,9 +117,17 @@ impl Client {
                 eprintln!("<< {message}");
             }
             if message["method"] == "action" && message["params"]["channel"] == channel {
-                return message["params"]["action"].clone();
+                return message["params"].clone();
             }
         }
+    }
+
+    async fn dispatch_as(&mut self, channel: &str, client_seq: u64, action: Value) {
+        self.send_raw(json!({
+            "jsonrpc": "2.0", "method": "dispatchAction",
+            "params": {"channel": channel, "clientSeq": client_seq, "action": action},
+        }))
+        .await;
     }
 
     async fn next_notification(&mut self, method: &str) -> Value {
@@ -1904,7 +1925,9 @@ async fn reconnect_replays_the_missed_tail_or_answers_snapshots() {
     assert_eq!(result["type"], "replay");
     assert_eq!(result["missing"][0], "ahp-chat:/nope", "{result}");
 
-    client.dispatch(&chat, turn_started("t-2", "again")).await;
+    // The connection that the reconnect replaced applies no dispatch
+    // any more; the new one does.
+    reborn.dispatch(&chat, turn_started("t-2", "again")).await;
     let action = reborn.next_action(&chat).await;
     assert_eq!(action["type"], "chat/turnStarted", "{action}");
 }
@@ -3355,6 +3378,91 @@ async fn stale_and_malformed_document_dispatches_discard() {
     let action = client.next_action(&channel).await;
     assert_eq!(action["id"], uid(0x600d).as_str());
     assert_eq!(action["base"], v0.as_str());
+}
+
+/// A document answers an edit that it applied with the client's
+/// `origin`, like any channel. An edit made on a version that the
+/// document has left gets no answer: the edit that moved the document
+/// is what tells the client.
+#[tokio::test]
+async fn a_document_edit_is_answered_with_its_origin_and_a_stale_one_not_at_all() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host.clone()).await;
+    client
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    let (channel, v0) = open_standalone(&mut client, "abc\n").await;
+    client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+    let edit = |client_seq: u64, base: &str, id: &str| {
+        json!({
+            "jsonrpc": "2.0", "method": "dispatchAction",
+            "params": {"channel": channel, "clientSeq": client_seq, "action": {
+                "type": "document/applied",
+                "base": base, "id": id, "operation": insert_at(0, 0, "X"),
+            }},
+        })
+    };
+
+    client
+        .send_raw(edit(3, uid(0x999).as_str(), uid(0x51a1e).as_str()))
+        .await;
+    client
+        .send_raw(edit(4, v0.as_str(), uid(0x600d).as_str()))
+        .await;
+
+    let answer = client.next_envelope(&channel).await;
+    assert_eq!(answer["action"]["id"], uid(0x600d).as_str(), "{answer}");
+    assert_eq!(answer["origin"]["clientId"], "test", "{answer}");
+    assert_eq!(answer["origin"]["clientSeq"], 4, "{answer}");
+    assert!(answer.get("rejectionReason").is_none(), "{answer}");
+}
+
+/// A reconnect that the host cannot answer with the actions missed
+/// answers the state of each channel, a document's among them, and
+/// the connection hears the document's edits from there on.
+#[tokio::test]
+async fn a_snapshot_reconnect_answers_the_state_of_a_document() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let initialize = json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"});
+    let mut client = Client::connect(host.clone()).await;
+    client.request("initialize", initialize.clone()).await;
+    let (channel, v0) = open_standalone(&mut client, "abc\n").await;
+    client
+        .request("subscribe", json!({"channel": channel}))
+        .await;
+    dispatch_applied(&mut client, &channel, &v0, uid(0xa1), insert_at(0, 0, "X")).await;
+    client.next_action(&channel).await;
+
+    let mut back = Client::connect(host.clone()).await;
+    back.request("initialize", initialize).await;
+    // A cursor from before anything the host can replay.
+    let result = back
+        .request(
+            "reconnect",
+            json!({"channel": ROOT, "clientId": "test", "lastSeenServerSeq": -10,
+                   "subscriptions": [channel.clone()]}),
+        )
+        .await;
+    assert_eq!(result["type"], "snapshot", "{result}");
+    let snapshot = result["snapshots"]
+        .as_array()
+        .expect("snapshots")
+        .iter()
+        .find(|snapshot| snapshot["resource"] == channel.as_str())
+        .unwrap_or_else(|| panic!("no state of the document: {result}"));
+    assert_eq!(snapshot["state"]["text"], "Xabc\n", "{result}");
+    assert_eq!(snapshot["state"]["version"], uid(0xa1).as_str(), "{result}");
+
+    dispatch_applied(&mut back, &channel, uid(0xa1), uid(0xa2), insert_at(0, 0, "Y")).await;
+    let heard = back.next_action(&channel).await;
+    assert_eq!(heard["id"], uid(0xa2).as_str());
 }
 
 #[tokio::test]
@@ -6247,4 +6355,162 @@ async fn a_worktree_tick_outside_git_works_in_place() {
         snapshot["snapshot"]["state"]["config"]["values"]["worktree"],
         json!(false)
     );
+}
+
+/// docs/channels.md §7: a client holds a dispatched action as a
+/// speculation until the host's envelope comes back with the client's
+/// `origin`. The host answers every dispatch with exactly one.
+#[tokio::test]
+async fn a_dispatch_is_answered_with_its_origin_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host).await;
+    let (_session, chat) = open_session(&mut client, dir.path()).await;
+
+    client
+        .dispatch_as(&chat, 7, turn_started("t-origin", "hello"))
+        .await;
+    let answer = client.next_envelope(&chat).await;
+    assert_eq!(answer["action"]["type"], "chat/turnStarted", "{answer}");
+    assert_eq!(
+        answer["origin"],
+        json!({"clientId": "test", "clientSeq": 7}),
+        "{answer}"
+    );
+    assert!(answer.get("rejectionReason").is_none(), "{answer}");
+
+    // What the host does of its own carries no origin.
+    loop {
+        let envelope = client.next_envelope(&chat).await;
+        assert!(envelope.get("origin").is_none(), "{envelope}");
+        if envelope["action"]["type"] == "chat/turnComplete" {
+            break;
+        }
+    }
+}
+
+/// docs/channels.md §7: a client that reconnects sends again every
+/// dispatch that the replay did not answer. A dispatch that the host
+/// still reads from the connection it replaced is not applied, or the
+/// action would be applied twice.
+#[tokio::test]
+async fn a_dispatch_from_a_connection_that_its_client_replaced_is_not_applied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut replaced = Client::connect(Arc::clone(&host)).await;
+    let (session, _chat) = open_session(&mut replaced, dir.path()).await;
+
+    let mut reborn = Client::connect(Arc::clone(&host)).await;
+    reborn
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "test"}),
+        )
+        .await;
+    reborn
+        .request(
+            "reconnect",
+            json!({
+                "channel": ROOT,
+                "clientId": "test",
+                "lastSeenServerSeq": 1_000_000,
+                "subscriptions": [session.clone()],
+            }),
+        )
+        .await;
+
+    let late = dir.path().join("late");
+    let again = dir.path().join("again");
+    std::fs::create_dir_all(&late).expect("late");
+    std::fs::create_dir_all(&again).expect("again");
+    let folder = |path: &Path| {
+        json!({
+            "type": "session/workingDirectorySet",
+            "directory": format!("file://{}", path.display()),
+        })
+    };
+    replaced.dispatch_as(&session, 5, folder(&late)).await;
+    // The host has read the dispatch once it answers a request that
+    // was written after it.
+    replaced.request("listSessions", json!({"channel": ROOT})).await;
+
+    reborn.dispatch_as(&session, 6, folder(&again)).await;
+    let heard = reborn.next_envelope(&session).await;
+    assert_eq!(heard["origin"]["clientSeq"], 6, "{heard}");
+    assert_eq!(heard["action"], folder(&again), "{heard}");
+}
+
+/// The host may apply another action than it was sent: a turn started
+/// while one is live is queued. The `origin` is on what it applied.
+#[tokio::test]
+async fn the_answer_to_a_dispatch_is_the_action_the_host_applied() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(host).await;
+    let (_session, chat) = open_session(&mut client, dir.path()).await;
+    park_a_turn(&mut client, &chat, "t-park").await;
+
+    client
+        .dispatch_as(&chat, 8, turn_started("t-second", "hello"))
+        .await;
+    let queued = client.next_envelope(&chat).await;
+    assert_eq!(queued["action"]["type"], "chat/pendingMessageSet", "{queued}");
+    assert_eq!(queued["origin"]["clientSeq"], 8, "{queued}");
+
+    // Cancelling the queued id removes it from the queue: that is the
+    // answer to the cancel.
+    client
+        .dispatch_as(
+            &chat,
+            9,
+            json!({"type": "chat/turnCancelled", "turnId": "t-second", "duration": 0}),
+        )
+        .await;
+    let removed = client.next_envelope(&chat).await;
+    assert_eq!(
+        removed["action"]["type"], "chat/pendingMessageRemoved",
+        "{removed}"
+    );
+    assert_eq!(removed["origin"]["clientSeq"], 9, "{removed}");
+}
+
+/// A dispatch that the host applies nothing for is rejected: the
+/// action as it was sent, with the `origin` and a `rejectionReason`,
+/// to the client that sent it and to nobody else.
+#[tokio::test]
+async fn a_dispatch_the_host_does_not_apply_is_rejected() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let host = host_at(dir.path());
+    let mut client = Client::connect(Arc::clone(&host)).await;
+    let (session, _chat) = open_session(&mut client, dir.path()).await;
+    let mut other = Client::connect(host).await;
+    other
+        .request(
+            "initialize",
+            json!({"channel": ROOT, "protocolVersions": ["0.9.0"], "clientId": "other"}),
+        )
+        .await;
+    other.request("subscribe", json!({"channel": session})).await;
+
+    let refused = json!({"type": "session/workingDirectorySet", "directory": "not-a-file-uri"});
+    client.dispatch_as(&session, 3, refused.clone()).await;
+    let answer = client.next_envelope(&session).await;
+    assert_eq!(answer["action"], refused, "{answer}");
+    assert_eq!(
+        answer["origin"],
+        json!({"clientId": "test", "clientSeq": 3}),
+        "{answer}"
+    );
+    assert!(answer["rejectionReason"].is_string(), "{answer}");
+
+    // The next thing the other client hears on the channel is an
+    // action that was applied.
+    let granted = json!({
+        "type": "session/workingDirectorySet",
+        "directory": format!("file://{}", dir.path().display()),
+    });
+    client.dispatch_as(&session, 4, granted).await;
+    let heard = other.next_envelope(&session).await;
+    assert!(heard.get("rejectionReason").is_none(), "{heard}");
+    assert_eq!(heard["origin"]["clientSeq"], 4, "{heard}");
 }

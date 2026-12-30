@@ -4,8 +4,9 @@
 //! The script API's session half (docs/scripting-api.md) over a BARE
 //! engine — no workbench, no windows — and a SCRIPTED wire: the test
 //! owns what the host answers (the catalog, the session and chat
-//! snapshots, every poll batch, the older pages) and records what the
-//! client dispatched. Pinned: the JSON each `Target` reads as when it
+//! snapshots, every action of the chat, the older pages) and records
+//! what the client dispatched. The chat channels are on a rebase loop
+//! (docs/channels.md) whose host is the script. Pinned: the JSON each `Target` reads as when it
 //! is read whole, that a snapshot is read one member at a time, that
 //! two captures tell in O(1) whether a fold came between them, that an
 //! operation runs the client's own roads and answers when the client
@@ -32,34 +33,79 @@ use serde_json::{json, Value};
 
 const SESSION: &str = "ahp-session:/scripted";
 const CHAT: &str = "ahp-chat:/scripted";
+const CREATED: &str = "ahp-chat:/created";
 const REFUSED: &str = "ahp-session:/refused";
 
 // ----------------------------------------------------------------------
 // The scripted wire.
 
-#[derive(Default)]
 struct Wire {
-    /// The chat snapshot a subscribe answers.
-    snapshot: Mutex<Option<ChatState>>,
-    /// A subscribe the host has not answered yet.
-    held_snapshot: Mutex<bool>,
-    batches: Mutex<std::collections::VecDeque<Vec<StateAction>>>,
+    /// The host of the session and chat channels, and the rebase loop
+    /// on it.
+    scripted_host: Arc<ahp_wire::channels::testing::ScriptedHost>,
+    channels: ahp_wire::channels::Channels,
     /// The root channel's events, one poll's worth each.
     root: Mutex<std::collections::VecDeque<Vec<ahp_wire::client::ServerEvent>>>,
     older: Mutex<std::collections::HashMap<String, TurnsPage>>,
     parked: Mutex<Vec<std::task::Waker>>,
-    /// Every action the client dispatched, with its channel.
+    /// Every action the client dispatched beside the rebase loop, with
+    /// its channel.
     dispatched: Mutex<Vec<(String, StateAction)>>,
     cancelled: Mutex<Vec<String>>,
     created: Mutex<Vec<(Option<String>, Vec<String>)>>,
-    session_subscribes: Mutex<usize>,
-    chat_subscribes: Mutex<usize>,
 }
 
 impl Wire {
+    /// A host that serves the chats the tests open, each empty.
+    fn new() -> Self {
+        let (scripted_host, channels) =
+            ahp_wire::channels::testing::ScriptedHost::start(&ahp_wire::wire::test_runtime());
+        let wire = Self {
+            scripted_host,
+            channels,
+            root: Mutex::default(),
+            older: Mutex::default(),
+            parked: Mutex::default(),
+            dispatched: Mutex::default(),
+            cancelled: Mutex::default(),
+            created: Mutex::default(),
+        };
+        wire.scripted_host.serve(
+            SESSION,
+            ahp_types::state::SnapshotState::Session(Box::new(session_state())),
+        );
+        for chat in [CHAT, CREATED] {
+            wire.serve(chat_state(chat, Vec::new(), None));
+        }
+        wire
+    }
+
+    /// The state a subscribe of the chat is answered with.
+    fn serve(&self, state: ChatState) {
+        self.scripted_host.serve(
+            &state.resource.clone(),
+            ahp_types::state::SnapshotState::Chat(Box::new(state)),
+        );
+    }
+
+    /// The host applies `batch` to the scripted chat, on its own
+    /// account.
     fn feed(&self, batch: Vec<StateAction>) {
-        self.batches.lock().expect("batches").push_back(batch);
-        self.wake();
+        for action in batch {
+            self.scripted_host.push(CHAT, action);
+        }
+    }
+
+    /// The chats the client subscribed, in order.
+    fn chat_subscribes(&self) -> usize {
+        let subscribed = self.scripted_host.subscribed();
+        subscribed.iter().filter(|channel| !channel.starts_with("ahp-session:")).count()
+    }
+
+    /// How many times the client subscribed a session.
+    fn session_subscribes(&self) -> usize {
+        let subscribed = self.scripted_host.subscribed();
+        subscribed.iter().filter(|channel| channel.starts_with("ahp-session:")).count()
     }
 
     fn feed_root(&self, events: Vec<ahp_wire::client::ServerEvent>) {
@@ -73,8 +119,12 @@ impl Wire {
         }
     }
 
+    /// Every action that reached the host: the ones dispatched beside
+    /// the rebase loop, then the ones the loop sent.
     fn dispatched(&self) -> Vec<(String, StateAction)> {
-        self.dispatched.lock().expect("dispatched").clone()
+        let mut dispatched = self.dispatched.lock().expect("dispatched").clone();
+        dispatched.extend(self.scripted_host.sent());
+        dispatched
     }
 
     /// The turns the client started, in order: the id it minted and
@@ -153,10 +203,9 @@ impl ahp_wire::client::SessionClient for Seat {
     }
 
     fn subscribe_session(&self, session: SessionUri) -> ClientFuture<Result<SessionState, String>> {
-        *self.0.session_subscribes.lock().expect("subscribes") += 1;
         ready(match session.as_str() {
             SESSION => Ok(session_state()),
-            _ => Err("no such session".to_owned()),
+            _ => Err(format!("no such channel: {REFUSED}")),
         })
     }
 
@@ -177,6 +226,10 @@ impl ahp_wire::client::SessionClient for Seat {
         ready(Ok(()))
     }
 
+    fn channels(&self) -> ahp_wire::channels::Channels {
+        self.0.channels.clone()
+    }
+
     unreached! {
         resolve_session_config(working_directory: Option<String>, config: Option<serde_json::Map<String, Value>>) -> ClientFuture<Result<ahp_types::commands::ResolveSessionConfigResult, String>>;
         dispose_session(session: SessionUri) -> ClientFuture<Result<(), String>>;
@@ -185,47 +238,28 @@ impl ahp_wire::client::SessionClient for Seat {
 
 impl ahp_wire::client::ChatClient for Seat {
     fn create_chat(&self, _session: SessionUri) -> ClientFuture<Result<ChatUri, String>> {
-        ready(Ok(ChatUri::new("ahp-chat:/created")))
+        ready(Ok(ChatUri::new(CREATED)))
     }
 
-    fn subscribe_chat(&self, chat: ChatUri) -> ClientFuture<Result<ChatState, String>> {
-        *self.0.chat_subscribes.lock().expect("subscribes") += 1;
-        let wire = Arc::clone(&self.0);
-        Box::pin(std::future::poll_fn(move |cx| {
-            if *wire.held_snapshot.lock().expect("held") {
-                wire.parked.lock().expect("parked").push(cx.waker().clone());
-                return std::task::Poll::Pending;
-            }
-            let snapshot = wire.snapshot.lock().expect("snapshot").clone();
-            std::task::Poll::Ready(Ok(
-                snapshot.unwrap_or_else(|| chat_state(chat.as_str(), Vec::new(), None))
-            ))
-        }))
-    }
-
-    fn poll_chat(&self, chat: ChatUri) -> ClientFuture<Vec<StateAction>> {
-        let wire = Arc::clone(&self.0);
-        Box::pin(std::future::poll_fn(move |cx| {
-            wire.parked.lock().expect("parked").push(cx.waker().clone());
-            let batch = match chat.as_str() {
-                CHAT => wire.batches.lock().expect("batches").pop_front(),
-                _ => None,
-            };
-            match batch {
-                Some(batch) => std::task::Poll::Ready(batch),
-                None => std::task::Poll::Pending,
-            }
-        }))
-    }
-
-    fn fetch_turns(
+    /// The page behind the cursor, as the host sends it: an action
+    /// of the chat channel.
+    fn request_turns(
         &self,
-        _chat: ChatUri,
+        chat: ChatUri,
         cursor: Option<String>,
-    ) -> ClientFuture<Result<TurnsPage, String>> {
+    ) -> ClientFuture<Result<(), String>> {
         let cursor = cursor.unwrap_or_default();
-        let page = self.0.older.lock().expect("older").remove(&cursor);
-        ready(page.ok_or_else(|| format!("no page at {cursor}")))
+        let Some(page) = self.0.older.lock().expect("older").remove(&cursor) else {
+            return ready(Err(format!("no page at {cursor}")));
+        };
+        self.0.scripted_host.push(
+            chat.as_str(),
+            StateAction::ChatTurnsLoaded(ahp_types::actions::ChatTurnsLoadedAction {
+                turns: page.turns,
+                turns_next_cursor: page.next_cursor,
+            }),
+        );
+        ready(Ok(()))
     }
 
     fn start_turn(
@@ -235,7 +269,7 @@ impl ahp_wire::client::ChatClient for Seat {
         _attachments: Option<Vec<ahp_types::state::MessageAttachment>>,
         _model: Option<ahp_types::state::ModelSelection>,
     ) -> ClientFuture<Result<(), String>> {
-        unreachable!("sending is write-ahead: the client dispatches chat/turnStarted")
+        unreachable!("a send is an action applied to the chat channel")
     }
 
     fn cancel_turn(&self, _chat: ChatUri, turn: TurnId) -> ClientFuture<()> {
@@ -248,6 +282,9 @@ impl ahp_wire::client::ChatClient for Seat {
     }
 
     unreached! {
+        subscribe_chat(chat: ChatUri) -> ClientFuture<Result<ChatState, String>>;
+        poll_chat(chat: ChatUri) -> ClientFuture<Vec<StateAction>>;
+        fetch_turns(chat: ChatUri, cursor: Option<String>) -> ClientFuture<Result<TurnsPage, String>>;
         read_file_edit(before: Option<String>, after: Option<String>) -> ClientFuture<Result<ahp_wire::client::FileEditContents, String>>;
     }
 }
@@ -352,7 +389,7 @@ fn chat_state(chat: &str, turns: Vec<Turn>, cursor: Option<&str>) -> ChatState {
 fn started(turn: &str, text: &str) -> StateAction {
     StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: turn.to_owned(),
-        started_at: String::new(),
+        started_at: "2026-12-12T00:00:00.000Z".to_owned(),
         message: message(text),
         queued_message_id: None,
         meta: None,
@@ -518,7 +555,7 @@ impl Client {
         app.install_host_loop();
         let plugins: Vec<Box<dyn himark::plugin::Plugin>> = vec![Box::new(hiahp::AhpPlugin)];
         himark::plugin::install_all(&mut app, &plugins);
-        let wire = Arc::new(Wire::default());
+        let wire = Arc::new(Wire::new());
         let seat = Arc::new(Seat(Arc::clone(&wire)));
         let host = hiahp::engine::register_client(
             &mut app,
@@ -573,6 +610,14 @@ impl Client {
         }
     }
 
+    /// Wait until the rebase loop, which sends on its own task, has
+    /// sent `count` turns.
+    fn await_sent(&mut self, count: usize) {
+        self.settle_until("the turns reached the host", |client| {
+            client.wire.sent().len() >= count
+        });
+    }
+
     fn try_read(&self, target: Target) -> Result<Value, String> {
         capture(self.app.store(), &target).map(|snapshot| snapshot.json())
     }
@@ -621,7 +666,21 @@ impl Client {
     fn run(&mut self, operation: Operation) -> Result<Value, String> {
         let answer = self.start(operation);
         self.settle_until("the operation answered", |_| answer.get().is_some());
-        answer.get().expect("an answer")
+        let answer = answer.get().expect("an answer");
+        // A send answers when the client has applied it, and the
+        // rebase loop sends on its own task: what the script has the
+        // host do next comes after the host has the turn.
+        if let Some(turn) = answer
+            .as_ref()
+            .ok()
+            .and_then(|answer| answer.get("turn"))
+            .and_then(Value::as_str)
+        {
+            self.settle_until("the turn reached the host", |client| {
+                client.wire.sent().iter().any(|(sent, _)| sent == turn)
+            });
+        }
+        answer
     }
 
     fn enter(&mut self) {
@@ -727,7 +786,7 @@ fn a_session_reads_its_summary_and_once_entered_its_channel() {
         json!({ "uri": SESSION, "summary": summary(), "entered": false }),
         "reading does not enter"
     );
-    assert_eq!(*client.wire.session_subscribes.lock().unwrap(), 0);
+    assert_eq!(client.wire.session_subscribes(), 0);
 
     client.enter();
     assert_eq!(
@@ -747,7 +806,7 @@ fn a_session_reads_its_summary_and_once_entered_its_channel() {
     // Entered already: answered at once, no second subscribe.
     let again = client.start(operation(json!({ "op": "enter" })));
     assert_eq!(again.get(), Some(Ok(Value::Null)));
-    assert_eq!(*client.wire.session_subscribes.lock().unwrap(), 1);
+    assert_eq!(client.wire.session_subscribes(), 1);
 }
 
 #[test]
@@ -778,7 +837,7 @@ fn a_chat_not_opened_reads_idle_and_reading_does_not_load() {
     client.enter();
     assert_eq!(client.chat(), idle("scripted chat"));
     client.settle();
-    assert_eq!(*client.wire.chat_subscribes.lock().unwrap(), 0);
+    assert_eq!(client.wire.chat_subscribes(), 0);
     assert_eq!(
         client
             .try_read(target(json!({ "kind": "turn", "turn": "t1" })))
@@ -930,7 +989,7 @@ fn a_snapshot_crosses_threads() {
 fn a_long_chat_is_read_one_member_at_a_time() {
     const TURNS: usize = 10_000;
     let mut client = Client::boot();
-    *client.wire.snapshot.lock().unwrap() = Some(chat_state(
+    client.wire.serve(chat_state(
         CHAT,
         (0..TURNS)
             .map(|at| completed_turn(&format!("t{at}"), "ask", &format!("first of {at}\nsecond")))
@@ -1347,11 +1406,11 @@ fn two_captures_tell_whether_a_fold_came_between_them() {
 #[test]
 fn a_send_to_a_session_not_entered_enters_subscribes_and_sends() {
     let mut client = Client::boot();
-    *client.wire.held_snapshot.lock().unwrap() = true;
+    client.wire.scripted_host.hold(CHAT, true);
 
     let answer = client.start(operation(json!({ "op": "send", "text": "hello" })));
     client.settle_until("the client entered and asked for the chat", |client| {
-        *client.wire.chat_subscribes.lock().unwrap() == 1
+        client.wire.chat_subscribes() == 1
     });
     client.settle();
     assert_eq!(
@@ -1363,8 +1422,7 @@ fn a_send_to_a_session_not_entered_enters_subscribes_and_sends() {
     assert_eq!(answer.get(), None, "parked until the chat's feed is ready");
     assert_eq!(client.wire.sent(), []);
 
-    *client.wire.held_snapshot.lock().unwrap() = false;
-    client.wire.wake();
+    client.wire.scripted_host.hold(CHAT, false);
     client.settle_until("the parked send answered", |_| answer.get().is_some());
     let turn = answer
         .get()
@@ -1376,6 +1434,7 @@ fn a_send_to_a_session_not_entered_enters_subscribes_and_sends() {
 
     // The write-ahead fold: the turn is in the model the views paint
     // from, live, and the very action was dispatched on the chat.
+    client.await_sent(1);
     assert_eq!(client.wire.sent(), [(turn.clone(), "hello".to_owned())]);
     assert_eq!(
         client.chat()["turns"],
@@ -1387,7 +1446,7 @@ fn a_send_to_a_session_not_entered_enters_subscribes_and_sends() {
         client.turn(&turn),
         json!({ "id": turn, "prompt": "hello", "parts": [], "life": "live" })
     );
-    assert_eq!(*client.wire.session_subscribes.lock().unwrap(), 1);
+    assert_eq!(client.wire.session_subscribes(), 1);
 
     // The host's echo changes nothing; its answer folds into the
     // same turn.
@@ -1422,8 +1481,8 @@ fn two_operations_on_a_session_not_entered_enter_it_once() {
     });
     assert!(first.get().expect("an answer").is_ok());
     assert_eq!(stop.get(), Some(Ok(Value::Null)));
-    assert_eq!(*client.wire.session_subscribes.lock().unwrap(), 1);
-    assert_eq!(*client.wire.chat_subscribes.lock().unwrap(), 1);
+    assert_eq!(client.wire.session_subscribes(), 1);
+    assert_eq!(client.wire.chat_subscribes(), 1);
 }
 
 #[test]
@@ -1443,6 +1502,7 @@ fn a_send_at_a_running_turn_completes_when_its_turn_is_created() {
         *client.wire.cancelled.lock().unwrap() == [first.clone()]
     });
     assert_eq!(second.get(), None, "parked behind the running turn");
+    client.await_sent(1);
     assert_eq!(client.wire.sent().len(), 1);
 
     client.wire.feed(vec![cancelled(&first)]);
@@ -1456,6 +1516,7 @@ fn a_send_at_a_running_turn_completes_when_its_turn_is_created() {
         .to_owned();
     assert_ne!(turn, first);
     assert_eq!(client.turn_ids(), [first.clone(), turn.clone()]);
+    client.await_sent(2);
     assert_eq!(client.wire.sent()[1], (turn, "two".to_owned()));
 }
 
@@ -1481,6 +1542,7 @@ fn a_stop_drops_a_parked_send() {
             "the chat was stopped before the message was sent".to_owned()
         ))
     );
+    client.await_sent(1);
     assert_eq!(client.wire.sent().len(), 1);
 }
 
@@ -1520,7 +1582,14 @@ fn an_ask_is_answered_by_its_option_id() {
         Ok(Value::Null)
     );
     assert_eq!(client.chat().get("ask"), None, "the ask is answered");
-    client.settle();
+    // The rebase loop sends on its own task.
+    client.settle_until("the confirmation reached the host", |client| {
+        client
+            .wire
+            .dispatched()
+            .iter()
+            .any(|(_, action)| matches!(action, StateAction::ChatToolCallConfirmed(_)))
+    });
     let confirmed = client
         .wire
         .dispatched()
@@ -1538,7 +1607,7 @@ fn an_ask_is_answered_by_its_option_id() {
 #[test]
 fn loading_older_turns_completes_when_the_page_is_loaded() {
     let mut client = Client::boot();
-    *client.wire.snapshot.lock().unwrap() = Some(chat_state(
+    client.wire.serve(chat_state(
         CHAT,
         vec![completed_turn("t2", "second", "two")],
         Some("c1"),
@@ -1596,7 +1665,7 @@ fn session_operations_dispatch_on_the_session_channel() {
     );
     assert_eq!(
         client.run(operation(
-            json!({ "op": "removeFolder", "path": "file:///srv/old" })
+            json!({ "op": "removeFolder", "path": "file:///srv/repo" })
         )),
         Ok(Value::Null)
     );
@@ -1621,14 +1690,14 @@ fn session_operations_dispatch_on_the_session_channel() {
     ));
     assert!(matches!(
         &actions[2],
-        StateAction::SessionWorkingDirectoryRemoved(removed) if removed.directory == "file:///srv/old"
+        StateAction::SessionWorkingDirectoryRemoved(removed) if removed.directory == "file:///srv/repo"
     ));
     assert!(matches!(
         &actions[3],
         StateAction::SessionIsReadChanged(read) if read.is_read
     ));
     assert_eq!(
-        *client.wire.chat_subscribes.lock().unwrap(),
+        client.wire.chat_subscribes(),
         0,
         "marking read subscribes no chat"
     );
@@ -1661,6 +1730,7 @@ fn a_new_chat_returns_its_uri_once_the_client_has_it() {
         )))),
         json!([turn])
     );
+    client.await_sent(1);
     let (channel, _) = client
         .wire
         .dispatched()
@@ -1713,23 +1783,23 @@ fn an_impossible_operation_fails_with_a_reason() {
     // parked on it, fail with the host's word.
     assert_eq!(
         client.run(operation(json!({ "op": "enter", "session": REFUSED }))),
-        Err("no such session".to_owned())
+        Err(format!("no such channel: {REFUSED}"))
     );
     assert_eq!(
         client.run(operation(
             json!({ "op": "send", "session": REFUSED, "text": "hello" })
         )),
-        Err("no such session".to_owned())
+        Err(format!("no such channel: {REFUSED}"))
     );
     // …and the refusal is not remembered: the next operation asks
     // again.
-    let subscribes = *client.wire.session_subscribes.lock().unwrap();
+    let subscribes = client.wire.session_subscribes();
     assert_eq!(
         client.run(operation(json!({ "op": "stop", "session": REFUSED }))),
-        Err("no such session".to_owned())
+        Err(format!("no such channel: {REFUSED}"))
     );
     assert_eq!(
-        *client.wire.session_subscribes.lock().unwrap(),
+        client.wire.session_subscribes(),
         subscribes + 1
     );
 

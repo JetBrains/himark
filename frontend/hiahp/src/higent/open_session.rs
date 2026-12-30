@@ -3,9 +3,7 @@
 
 use ahp_wire::client::HostId;
 use ahp_wire::client::SessionUri;
-use ahp_wire::effects::SubscribeSessionEffect;
 use ahp_wire::SessionId;
-use himark::commands::HimarkCommand;
 use imba::effect::AnyEffect;
 use imba::store::Store;
 
@@ -91,9 +89,9 @@ pub fn create(
     }
 }
 
-/// The HEADLESS session entry — subscribe, adopt, ensure the
-/// wires, relaunch the poll. No window switches, no chat opens:
-/// the shell mounts the session's views itself.
+/// The HEADLESS session entry — enter the session's channel, then
+/// ensure the wires. No window switches, no chat opens: the shell
+/// mounts the session's views itself.
 pub struct EnterHeadless {
     pub server: HostId,
     pub session: SessionUri,
@@ -136,70 +134,30 @@ pub fn enter(
     entered: Option<Entered>,
     fx: &mut imba::command::Fx<'_>,
 ) {
-    match ahp_wire::client::Servers::client(store, server) {
-        Some(client) => {
-            fx.push(
-                AnyEffect::new(SubscribeSessionEffect {
-                    client: client.session.clone(),
-                    session: session.clone(),
-                })
-                .map(move |result| {
-                    imba::command::Verb::once(EnteredHeadless {
-                        server,
-                        session,
-                        result,
-                        entered,
-                    })
-                }),
-            );
-        }
-        None => {
-            eprintln!("[higent] enter-session: unregistered server {server:?}");
-            answer(store, entered, Err("the host is not registered".to_owned()));
-        }
-    }
-}
-
-struct EnteredHeadless {
-    server: HostId,
-    session: SessionUri,
-    result: Result<ahp_types::state::SessionState, String>,
-    entered: Option<Entered>,
-}
-
-impl imba::command::DynamicOnceCommand for EnteredHeadless {
-    fn perform(
-        self: Box<Self>,
-        store: &mut Store,
-        _ui: &imba::ui::UiCtx,
-        fx: &mut imba::command::Fx<'_>,
-    ) {
-        let key = SessionId {
-            host: self.server,
-            session: self.session,
-        };
-        match self.result {
-            Ok(state) => {
-                adopt(store, &key, &state, fx);
-                answer(store, self.entered, Ok(key));
+    let key = SessionId {
+        host: server,
+        session,
+    };
+    let landing = key.clone();
+    ahp_session::session::channel::enter(
+        store,
+        fx,
+        &key,
+        Box::new(move |store, fx, result| match result {
+            Ok(()) => {
+                ensure_wires(store, &landing, fx);
+                answer(store, entered, Ok(landing));
             }
             Err(error) => {
-                eprintln!("[higent] subscribe session failed: {error}");
-                answer(store, self.entered, Err(error));
+                eprintln!("[higent] enter-session failed: {error}");
+                answer(store, entered, Err(error));
             }
-        }
-    }
+        }),
+    );
 }
 
-/// The subscribe answer becomes the session's channel mirror, and
-/// the session's wires and poll stand over it.
-fn adopt(
-    store: &mut Store,
-    key: &SessionId,
-    state: &ahp_types::state::SessionState,
-    fx: &mut imba::command::Fx<'_>,
-) {
-    ahp_session::session::channel::adopt_subscribed(store, key, state);
+/// The session's wires stand over the folders of its mirror.
+fn ensure_wires(store: &mut Store, key: &SessionId, fx: &mut imba::command::Fx<'_>) {
     let row = ahp_session::session::state::Hosts::ensure_state(store, key);
     let folders = ahp_session::session::folders::session_folders(store, key);
     ahp_changes::changes::sync_folders(
@@ -214,7 +172,6 @@ fn adopt(
         ahp_comments::ensure(store, row.comments_wire(), &folder, fx);
         ahp_lsp::diagnostics::ensure(store, row.diagnostics_wire(), &folder, fx);
     }
-    ahp_session::session::driver::relaunch_session_poll(store, key.clone(), fx);
 }
 
 struct HeadlessFailed {

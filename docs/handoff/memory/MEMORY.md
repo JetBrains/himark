@@ -1,0 +1,54 @@
+- [Design docs live in docs/](design-docs-live-in-docs.md) — Dec 12 2026 correction; markdown in the repo's docs/, never a Claude Doc or external service.
+- [No commits without asking](no-commits-without-asking.md) — the user commits; never commit or amend on my own.
+- [Persistent vectors only](persistent-vectors-only.md) — model state is rpds, never std Vec on the fold path.
+- [List heights land as data](list-heights-land-as-data.md) — Oct 23 2026 scroll root cause; paint SetHeight is a belt, landings splice heights via commands; HIMARK_TRACE_HEIGHTS.
+- [No linear work on the UI thread](no-linear-work-on-the-ui-thread.md) — every chat fold action must be O(1), not a transcript scan.
+- [Newtyped ids, not raw strings](newtyped-ids-not-raw-strings.md) — TurnId/SessionUri/ChatUri, never a bare String id.
+- [AHP's reducer is the contract](ahp-reducer-is-the-contract.md) — the chat model mirrors the spec's reducer; sending is write-ahead.
+- [Agent host: one live turn per chat](agent-host-one-live-turn.md) — Oct 1 2026 silent-chat root cause, fix worktree, open client half.
+- [Derive, don't store UI facts](derive-dont-store-ui-facts.md) — per-event facts like cursor shape ride the event result, never a synced store resource.
+- [Servers follow document channels](lsp-feed-is-an-ordered-lane.md) — Dec 24 2026 ruling; language servers and FSP are Follower rows on document channels, the feed lane is gone, serving ≠ listening, edits sent awaited.
+- [intellij-server is ultimate/language-server](intellij-server-is-ultimate-language-server.md) — fork precedent LSP-1880/CLI-195; search git log --all, not just the worktree.
+- [Fix exactly the fault, not the architecture](fix-exactly-the-fault-not-the-architecture.md) — never touch imba/engine core beyond the exact cause; ask before widening.
+- [Apple overlays are in-window layers](apple-overlays-are-in-window-layers.md) — OverlayHostView at any level, sticky export kinds, popover freeze root cause, harness hooks.
+- [One clock fans out frame verdicts](one-clock-fans-out-frame-verdicts.md) — Oct 20 2026 stuck-highlight root causes: EngineFrameClock, starved retries, revision-keyed standing frames.
+- [Commands read focus bindings](commands-read-focus-bindings.md) — Oct 20 2026 HimarkCommand over Bindings, binding sites, Plugin trait; step 3 (shell extraction) pending.
+- [Duplicate resumed session races the tree](duplicate-resumed-session-races-the-tree.md) — Oct 23 2026 app-spawned `--resume` twin; detect via ListAgents/ps, kill before editing.
+- [Theme metrics are physical pixels](theme-metrics-physical-pixels.md) — 2x the mock's CSS px; never hard-code sizes/colors, add theme fields.
+- [No canvas painting; layout values and named modifiers](no-canvas-painting-use-layout-modifiers.md) — chrome is Column/Row/Text + reified modifiers, never paint_instead arithmetic.
+- [Typographic redesign, Oct 2026](typographic-redesign-oct-2026.md) — macOS = Rust workbench, SwiftUI iOS-only; foundation landed, surfaces briefed in scratchpad brief/REDESIGN.md.
+- [Diff is IntelliJ ported](diff-is-intellij-ported.md) — Oct 24 2026 myersdiff = ByLineRt/ByWordRt/ChunkOptimizer port, words never chars; full IJ checkout is ~/Projects/ultimate/community.
+- [Chat-scroll perf campaign](chat-scroll-perf-campaign.md) — Oct 24 2026 trace; landed de6de691, open: damage+preserved target (not textures, not read tracking), C cleanups.
+- [Theme is open, keyed parts](theme-is-open-keyed-parts.md) — Oct 24 2026 refactor; UiTheme gone, part(KEY) lazy Arc lookups, owners hold their chrome structs.
+- [Dispatch is the hit test](dispatch-is-the-hit-test.md) — Oct 25 2026 blocks_pointer removal; no parallel probe methods, dispatch and read the outcome, Ignored falls through.
+- [iOS theme pair and form](ios-theme-pair-and-form.md) — Oct 25 2026 theme-ios(.light).json at 3x px, himark_set_form picks it, Swift words read the JSON's shell section; artboard gaps listed.
+- [Canvas is a bare list of diffs](canvas-is-a-bare-list-of-diffs.md) — Oct 25 2026; heads (commit block, composer) and scroll belong to the faces/shell; refactors must shrink files.
+- [Headless tests tick the clock](headless-tests-tick-the-clock.md) — Oct 25 2026 red-CI root cause; animation_tick per draw or drawers park off-screen; worktree git-sync-deps rewrites origin.
+- [Property tests: fresh is the oracle](property-tests-fresh-is-the-oracle.md) — Oct 26 2026 proptest suites over rope/text/operation/editor; fresh build and second paint as oracle; ten fixes listed.
+- [StyleWeight carries hierarchy](style-weight-carries-hierarchy.md) — Oct 28 2026 user correction; overlapping styled markup resolves by weight on the interval (UNDERLAY coverings), never a hardcoded style-name list.
+- [Canvas landing: cards off-thread](canvas-landing-cards-off-thread.md) — Oct 29 2026 freeze root cause; before-cards build in the workshop via BuildBeforeCardsEffect, landing pushes one batch; perf test canvas-landing.
+- [Terminal rebuilt on libghostty-vt](libghostty-vt-terminal-candidate.md) — Oct 30 2026 landed; vendor/ghostty-sys + vt.rs, Zig 0.16 auto-downloaded by build.rs (Homebrew is 0.17), blank-cell/wide-tail painter gotcha, kitty images deferred.
+- [Diff-cell repair storm](diff-cell-repair-storm.md) — Oct 30 2026 beach-ball root cause; never-landable PairRepaired loop at 2k/s × rope-leaf deep clone per command.
+- [Skia surface is tiny](skia-surface-is-tiny.md) — HISTORICAL (skia removed Nov 19 2026); Oct 30 2026 survey; ~10 draw calls/solid paints/rect clips, leak is types across 138 files, parley owns shaping, agreed primitive set + migration order.
+- [gpui shell, first backend](gpui-shell-first-backend.md) — Oct 31 2026 himark-gpui; dyn-alias 'static gotcha, now on gpui-pre =0.3.13 (gpui_platform split, standalone wgpu renderer plan for iOS/web), open items.
+- [Semantic-tokens reshape storm](semantic-tokens-reshape-storm.md) — Oct 31 2026 diff-canvas freeze; set_diff's per-token ranges × damage-tree insert + rope seek per editor; coalesce ≤256-byte gaps + workshop-built layer.
+- [Agent-host zombie blocks respawn](agent-host-zombie-blocks-respawn.md) — Oct 31 2026 "crash" root cause; gpui dev-shell takeover SIGTERMs the host, unreaped zombie passes kill(pid,0), nobody respawns; check ps stat Z.
+- [Model combo is the harness picker](model-combo-is-the-harness-picker.md) — Nov 5 2026 lost-codex root cause; MODEL combo is a harness→model tree, honor_message_model flips the provider.
+- [Tail follow reads the hand at the clock](tail-follow-reads-the-hand-at-the-clock.md) — Nov 5 2026 frozen-chat root cause; clock-side re-glide outran the paint's supersede report.
+- [Web input is the text seat and synthesized scroll](web-input-is-the-text-seat-and-synthesized-scroll.md) — Nov 5 2026 web shell; hidden-input clipboard/IME/keyboard, touch pan→Scroll, bundle web-root gotcha.
+- [Event factories apart from dispatch](event-factories-apart-from-dispatch.md) — Nov 6 2026 user correction; map_*/factory fns live together, dispatchers only dispatch.
+- [Shells embed via Rust API, not FFI](shells-embed-via-rust-api-not-ffi.md) — Nov 6 2026 user correction; himark-gpui rides himark_api u64 handles, and himark itself leaks workbench (211 refs/24 files) — himark loses the workbench dep (Himark::bare is the keeper, At-entity commands replace windowed arms), window-shaped half moves to a shell crate, ffi becomes a thin C adapter.
+- [Himark is a library](himark-is-a-library.md) — Nov 6 2026 LANDED, oracle green; no workbench dep, windows = minted bridges, BoundOrigin vs bare-ViewBridgeId signal, seated hooks (OriginBindings/batch tails/refold), workbench_app boot; debts: gpui re-plumb, host loop still in frontend-host.
+- [Command performed, you render](command-performed-you-render.md) — Nov 6 2026 user correction; render gates collect the dispatch answers, never probe frame-revision internals.
+- [Channels die silently on host restart](channels-die-silently-on-host-restart.md) — Nov 7 2026; docsync/history/changes/lsp-diagnostics polls freeze after restart; red tests pin it; watch law generalized.
+- [Plain names, no coined jargon](plain-names-no-coined-jargon.md) — Nov 8 2026 correction; one name per concept, standard CS words, reuse code names in prose.
+- [SemanticArena doesn't scale](semantic-arena-doesnt-scale.md) — Nov 11 2026 fsp campaign, 4 steps landed: postings→terms CF, chunk table gone, id reservation, mmapped embedding segment (ultimate: 2.1 GB heap → 924 MB footprint); next: docs decomposition (per-query O(corpus) view build).
+- [Sessions drawer redesign, Nov 2026](sessions-drawer-redesign-nov-2026.md) — Nov 12 2026 landed; live = running or open here (not time), host = machine+OS via initialize _meta, add-host menu tailnet/URL, tailnet vocab in ahp_session::tailnet, composer folder combo only for placeholders.
+- [Wire dial is a runtime task](wire-dial-is-a-runtime-task.md) — Nov 12 2026 10s-stall root cause; sync dial on the effect worker × dead tailnet hosts' 15s timeouts; acquire() is async now; read the app/host logs first.
+- [Store failed was a commit blob](store-failed-was-a-commit-blob.md) — Nov 12 2026 unsaveable-file root cause; commit canvas header opened the blob, fixed via working_copy; read the app log for dispatchAction before blaming docsync.
+- [Agent host leaks poll watchers](agent-host-leaks-poll-watchers.md) — Nov 13 2026 idle-CPU root cause; close_connection never reaps watches/mirror_watches/changesets/histories; notify replaced by jetbrains-fswatcher (watch.rs, one shared Watcher); close_connection now reaps via dispose_unsubscribed; histories and never-subscribed channels left alone.
+- [Links are core, places carry intent](links-are-core-places-carry-intent.md) — Nov 15 2026 corrections; EditorView owns link follow (LinkResolver/LinkDoor pluggable), diff-stay lives in the DocumentPlace arm, SourcePlace = own editor.
+- [Skia removed, gpui everywhere](skia-removed-gpui-everywhere.md) — Nov 19 2026 gpui-0.3 branch; desktop/iOS/web on gpui renderers, gfx-raster for tests, 3 vendored crates for emscripten, `himark-desktop` is the app package.
+- [Few Layout types, reuse stock](few-layout-types-reuse-stock.md) — Dec 15 2026 correction; no mechanical closure reification, stock compositions first; measure design in docs/ui/measure.md.
+- [Documents are channels only](documents-are-channels-only.md) — Dec 22-23 2026; no client file mode, hosts list extensions in _meta, client serves documents over a host without them; Fetch reads bytes, Open asks the host (opens_as_document).
+- [Explain findings before editing](explain-findings-before-editing.md) — Dec 30 2026 correction; an investigation ends with a report and a proposal, edits wait for the ruling.

@@ -14,9 +14,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use ahp_types::actions::{ActionEnvelope, ActionOrigin, StateAction};
 use himark_ahp_ext_types::documents::{
     DocumentApplied, DocumentRow, DocumentState, DocumentsState, OpenDocumentResult,
+    DOCUMENT_APPLIED,
 };
+
+use crate::channels::{ChannelState, ConnectionEvent, ConnectionEvents, ConnectionId, ServerSeq};
 use himark_ahp_ext_types::mirror::{mint, Document};
 
 use crate::client::{
@@ -43,6 +47,53 @@ struct ServedDocument {
     wake: Arc<tokio::sync::Notify>,
     /// Ends the task that follows the resource.
     stop: Arc<tokio::sync::Notify>,
+    /// The loop that subscribed the channel, and the number of the
+    /// last operation told to it.
+    follower: Option<ConnectionEvents>,
+    server_seq: u64,
+}
+
+impl ServedDocument {
+    /// Tell the subscriber an operation that the document applied.
+    fn tell(&mut self, channel: &str, action: DocumentApplied, origin: Option<ActionOrigin>) {
+        if let Some(follower) = &self.follower {
+            self.server_seq += 1;
+            follower.send(ConnectionEvent::Envelope(ActionEnvelope {
+                channel: channel.to_owned(),
+                action: wire_action(&action),
+                server_seq: self.server_seq,
+                origin,
+                rejection_reason: None,
+            }));
+        }
+        self.applied.push(action);
+        self.wake.notify_waiters();
+    }
+
+    fn state(&self) -> DocumentState {
+        DocumentState {
+            uri: self.uri.as_ref().map(|uri| uri.as_str().to_owned()),
+            text: himark_ahp_ext_types::text::materialize(self.document.text()),
+            version: self.document.version(),
+        }
+    }
+}
+
+/// A document operation as an action of the protocol.
+pub fn wire_action(action: &DocumentApplied) -> StateAction {
+    let mut value = serde_json::to_value(action).expect("an action serializes");
+    value["type"] = serde_json::Value::String(DOCUMENT_APPLIED.to_owned());
+    StateAction::Unknown(value)
+}
+
+/// The document operation that an action of the protocol carries.
+pub fn document_action(action: &StateAction) -> Option<DocumentApplied> {
+    match action {
+        StateAction::Unknown(value) if value["type"] == DOCUMENT_APPLIED => {
+            serde_json::from_value(value.clone()).ok()
+        }
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -183,6 +234,8 @@ impl ResourceDocuments {
                     applied: Vec::new(),
                     wake: Arc::new(tokio::sync::Notify::new()),
                     stop: Arc::clone(&stop),
+                    follower: None,
+                    server_seq: 0,
                 },
             );
             if let Some(uri) = &uri {
@@ -281,8 +334,45 @@ impl ResourceDocuments {
                 mint(*seq)
             });
             if let Some(action) = action {
-                entry.applied.push(action);
-                entry.wake.notify_waiters();
+                entry.tell(channel, action, None);
+            }
+        });
+    }
+
+    /// Subscribe a loop to the channel: it hears the state, and after
+    /// it every operation that the document applies.
+    pub fn follow_document(&self, channel: &str, events: ConnectionEvents) -> Result<(), String> {
+        self.update(|state| {
+            let entry = state
+                .documents
+                .get_mut(channel)
+                .ok_or_else(|| format!("no channel {channel}"))?;
+            events.send(ConnectionEvent::Subscribed {
+                connection: ConnectionId::default(),
+                channel: channel.to_owned(),
+                state: ChannelState::Extension(
+                    serde_json::to_value(entry.state()).expect("a state serializes"),
+                ),
+                server_seq: ServerSeq(entry.server_seq),
+            });
+            entry.follower = Some(events);
+            Ok(())
+        })
+    }
+
+    /// The ordering authority, for a dispatch of the loop: the
+    /// operation is applied and told back with its origin, or
+    /// discarded with no answer (§3.3).
+    pub fn send_document(&self, channel: &str, origin: ActionOrigin, action: &StateAction) {
+        let Some(action) = document_action(action) else {
+            return;
+        };
+        self.update(|state| {
+            let Some(entry) = state.documents.get_mut(channel) else {
+                return;
+            };
+            if entry.document.dispatch(&action) {
+                entry.tell(channel, action, Some(origin));
             }
         });
     }
@@ -293,11 +383,7 @@ impl ResourceDocuments {
                 .documents
                 .get(channel.as_str())
                 .ok_or_else(|| format!("no channel {}", channel.as_str()))?;
-            Ok(DocumentState {
-                uri: entry.uri.as_ref().map(|uri| uri.as_str().to_owned()),
-                text: himark_ahp_ext_types::text::materialize(entry.document.text()),
-                version: entry.document.version(),
-            })
+            Ok(entry.state())
         })
     }
 
@@ -339,8 +425,7 @@ impl ResourceDocuments {
                 return;
             };
             if entry.document.dispatch(&action) {
-                entry.applied.push(action);
-                entry.wake.notify_waiters();
+                entry.tell(channel.as_str(), action, None);
             }
         });
     }

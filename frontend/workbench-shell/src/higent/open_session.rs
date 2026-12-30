@@ -7,7 +7,6 @@ use ::workbench::window::Windows;
 use ahp_wire::client::ChatUri;
 use ahp_wire::client::HostId;
 use ahp_wire::client::SessionUri;
-use ahp_wire::effects::SubscribeSessionEffect;
 use ahp_wire::SessionId;
 use himark::commands::HimarkCommand;
 use imba::effect::AnyEffect;
@@ -127,12 +126,10 @@ pub(crate) fn open_session_with(
     initial_prompt: Option<String>,
     fx: &mut crate::app::AppFx<'_>,
 ) {
-    // A session this client already ENTERED has its mirror, its
-    // poll chain and (in the window) its stashed workbench: the
-    // switch is one store change, now — no trip to the host, whose
-    // answer would only land the same channel again, and no wire
-    // needed at all. The entry work follows as usual (it is
-    // idempotent) to front the chat.
+    // A session this client already ENTERED has its mirror and (in
+    // the window) its stashed workbench: the switch is one store
+    // change, now, with no wire needed at all. The entry work
+    // follows as usual (it is idempotent) to front the chat.
     let key = SessionId {
         host: server,
         session: session.clone(),
@@ -151,29 +148,25 @@ pub(crate) fn open_session_with(
         ));
         return;
     }
-    let Some(client) = ahp_wire::client::Servers::client(store, server) else {
-        eprintln!("[higent] open-session: unregistered server {server:?}");
-        return;
-    };
-    let landing = session.clone();
-    fx.push(
-        AnyEffect::new(SubscribeSessionEffect {
-            client: client.session.clone(),
-            session,
-        })
-        .map(move |result| {
-            crate::shell::windowed(
-                window,
-                Arc::new(OpenSubscribedSession {
-                    server,
-                    session: landing.clone(),
-                    open_chat,
-                    initial_prompt: initial_prompt.clone(),
-                    result,
-                }),
-            )
-        }),
-    );
+    fx.scope(crate::app::AppCommand::Verb, |fx| {
+        ahp_session::session::channel::enter(
+            store,
+            fx,
+            &key,
+            Box::new(move |_store, fx, result| {
+                fx.follow_up(crate::app::shell_verb(crate::shell::windowed(
+                    window,
+                    Arc::new(OpenSubscribedSession {
+                        server,
+                        session,
+                        open_chat,
+                        initial_prompt,
+                        result,
+                    }),
+                )));
+            }),
+        )
+    });
 }
 
 pub(crate) struct OpenSubscribedSession {
@@ -183,7 +176,10 @@ pub(crate) struct OpenSubscribedSession {
     pub open_chat: bool,
 
     pub initial_prompt: Option<String>,
-    pub result: Result<ahp_types::state::SessionState, String>,
+
+    /// The mirror of the session stands, or the reason why its
+    /// channel closed before it did.
+    pub result: Result<(), String>,
 }
 
 impl HimarkCommand for OpenSubscribedSession {
@@ -205,19 +201,16 @@ impl HimarkCommand for OpenSubscribedSession {
         let Some(window) = crate::app::bound_window(self.id(), bound) else {
             return;
         };
-        let state = match &self.result {
-            Ok(state) => state,
-            Err(error) => {
-                eprintln!("[higent] subscribe session failed: {error}");
-                return;
-            }
-        };
+        if let Err(error) = &self.result {
+            eprintln!("[higent] open-session failed: {error}");
+            return;
+        }
         let key = SessionId {
             host: self.server,
             session: self.session.clone(),
         };
-
-        ahp_session::session::channel::adopt_subscribed(store, &key, state);
+        let default_chat = ahp_session::session::agents::Agents::channel(store, &key)
+            .and_then(|channel| channel.default_chat);
         crate::app::switch_session(store, window, key.clone(), fx);
 
         fx.follow_up(crate::shell::windowed(
@@ -227,7 +220,7 @@ impl HimarkCommand for OpenSubscribedSession {
                 session: self.session.clone(),
                 open_chat: self.open_chat,
                 initial_prompt: self.initial_prompt.clone(),
-                default_chat: state.default_chat.clone().map(ChatUri::new),
+                default_chat,
             }),
         ));
     }
@@ -286,11 +279,11 @@ impl HimarkCommand for EnterSessionWork {
                 }
             });
         }
-        // The poll is the session MIRROR's lifeline, not the chat's:
-        // launched before the chat-open block so no early return in
-        // it can orphan the channel mirror for good.
+        // The channel is the session MIRROR's lifeline, not the
+        // chat's: subscribed before the chat-open block so no early
+        // return in it can leave the mirror with nothing to follow.
         fx.scope(crate::app::AppCommand::Verb, |fx| {
-            ahp_session::session::driver::relaunch_session_poll(store, key.clone(), fx)
+            ahp_session::session::channel::subscribe(store, fx, &key)
         });
         if let Some(chat) = self.default_chat.clone().filter(|_| self.open_chat) {
             let prompt = self

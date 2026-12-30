@@ -12,6 +12,7 @@ ahp-comments = { path = "../ahp-comments" }
 ahp-lsp = { path = "../ahp-lsp" }
 ahp-docsync = { path = "../ahp-docsync" }
 ahp-locations = { path = "../ahp-locations" }
+ahp-state = { path = "../ahp-state" }
 ahp-wire = { path = "../ahp-wire" }
 ahp-types = "0.9"
 canvas = { path = "../canvas" }

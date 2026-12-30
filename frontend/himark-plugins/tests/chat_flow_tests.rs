@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Chat streaming e2e over a SCRIPTED server: the test owns the wire
-//! side of one chat channel — the snapshot it answers, every poll
-//! batch, the older-turns pages — and drives the REAL app through
-//! the real roads (the session-open road, Boot → subscribe, the live
-//! poll chain, panes, windows). Covered: snapshot + pagination, a
+//! side of one chat channel — the snapshot it answers, every action
+//! of the host, the older-turns pages — and drives the REAL app
+//! through the real roads (the session-open road, Boot → subscribe,
+//! the rebase loop of the chat channel, panes, windows). Covered: snapshot + pagination, a
 //! LONG streamed turn with tools, several views over one chat (two
 //! windows), displacement + ⌘I mid-stream, and a verbatim REPLAY of
 //! the stream (an overlapping subscription must fold to one copy).
@@ -42,37 +42,45 @@ use ahp_chat::cell::Cell;
 
 use himark_plugins::{AppFonts, HimarkEngine, HIMARK_KEY_ENTER, HIMARK_MOD_COMMAND};
 
-/// The scripted wire side of ONE chat: the snapshot to answer, the
-/// poll batches the test feeds, the older pages behind the cursor.
+/// The scripted wire side of ONE chat: the host of its channel, on
+/// a rebase loop (docs/channels.md), and the older pages behind the
+/// cursor.
 #[derive(Clone)]
 struct Script {
     chat: ChatUri,
     session: SessionUri,
-    snapshot: Arc<Mutex<ChatState>>,
-    batches: Arc<Mutex<std::collections::VecDeque<Vec<StateAction>>>>,
+    /// The host of the chat channel: it answers the subscribe with
+    /// the snapshot, confirms every dispatch as it was sent, and
+    /// delivers what the test feeds.
+    host: Arc<ahp_wire::channels::testing::ScriptedHost>,
+    channels: ahp_wire::channels::Channels,
     older: Arc<Mutex<std::collections::HashMap<String, ahp_wire::client::TurnsPage>>>,
-    parked: Arc<Mutex<Vec<std::task::Waker>>>,
-    /// Every turn the app STARTED on the host, in order: the id the
-    /// client minted and the prompt it carried.
-    sent: Arc<Mutex<Vec<(String, String)>>>,
-    /// A snapshot the host has not answered YET: a real subscribe is
-    /// in flight for a while, and the user types into that window.
-    held_snapshot: Arc<Mutex<bool>>,
     /// What the content uris of file edits resolve to.
     contents: Arc<Mutex<std::collections::HashMap<String, String>>>,
 }
 
+/// When every scripted turn starts: the wire state settles a turn
+/// only from a start that is a timestamp.
+const STARTED: &str = "2026-12-12T00:00:00.000Z";
+
 impl Script {
     fn new(chat: &str, session: &str, snapshot: ChatState) -> Self {
+        let (host, channels) =
+            ahp_wire::channels::testing::ScriptedHost::start(&ahp_wire::wire::test_runtime());
+        host.serve(
+            chat,
+            ahp_types::state::SnapshotState::Chat(Box::new(snapshot)),
+        );
+        host.serve(
+            session,
+            ahp_types::state::SnapshotState::Session(Box::new(session_state(chat))),
+        );
         Self {
             chat: ChatUri::new(chat),
             session: SessionUri::new(session),
-            snapshot: Arc::new(Mutex::new(snapshot)),
-            batches: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+            host,
+            channels,
             older: Arc::new(Mutex::new(std::collections::HashMap::new())),
-            parked: Arc::new(Mutex::new(Vec::new())),
-            sent: Arc::new(Mutex::new(Vec::new())),
-            held_snapshot: Arc::new(Mutex::new(false)),
             contents: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
@@ -85,31 +93,97 @@ impl Script {
             .insert(uri.to_owned(), text);
     }
 
+    /// Every turn the app STARTED on the host, in order: the id the
+    /// client minted and the prompt it carried.
     fn sent(&self) -> Vec<(String, String)> {
-        self.sent.lock().expect("sent").clone()
+        self.started()
+            .into_iter()
+            .map(|started| (started.turn_id, started.message.text))
+            .collect()
     }
 
-    /// What a conforming host does with a dispatched turn: echo the
-    /// very action back into the ordered stream.
+    fn started(&self) -> Vec<ChatTurnStartedAction> {
+        self.host
+            .sent()
+            .into_iter()
+            .filter_map(|(_, action)| match action {
+                StateAction::ChatTurnStarted(started) => Some(started),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A second copy of the turn the client dispatched, the very
+    /// action, in the ordered stream: what an overlapping
+    /// subscription delivers beside the host's own answer.
     fn echo_send(&self) {
-        let sent = self.sent();
-        let Some((turn, text)) = sent.last().cloned() else {
+        let Some(started) = self.started().pop() else {
             return;
         };
-        self.feed(vec![StateAction::ChatTurnStarted(ChatTurnStartedAction {
-            turn_id: turn,
-            started_at: String::new(),
-            message: message(&text),
-            queued_message_id: None,
-            meta: None,
-        })]);
+        self.feed(vec![StateAction::ChatTurnStarted(started)]);
     }
 
+    /// The host applies `batch`, on its own account.
     fn feed(&self, batch: Vec<StateAction>) {
-        self.batches.lock().expect("batches").push_back(batch);
-        for waker in self.parked.lock().expect("parked").drain(..) {
-            waker.wake();
+        for action in batch {
+            self.host.push(self.chat.as_str(), action);
         }
+    }
+
+    /// The host says `mark` in the chat's activity: an action that
+    /// moves the wire state and no row of the transcript.
+    fn mark(&self, mark: &str) {
+        self.feed(vec![StateAction::ChatActivityChanged(
+            ahp_types::actions::ChatActivityChangedAction {
+                activity: Some(mark.to_owned()),
+            },
+        )]);
+    }
+
+    /// Does the record of the chat stand on the host's `mark`: has it
+    /// taken everything the host did up to it?
+    fn marked(&self, engine: &HimarkEngine, mark: &str) -> bool {
+        ahp_wire::channels::state::<ahp_state::chat::ChatState>(
+            engine.store(),
+            script_host(engine),
+            &self.chat.as_channel(),
+        )
+        .is_some_and(|state| state.activity() == Some(mark))
+    }
+}
+
+/// The state of the scripted session: one chat, the default one.
+fn session_state(chat: &str) -> SessionState {
+    let chat = chat.to_owned();
+    SessionState {
+        provider: "scripted".to_owned(),
+        title: "scripted session".to_owned(),
+        status: 0,
+        activity: None,
+        project: None,
+        origin: None,
+        working_directories: None,
+        annotations: None,
+        lifecycle: SessionLifecycle::Ready,
+        creation_error: None,
+        server_tools: None,
+        active_clients: Vec::new(),
+        changesets: None,
+        config: None,
+        customizations: None,
+        input_needed: None,
+        chats: vec![ChatSummary {
+            resource: chat.clone(),
+            title: "scripted chat".to_owned(),
+            status: 0,
+            activity: None,
+            modified_at: String::new(),
+            origin: None,
+            interactivity: None,
+            working_directories: None,
+        }],
+        default_chat: Some(chat),
+        meta: None,
     }
 }
 
@@ -133,36 +207,7 @@ impl ahp_wire::client::SessionClient for ScriptedSeat {
     ) -> ahp_wire::client::ClientFuture<Result<SessionState, String>> {
         assert_eq!(session, self.script.session);
         let chat = self.script.chat.as_str().to_owned();
-        Box::pin(std::future::ready(Ok(SessionState {
-            provider: "scripted".to_owned(),
-            title: "scripted session".to_owned(),
-            status: 0,
-            activity: None,
-            project: None,
-            origin: None,
-            working_directories: None,
-            annotations: None,
-            lifecycle: SessionLifecycle::Ready,
-            creation_error: None,
-            server_tools: None,
-            active_clients: Vec::new(),
-            changesets: None,
-            config: None,
-            customizations: None,
-            input_needed: None,
-            chats: vec![ChatSummary {
-                resource: chat.clone(),
-                title: "scripted chat".to_owned(),
-                status: 0,
-                activity: None,
-                modified_at: String::new(),
-                origin: None,
-                interactivity: None,
-                working_directories: None,
-            }],
-            default_chat: Some(chat),
-            meta: None,
-        })))
+        Box::pin(std::future::ready(Ok(session_state(&chat))))
     }
 
     fn poll_session(
@@ -172,21 +217,17 @@ impl ahp_wire::client::SessionClient for ScriptedSeat {
         Box::pin(std::future::pending())
     }
 
-    /// The SEND road: the client mints the turn and dispatches its own
-    /// `chat/turnStarted`. The host records the prompt it was handed.
+    /// A dispatch beside the rebase loop: the session channel's.
     fn dispatch_action(
         &self,
         _channel: ChannelUri,
-        action: StateAction,
+        _action: StateAction,
     ) -> ahp_wire::client::ClientFuture<Result<(), String>> {
-        if let StateAction::ChatTurnStarted(started) = &action {
-            self.script
-                .sent
-                .lock()
-                .expect("sent")
-                .push((started.turn_id.clone(), started.message.text.clone()));
-        }
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn channels(&self) -> ahp_wire::channels::Channels {
+        self.script.channels.clone()
     }
 
     // The resident sessions subscription connects every host at the
@@ -224,52 +265,28 @@ impl ahp_wire::client::SessionClient for ScriptedSeat {
 }
 
 impl ahp_wire::client::ChatClient for ScriptedSeat {
-    fn subscribe_chat(
-        &self,
-        chat: ChatUri,
-    ) -> ahp_wire::client::ClientFuture<Result<ChatState, String>> {
-        assert_eq!(chat, self.script.chat);
-        let script = self.script.clone();
-        Box::pin(std::future::poll_fn(move |cx| {
-            if *script.held_snapshot.lock().expect("held") {
-                script
-                    .parked
-                    .lock()
-                    .expect("parked")
-                    .push(cx.waker().clone());
-                return std::task::Poll::Pending;
-            }
-            let snapshot = script.snapshot.lock().expect("snapshot").clone();
-            std::task::Poll::Ready(Ok(snapshot))
-        }))
-    }
-
-    fn poll_chat(&self, chat: ChatUri) -> ahp_wire::client::ClientFuture<Vec<StateAction>> {
-        assert_eq!(chat, self.script.chat);
-        let batches = Arc::clone(&self.script.batches);
-        let parked = Arc::clone(&self.script.parked);
-        Box::pin(std::future::poll_fn(move |cx| {
-            // Register BEFORE checking: a feed between the check and
-            // the park must not be missed.
-            parked.lock().expect("parked").push(cx.waker().clone());
-            match batches.lock().expect("batches").pop_front() {
-                Some(batch) => std::task::Poll::Ready(batch),
-                None => std::task::Poll::Pending,
-            }
-        }))
-    }
-
-    fn fetch_turns(
+    /// The page behind the cursor, as the host sends it: an action
+    /// of the chat channel.
+    fn request_turns(
         &self,
         chat: ChatUri,
         cursor: Option<String>,
-    ) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::TurnsPage, String>> {
+    ) -> ahp_wire::client::ClientFuture<Result<(), String>> {
         assert_eq!(chat, self.script.chat);
         let cursor = cursor.unwrap_or_default();
-        let page = self.script.older.lock().expect("older").remove(&cursor);
-        Box::pin(std::future::ready(
-            page.ok_or_else(|| format!("no page at {cursor}")),
-        ))
+        let answer = match self.script.older.lock().expect("older").remove(&cursor) {
+            Some(page) => {
+                self.script.feed(vec![StateAction::ChatTurnsLoaded(
+                    ahp_types::actions::ChatTurnsLoadedAction {
+                        turns: page.turns,
+                        turns_next_cursor: page.next_cursor,
+                    },
+                )]);
+                Ok(())
+            }
+            None => Err(format!("no page at {cursor}")),
+        };
+        Box::pin(std::future::ready(answer))
     }
 
     fn start_turn(
@@ -279,7 +296,7 @@ impl ahp_wire::client::ChatClient for ScriptedSeat {
         _attachments: Option<Vec<ahp_types::state::MessageAttachment>>,
         _model: Option<ahp_types::state::ModelSelection>,
     ) -> ahp_wire::client::ClientFuture<Result<(), String>> {
-        unreachable!("sending is write-ahead: the client dispatches chat/turnStarted")
+        unreachable!("a send is an action applied to the chat channel")
     }
 
     fn cancel_turn(&self, _chat: ChatUri, _turn: TurnId) -> ahp_wire::client::ClientFuture<()> {
@@ -306,6 +323,9 @@ impl ahp_wire::client::ChatClient for ScriptedSeat {
 
     unreached! {
         create_chat(session: SessionUri) -> ahp_wire::client::ClientFuture<Result<ChatUri, String>>;
+        subscribe_chat(chat: ChatUri) -> ahp_wire::client::ClientFuture<Result<ChatState, String>>;
+        poll_chat(chat: ChatUri) -> ahp_wire::client::ClientFuture<Vec<StateAction>>;
+        fetch_turns(chat: ChatUri, cursor: Option<String>) -> ahp_wire::client::ClientFuture<Result<ahp_wire::client::TurnsPage, String>>;
     }
 }
 
@@ -363,7 +383,7 @@ fn long_turn_stream(turn: &str) -> Vec<Vec<StateAction>> {
     let mut batches = Vec::new();
     batches.push(vec![StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: turn.to_owned(),
-        started_at: String::new(),
+        started_at: STARTED.to_owned(),
         message: message("the long prompt"),
         queued_message_id: None,
         meta: None,
@@ -713,8 +733,9 @@ fn a_replayed_stream_folds_to_one_copy() {
     for batch in long_turn_stream("t-replay") {
         script.feed(batch);
     }
+    script.mark("replayed");
     settle_until(&mut engine, window, "the replay drained", |engine| {
-        script.batches.lock().expect("batches").is_empty()
+        script.marked(engine, "replayed")
             && turn_text(&transcript(engine), "t-replay").contains("the closing word")
     });
     settle(&mut engine);
@@ -779,6 +800,15 @@ fn a_typed_message_is_on_screen_at_once_and_stays() {
     );
     paint(&mut engine, window);
 
+    assert!(
+        said(&engine).contains("my own message"),
+        "on screen before the host has the turn: {:?}",
+        transcript(&engine)
+    );
+    // The rebase loop sends on its own task.
+    settle_until(&mut engine, window, "the turn reached the host", |_| {
+        !script.sent().is_empty()
+    });
     let sent = script.sent();
     assert_eq!(sent.len(), 1, "the host was handed one turn: {sent:?}");
     assert_eq!(sent[0].1, "my own message", "with the prompt we typed");
@@ -834,7 +864,7 @@ fn the_stop_button_cancels_the_turn_in_flight() {
     paint(&mut engine, window);
     script.feed(vec![StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: "t-live".to_owned(),
-        started_at: String::new(),
+        started_at: STARTED.to_owned(),
         message: message("a running prompt"),
         queued_message_id: None,
         meta: None,
@@ -869,7 +899,7 @@ fn a_long_stream_costs_a_cell_per_part_and_never_a_turn() {
 
     script.feed(vec![StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: "t-long".to_owned(),
-        started_at: String::new(),
+        started_at: STARTED.to_owned(),
         message: message("the long prompt"),
         queued_message_id: None,
         meta: None,
@@ -1001,7 +1031,7 @@ fn a_turn_of_hundreds_of_edits_never_stalls_a_frame() {
 
     script.feed(vec![StateAction::ChatTurnStarted(ChatTurnStartedAction {
         turn_id: "t-edits".to_owned(),
-        started_at: String::new(),
+        started_at: STARTED.to_owned(),
         message: message("edit the whole tree"),
         queued_message_id: None,
         meta: None,

@@ -251,18 +251,10 @@ impl himark::commands::HimarkCommand for SessionFoldersPicked {
     fn perform(
         &self,
         store: &mut Store,
-        _ui: &imba::ui::UiCtx,
+        ui: &imba::ui::UiCtx,
         _bound: &imba::focus::Bindings,
         fx: &mut crate::app::AppFx<'_>,
     ) {
-        let Some(client) = ahp_wire::client::Servers::client(store, self.server) else {
-            eprintln!(
-                "[higent] folder grant DROPPED: no client for {:?} ({})",
-                self.server,
-                self.session.as_str()
-            );
-            return;
-        };
         let Some(uris) = Hosts::uris(store, self.server) else {
             eprintln!(
                 "[higent] folder grant DROPPED: no uri map for {:?} ({})",
@@ -275,48 +267,23 @@ impl himark::commands::HimarkCommand for SessionFoldersPicked {
             let directory = uris.uri_of(location).as_str().to_owned();
             let channel = self.session.as_channel();
             eprintln!("[higent] granting folder {directory} to {channel}");
-            fx.push(
-                AnyEffect::new(ahp_wire::effects::DispatchChatActionEffect {
-                    client: client.session.clone(),
-                    channel,
-                    action: StateAction::SessionWorkingDirectorySet(
-                        SessionWorkingDirectorySetAction { directory },
-                    ),
-                })
-                .map(move |result| {
-                    crate::shell::bound(imba::focus::Bindings::new(), Arc::new(GrantAck { result }))
-                }),
-            );
-        }
-    }
-}
-
-struct GrantAck {
-    result: Result<(), String>,
-}
-
-impl himark::commands::HimarkCommand for GrantAck {
-    fn id(&self) -> &'static str {
-        "session.folder-grant-ack"
-    }
-
-    fn name(&self) -> String {
-        "Session Folder Grant Acknowledged".to_owned()
-    }
-
-    fn perform(
-        &self,
-        _store: &mut Store,
-        _ui: &imba::ui::UiCtx,
-        _bound: &imba::focus::Bindings,
-        _fx: &mut crate::app::AppFx<'_>,
-    ) {
-        // The dispatch is a wire notification: this result is the
-        // only trace the grant left the client. A swallowed error
-        // here is a folder the user granted and the session never
-        // gained — loud beats lost.
-        if let Err(error) = &self.result {
-            eprintln!("[higent] folder grant dispatch FAILED: {error}");
+            let applied = fx.scope(crate::app::AppCommand::Verb, |fx| {
+                ahp_wire::channels::apply::<ahp_state::session::SessionState>(
+                    store,
+                    ui,
+                    fx,
+                    self.server,
+                    &channel,
+                    StateAction::SessionWorkingDirectorySet(SessionWorkingDirectorySetAction {
+                        directory,
+                    }),
+                )
+            });
+            if !applied {
+                eprintln!(
+                    "[higent] a folder grant was not applied to {channel}: the channel has no state, or the folder is granted already"
+                );
+            }
         }
     }
 }

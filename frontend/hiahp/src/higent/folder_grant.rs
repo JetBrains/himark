@@ -10,7 +10,6 @@ use std::sync::Arc;
 use ahp_types::actions::{
     SessionWorkingDirectoryRemovedAction, SessionWorkingDirectorySetAction, StateAction,
 };
-use imba::effect::AnyEffect;
 use imba::store::Store;
 
 use ahp_session::session::state::Hosts;
@@ -123,15 +122,7 @@ impl imba::command::DynamicCommand for ChatFoldersPicked {
         "Session Folder Granted".to_owned()
     }
 
-    fn perform(&self, store: &mut Store, _ui: &imba::ui::UiCtx, fx: &mut imba::command::Fx<'_>) {
-        let Some(client) = ahp_wire::client::Servers::client(store, self.server) else {
-            eprintln!(
-                "[higent] chat folder grant DROPPED: no client for {:?} ({})",
-                self.server,
-                self.session.as_str()
-            );
-            return;
-        };
+    fn perform(&self, store: &mut Store, ui: &imba::ui::UiCtx, fx: &mut imba::command::Fx<'_>) {
         let Some(uris) = Hosts::uris(store, self.server) else {
             eprintln!(
                 "[higent] chat folder grant DROPPED: no uri map for {:?} ({})",
@@ -174,34 +165,19 @@ impl imba::command::DynamicCommand for ChatFoldersPicked {
         let channel = self.session.as_channel();
         eprintln!("[higent] setting folders {granted:?} on {channel}");
         for action in actions {
-            fx.push(
-                AnyEffect::new(ahp_wire::effects::DispatchChatActionEffect {
-                    client: client.session.clone(),
-                    channel: channel.clone(),
-                    action,
-                })
-                .map(|result| imba::command::Verb::Dynamic(Arc::new(ChatGrantAck { result }))),
+            let applied = ahp_wire::channels::apply::<ahp_state::session::SessionState>(
+                store,
+                ui,
+                fx,
+                self.server,
+                &channel,
+                action,
             );
-        }
-    }
-}
-
-pub struct ChatGrantAck {
-    result: Result<(), String>,
-}
-
-impl imba::command::DynamicCommand for ChatGrantAck {
-    fn id(&self) -> &'static str {
-        "session.folder-grant-ack-from-chat"
-    }
-
-    fn name(&self) -> String {
-        "Session Folder Grant Acknowledged".to_owned()
-    }
-
-    fn perform(&self, _store: &mut Store, _ui: &imba::ui::UiCtx, _fx: &mut imba::command::Fx<'_>) {
-        if let Err(error) = &self.result {
-            eprintln!("[higent] chat folder grant dispatch FAILED: {error}");
+            if !applied {
+                eprintln!(
+                    "[higent] a folder action was not applied to {channel}: the channel has no state, or the action means nothing on it"
+                );
+            }
         }
     }
 }

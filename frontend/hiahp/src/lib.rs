@@ -340,12 +340,6 @@ pub fn register_all(app: &mut himark::app::Himark) {
     app.register_handler::<ahp_wire::effects::DisposeSessionEffect>(
         ::ahp_wire::registry::HandleDisposeSession,
     );
-    app.register_handler::<ahp_wire::effects::SubscribeSessionEffect>(
-        ::ahp_wire::registry::HandleSubscribeSession,
-    );
-    app.register_handler::<ahp_wire::effects::PollSessionEffect>(
-        ::ahp_wire::registry::HandlePollSession,
-    );
     app.register_handler::<ahp_wire::effects::CreateChatEffect>(
         ::ahp_wire::registry::HandleCreateChat,
     );
@@ -354,6 +348,9 @@ pub fn register_all(app: &mut himark::app::Himark) {
     );
     app.register_handler::<ahp_wire::effects::FetchTurnsEffect>(
         ::ahp_wire::registry::HandleFetchTurns,
+    );
+    app.register_handler::<ahp_wire::effects::RequestTurnsEffect>(
+        ::ahp_wire::registry::HandleRequestTurns,
     );
     app.register_handler::<ahp_wire::effects::StartTurnEffect>(
         ::ahp_wire::registry::HandleStartTurn,
@@ -367,11 +364,14 @@ pub fn register_all(app: &mut himark::app::Himark) {
     app.register_handler::<ahp_wire::effects::DispatchChatActionEffect>(
         ::ahp_wire::registry::HandleDispatchChatAction,
     );
+    app.register_handler::<ahp_wire::channels::SendToLoopEffect>(
+        ::ahp_wire::channels::HandleSendToLoop,
+    );
+    app.register_handler::<ahp_wire::channels::ReceiveFromLoopEffect>(
+        ::ahp_wire::channels::HandleReceiveFromLoop,
+    );
     app.register_handler::<ahp_wire::effects::FetchFileEditEffect>(
         ::ahp_wire::registry::HandleFetchFileEdit,
-    );
-    app.register_handler::<ahp_wire::effects::SubscribeChangesetEffect>(
-        ::ahp_wire::registry::HandleSubscribeChangeset,
     );
     app.register_handler::<ahp_wire::effects::PollChangesetEffect>(
         ::ahp_wire::registry::HandlePollChangeset,

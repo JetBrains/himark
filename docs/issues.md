@@ -114,4 +114,10 @@
 - [x] iOS uses some kind of a custob built native list to present session list. It must reuse the session widget as is, and work as burger menu (please add one at the left top), and be full-screen, not a popover
   Done in 67671b93: the sessions view is the engine's, full screen behind a burger.
 - [ ] file git status in file tree and header + unsaved marker
-- [ ] un diff hunks and files there should be a way to revert it
+- [ ] for diff hunks and files there should be a way to revert it
+- [ ] session list is not in sync for remote tailnet host, after a long sleep
+- iOS
+  - [ ] controls are too tiny on iOS, very hard to use
+  - [ ] on iOS, transcript is not focusable, which prevents selection and copying
+  - [ ] terminal, command palette and search on iOS
+  - [ ] iPad layout

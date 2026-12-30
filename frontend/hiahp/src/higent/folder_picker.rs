@@ -137,7 +137,7 @@ impl FolderPicker {
                     mirror,
                     // These roots are not session folders: nothing to
                     // remove from anything.
-                    Arc::new(|_, _| None),
+                    Arc::new(|_, _| {}),
                     reveal,
                     // The cursor must reach each folder.
                     ::filetree::Rows::Plain,
